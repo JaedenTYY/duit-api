@@ -1,0 +1,66 @@
+
+services:
+  postgres:
+    image: timescale/timescaledb-ha:pg16.13-ts2.26.4
+    container_name: duit-postgres
+    environment:
+      POSTGRES_DB: duit
+      POSTGRES_USER: duit
+      POSTGRES_PASSWORD: duit_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U duit"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - duit-network
+
+  redis:
+    image: redis:7.2-alpine
+    container_name: duit-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - duit-network
+
+  tesseract:
+    # build: ./services/ocr
+    # Placeholder for OCR service
+    image: alpine
+    container_name: duit-tesseract
+    command: tail -f /dev/null
+    ports:
+      - "8082:8082"
+    networks:
+      - duit-network
+
+  embeddings:
+    # build: ./services/embeddings
+    # Placeholder for Embeddings service
+    image: alpine
+    container_name: duit-embeddings
+    command: tail -f /dev/null
+    ports:
+      - "8083:8083"
+    networks:
+      - duit-network
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  duit-network:
+    driver: bridge

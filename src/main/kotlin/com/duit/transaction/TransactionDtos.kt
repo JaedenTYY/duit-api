@@ -1,0 +1,92 @@
+package com.duit.transaction
+
+import jakarta.validation.constraints.*
+import java.math.BigDecimal
+import java.time.Instant
+import java.util.UUID
+
+// ── Request DTOs ────────────────────────────────────────────────────────────
+
+data class CreateTransactionRequest(
+    @field:NotNull(message = "Amount is required")
+    @field:DecimalMin("0.0001", message = "Amount must be positive")
+    val amount: BigDecimal,
+
+    @field:NotBlank(message = "Currency is required")
+    @field:Pattern(regexp = "^(MYR|SGD|IDR|USD|THB)$", message = "Unsupported currency")
+    val currency: String,
+
+    val categoryId: UUID?,
+
+    @field:Size(max = 500, message = "Description is too long")
+    val description: String?,
+
+    @field:NotNull(message = "Occurred date is required")
+    val occurredAt: Instant,
+
+    val fxRate: BigDecimal?,
+
+    val merchantName: String?
+)
+
+data class UpdateTransactionRequest(
+    @field:DecimalMin("0.0001", message = "Amount must be positive")
+    val amount: BigDecimal?,
+
+    @field:Pattern(regexp = "^(MYR|SGD|IDR|USD|THB)$", message = "Unsupported currency")
+    val currency: String?,
+
+    val categoryId: UUID?,
+
+    @field:Size(max = 500, message = "Description is too long")
+    val description: String?,
+
+    val occurredAt: Instant?,
+
+    val fxRate: BigDecimal?
+)
+
+// ── Response DTOs ───────────────────────────────────────────────────────────
+
+data class TransactionResponse(
+    val id: UUID,
+    val userId: UUID,
+    val amount: String,
+    val currency: String,
+    val amountMyr: String,
+    val fxRate: String,
+    val merchantId: UUID?,
+    val merchantName: String?,
+    val categoryId: UUID?,
+    val categoryName: String?,
+    val categoryIcon: String?,
+    val categoryColor: String?,
+    val description: String?,
+    val source: String,
+    val occurredAt: Instant,
+    val createdAt: Instant
+)
+
+data class TransactionPageResponse(
+    val transactions: List<TransactionResponse>,
+    val nextCursor: String?,
+    val nextCursorId: String?,
+    val hasMore: Boolean
+)
+
+data class MonthlySummaryResponse(
+    val totalSpend: String,
+    val currency: String = "MYR",
+    val transactionCount: Int,
+    val byCategory: List<CategorySummary>
+)
+
+data class CategorySummary(
+    val categoryId: UUID?,
+    val categoryName: String,
+    val categoryIcon: String?,
+    val categoryColor: String?,
+    val total: String,
+    val count: Int,
+    val percentage: Double
+)

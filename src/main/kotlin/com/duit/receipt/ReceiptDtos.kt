@@ -1,0 +1,40 @@
+package com.duit.receipt
+
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotNull
+import java.math.BigDecimal
+import java.time.Instant
+import java.util.UUID
+
+data class ExtractedReceiptData(
+    val merchantName: String?,
+    val merchantCategoryHint: String?,
+    val date: String?,
+    val currency: String,
+    val lineItems: List<LineItem>,
+    val subtotal: Double?,
+    val tax: Double?,
+    val total: Double,
+    val paymentMethod: String,
+    val confidence: String
+)
+
+data class LineItem(val name: String, val qty: Double, val unitPrice: Double)
+
+data class ReceiptExtractionResponse(
+    val extractionId: UUID,
+    val extractedData: ExtractedReceiptData,
+    val rawOcrText: String,
+    val confidence: String
+)
+
+data class ConfirmExtractionRequest(
+    val extractionId: UUID,
+    @field:NotNull val amount: BigDecimal,
+    @field:NotBlank val currency: String,
+    val categoryId: UUID?,
+    val description: String?,
+    @field:NotNull val occurredAt: Instant,
+    val fxRate: BigDecimal?,
+    val merchantName: String?
+)
