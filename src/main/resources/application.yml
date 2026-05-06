@@ -7,11 +7,11 @@ spring:
   r2dbc:
     url: ${DATABASE_URL:r2dbc:postgresql://localhost:5432/duit}
     username: ${DATABASE_USER:duit}
-    password: ${DATABASE_PASSWORD:duit_dev}
+    password: ${DATABASE_PASSWORD} # Removed default for safety
   flyway:
     url: ${JDBC_DATABASE_URL:jdbc:postgresql://localhost:5432/duit}
     user: ${DATABASE_USER:duit}
-    password: ${DATABASE_PASSWORD:duit_dev}
+    password: ${DATABASE_PASSWORD} # Removed default for safety
     locations: classpath:db/migration
   data:
     redis:
@@ -21,7 +21,8 @@ spring:
     default-property-inclusion: non_null
 
 jwt:
-  secret: ${JWT_SECRET:v9y$B&E)H@McQfTjWnZr4u7x!A%C*F-JaNdRgUkXp2s5v8y/B?E(G+KbPeShVmYq}
+  # CRITICAL: No default value. The application will not start without this env var.
+  secret: ${JWT_SECRET}
   expiry-seconds: ${JWT_EXPIRY:86400}
 
 ocr:
@@ -29,7 +30,8 @@ ocr:
     url: ${OCR_SERVICE_URL:http://localhost:8082/ocr}
 
 anthropic:
-  api-key: ${ANTHROPIC_API_KEY:placeholder-key}
+  # CRITICAL: No default value.
+  api-key: ${ANTHROPIC_API_KEY}
   base-url: https://api.anthropic.com
 
 management:
