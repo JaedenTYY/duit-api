@@ -19,9 +19,19 @@ app.pid
 
 # Local configuration & Secrets
 .env
+.env.*
 src/main/resources/application-local.yml
 src/main/resources/application-dev.yml
+src/main/resources/application-secret.yml
+src/main/resources/application-secret.properties
 
+# Keystores and Certificates
+*.jks
+*.keystore
+*.truststore
+*.p12
+*.pem
+*.key
 # Docker
 postgres_data/
 redis_data/
