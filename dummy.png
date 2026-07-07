@@ -1,0 +1,3 @@
+<?php
+// Just a dummy file to act as a 1 pixel image
+echo base64_decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");

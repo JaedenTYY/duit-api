@@ -64,7 +64,9 @@ data class TransactionResponse(
     val description: String?,
     val source: String,
     val occurredAt: Instant,
-    val createdAt: Instant
+    val createdAt: Instant,
+    val isBusiness: Boolean,
+    val businessPurpose: String?
 )
 
 data class TransactionPageResponse(

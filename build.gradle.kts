@@ -46,12 +46,21 @@ dependencies {
 
     // JWT — jjwt 0.12.x
     implementation("io.jsonwebtoken:jjwt-api:0.12.5")
-    runtimeOnly("io.jsonwebtoken:jjwt-impl:0.12.5")
-    runtimeOnly("io.jsonwebtoken:jjwt-jackson:0.12.5")
+    implementation("io.jsonwebtoken:jjwt-impl:0.12.5")
+    implementation("io.jsonwebtoken:jjwt-jackson:0.12.5")
 
     // Observability
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("io.micrometer:micrometer-registry-prometheus")
+
+    // OCR & Image Processing (Replaced Tesseract with Google Cloud Vision)
+    implementation("com.google.cloud:google-cloud-vision:3.34.0")
+    
+    // Fuzzy Matching for Vendor Reconciliation
+    implementation("org.apache.commons:commons-text:1.11.0")
+    
+    // WebClient for Gemini API
+    implementation("org.springframework.boot:spring-boot-starter-webflux")
 
     // Fix macOS Netty DNS warning — use aarch_64 for Apple Silicon
     runtimeOnly("io.netty:netty-resolver-dns-native-macos:4.1.107.Final:osx-aarch_64")

@@ -87,12 +87,30 @@ class GlobalExceptionHandler {
         error = ErrorDetail(code = "RECEIPT_PROCESSING_ERROR", message = ex.message ?: "Receipt processing failed")
     )
 
+    @ExceptionHandler(com.duit.bill.BillUploadException::class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    fun handleBillUpload(ex: com.duit.bill.BillUploadException) = ApiError(
+        error = ErrorDetail(code = "INVALID_BILL_UPLOAD", message = ex.message ?: "Invalid receipt image")
+    )
+
+    @ExceptionHandler(com.duit.bill.BillOcrException::class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    fun handleBillOcr(ex: com.duit.bill.BillOcrException) = ApiError(
+        error = ErrorDetail(code = "BILL_OCR_FAILED", message = ex.message ?: "Receipt OCR failed")
+    )
+
+    @ExceptionHandler(com.duit.bill.InvalidBillReceiptException::class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    fun handleInvalidBillReceipt(ex: com.duit.bill.InvalidBillReceiptException) = ApiError(
+        error = ErrorDetail(code = "INVALID_BILL_RECEIPT", message = ex.message ?: "Invalid receipt data")
+    )
+
     @ExceptionHandler(Exception::class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     fun handleGeneric(ex: Exception): ApiError {
         logger.error("Unexpected error occurred", ex)
         return ApiError(
-            error = ErrorDetail(code = "INTERNAL_ERROR", message = "An unexpected error occurred")
+            error = ErrorDetail(code = "INTERNAL_ERROR", message = "An unexpected error occurred: ${ex.message}")
         )
     }
 }

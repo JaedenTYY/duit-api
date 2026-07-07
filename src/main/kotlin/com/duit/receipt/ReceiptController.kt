@@ -44,4 +44,11 @@ class ReceiptController(private val receiptService: ReceiptService) {
         @RequestBody request: ConfirmExtractionRequest
     ): ApiResponse<TransactionResponse> =
         receiptService.confirmExtraction(userId, request).toApiResponse()
+
+    @GetMapping("/pending")
+    fun getPendingExtractions(
+        @AuthenticationPrincipal userId: UUID
+    ): kotlinx.coroutines.flow.Flow<ReceiptExtractionResponse> {
+        return receiptService.getPendingExtractions(userId)
+    }
 }

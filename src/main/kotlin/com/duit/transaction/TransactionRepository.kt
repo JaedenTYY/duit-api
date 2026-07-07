@@ -28,6 +28,31 @@ interface TransactionRepository : CoroutineCrudRepository<Transaction, UUID> {
     @Query("""
         SELECT * FROM transactions 
         WHERE user_id = :userId 
+        AND category_id = :categoryId
+        ORDER BY occurred_at DESC, id DESC 
+        LIMIT :limit
+    """)
+    fun findByUserIdAndCategoryFirstPage(userId: UUID, categoryId: UUID, limit: Int): Flow<Transaction>
+
+    @Query("""
+        SELECT * FROM transactions 
+        WHERE user_id = :userId 
+        AND category_id = :categoryId
+        AND (occurred_at < :cursor OR (occurred_at = :cursor AND id < :cursorId)) 
+        ORDER BY occurred_at DESC, id DESC 
+        LIMIT :limit
+    """)
+    fun findByUserIdAndCategoryCursor(
+        userId: UUID,
+        categoryId: UUID,
+        cursor: Instant,
+        cursorId: UUID,
+        limit: Int
+    ): Flow<Transaction>
+
+    @Query("""
+        SELECT * FROM transactions 
+        WHERE user_id = :userId 
         AND occurred_at >= :from 
         AND occurred_at < :to
         ORDER BY occurred_at DESC

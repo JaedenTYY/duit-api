@@ -28,5 +28,9 @@ data class Transaction(
     @Column("occurred_at")
     val occurredAt: Instant,
     @Column("created_at")
-    val createdAt: Instant = Instant.now()
+    val createdAt: Instant = Instant.now(),
+    @Column("is_business")
+    val isBusiness: Boolean = false,
+    @Column("business_purpose")
+    val businessPurpose: String? = null
 )

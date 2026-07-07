@@ -1,7 +1,6 @@
 package com.duit.transaction
 
 import com.duit.category.CategoryRepository
-import com.duit.category.toResponse
 import com.duit.merchant.MerchantService
 import com.duit.merchant.MerchantRepository
 import org.springframework.stereotype.Service
@@ -30,10 +29,15 @@ class TransactionService(
         userId: UUID,
         limit: Int,
         cursor: Instant?,
-        cursorId: UUID?
+        cursorId: UUID?,
+        categoryId: UUID?
     ): TransactionPageResponse {
         val pageSize = limit + 1
-        val transactionsFlow = if (cursor != null && cursorId != null) {
+        val transactionsFlow = if (categoryId != null && cursor != null && cursorId != null) {
+            transactionRepository.findByUserIdAndCategoryCursor(userId, categoryId, cursor, cursorId, pageSize)
+        } else if (categoryId != null) {
+            transactionRepository.findByUserIdAndCategoryFirstPage(userId, categoryId, pageSize)
+        } else if (cursor != null && cursorId != null) {
             transactionRepository.findByUserIdCursor(userId, cursor, cursorId, pageSize)
         } else {
             transactionRepository.findByUserIdFirstPage(userId, pageSize)
@@ -168,12 +172,12 @@ class TransactionService(
         )
     }
 
-    private suspend fun Transaction.toResponse(): TransactionResponse {
+    suspend fun Transaction.toResponse(): TransactionResponse {
         val category = categoryId?.let { categoryRepository.findById(it) }
         val merchantName = merchantId?.let { merchantRepository.findById(it)?.name }
 
         return TransactionResponse(
-            id = id ?: error("Transaction ID must not be null after save"),
+            id = id ?: error("Transaction ID must not be null"),
             userId = userId,
             amount = amount.toPlainString(),
             currency = currency,
@@ -188,7 +192,9 @@ class TransactionService(
             description = description,
             source = source,
             occurredAt = occurredAt,
-            createdAt = createdAt
+            createdAt = createdAt,
+            isBusiness = isBusiness,
+            businessPurpose = businessPurpose
         )
     }
 }

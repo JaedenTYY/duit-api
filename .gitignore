@@ -25,3 +25,6 @@ src/main/resources/application-dev.yml
 # Docker
 postgres_data/
 redis_data/
+
+# GCP Credentials
+*.json

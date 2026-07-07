@@ -18,9 +18,10 @@ class TransactionController(private val transactionService: TransactionService) 
         @AuthenticationPrincipal userId: UUID,
         @RequestParam(defaultValue = "20") limit: Int,
         @RequestParam(required = false) cursor: Instant?,
-        @RequestParam(required = false) cursorId: UUID?
+        @RequestParam(required = false) cursorId: UUID?,
+        @RequestParam(required = false) categoryId: UUID?
     ): ApiResponse<TransactionPageResponse> =
-        transactionService.getTransactions(userId, limit, cursor, cursorId).toApiResponse()
+        transactionService.getTransactions(userId, limit, cursor, cursorId, categoryId).toApiResponse()
 
     @GetMapping("/{id}")
     suspend fun getTransaction(
