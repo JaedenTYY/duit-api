@@ -53,6 +53,9 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("io.micrometer:micrometer-registry-prometheus")
 
+    // Swagger OpenAPI
+    implementation("org.springdoc:springdoc-openapi-starter-webflux-ui:2.5.0")
+
     // Fix macOS Netty DNS warning — use aarch_64 for Apple Silicon
     runtimeOnly("io.netty:netty-resolver-dns-native-macos:4.1.107.Final:osx-aarch_64")
 

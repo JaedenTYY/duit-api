@@ -37,6 +37,12 @@ class SecurityConfig(private val jwtService: JwtService) {
                 exchanges
                     .pathMatchers("/auth/**").permitAll()
                     .pathMatchers("/guest/bills/**").permitAll()
+                    .pathMatchers(
+                        "/swagger-ui.html",
+                        "/swagger-ui/**",
+                        "/v3/api-docs/**",
+                        "/webjars/**"
+                    ).permitAll()
                     .pathMatchers("/api/ping").permitAll()
                     .pathMatchers("/actuator/health", "/actuator/info").permitAll()
                     .anyExchange().authenticated()
