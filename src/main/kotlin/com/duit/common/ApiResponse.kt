@@ -87,6 +87,42 @@ class GlobalExceptionHandler {
         error = ErrorDetail(code = "RECEIPT_PROCESSING_ERROR", message = ex.message ?: "Receipt processing failed")
     )
 
+    @ExceptionHandler(com.duit.bill.BillNotFoundException::class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    fun handleBillNotFound(ex: com.duit.bill.BillNotFoundException) = ApiError(
+        error = ErrorDetail(code = "BILL_NOT_FOUND", message = ex.message ?: "Bill not found")
+    )
+
+    @ExceptionHandler(com.duit.bill.GuestBillNotFoundException::class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    fun handleGuestBillNotFound(ex: com.duit.bill.GuestBillNotFoundException) = ApiError(
+        error = ErrorDetail(code = "BILL_UNAVAILABLE", message = ex.message ?: "Bill not found or unavailable")
+    )
+
+    @ExceptionHandler(com.duit.bill.BillExpiredException::class)
+    @ResponseStatus(HttpStatus.GONE)
+    fun handleBillExpired(ex: com.duit.bill.BillExpiredException) = ApiError(
+        error = ErrorDetail(code = "BILL_EXPIRED", message = ex.message ?: "Bill split has expired")
+    )
+
+    @ExceptionHandler(com.duit.bill.BillValidationException::class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    fun handleBillValidation(ex: com.duit.bill.BillValidationException) = ApiError(
+        error = ErrorDetail(code = "BILL_VALIDATION_ERROR", message = ex.message ?: "Invalid bill split request")
+    )
+
+    @ExceptionHandler(com.duit.bill.ParticipantNotFoundException::class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    fun handleParticipantNotFound(ex: com.duit.bill.ParticipantNotFoundException) = ApiError(
+        error = ErrorDetail(code = "PARTICIPANT_NOT_FOUND", message = ex.message ?: "Participant not found")
+    )
+
+    @ExceptionHandler(com.duit.bill.PaymentQrProfileNotFoundException::class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    fun handlePaymentQrProfileNotFound(ex: com.duit.bill.PaymentQrProfileNotFoundException) = ApiError(
+        error = ErrorDetail(code = "PAYMENT_QR_PROFILE_NOT_FOUND", message = ex.message ?: "Payment QR profile not found")
+    )
+
     @ExceptionHandler(Exception::class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     fun handleGeneric(ex: Exception): ApiError {

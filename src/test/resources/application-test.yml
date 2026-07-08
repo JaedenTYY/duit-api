@@ -1,0 +1,13 @@
+spring:
+  flyway:
+    enabled: false
+  r2dbc:
+    url: r2dbc:postgresql://localhost:5432/duit_test
+    username: duit_test
+    password: duit_test
+
+jwt:
+  secret: test-secret-key-that-is-long-enough-for-hmac-sha-signing
+
+anthropic:
+  api-key: test-anthropic-key

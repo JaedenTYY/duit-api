@@ -36,6 +36,7 @@ class SecurityConfig(private val jwtService: JwtService) {
             .authorizeExchange { exchanges ->
                 exchanges
                     .pathMatchers("/auth/**").permitAll()
+                    .pathMatchers("/guest/bills/**").permitAll()
                     .pathMatchers("/api/ping").permitAll()
                     .pathMatchers("/actuator/health", "/actuator/info").permitAll()
                     .anyExchange().authenticated()
