@@ -104,12 +104,21 @@ class TransactionService(
         
         val amountMyr = newAmount.multiply(newFxRate).setScale(moneyScale, roundingMode)
 
+        val newCategoryId = request.categoryId ?: existing.categoryId
+
+        if (existing.merchantId != null && request.categoryId != null && request.categoryId != existing.categoryId) {
+            val merchant = merchantRepository.findById(existing.merchantId)
+            if (merchant != null) {
+                merchantRepository.save(merchant.copy(categoryId = request.categoryId))
+            }
+        }
+
         val updated = existing.copy(
             amount = newAmount.setScale(moneyScale, roundingMode),
             currency = newCurrency,
             amountMyr = amountMyr,
             fxRate = newFxRate.setScale(rateScale, roundingMode),
-            categoryId = request.categoryId ?: existing.categoryId,
+            categoryId = newCategoryId,
             description = request.description ?: existing.description,
             occurredAt = request.occurredAt ?: existing.occurredAt
         )

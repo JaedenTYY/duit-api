@@ -1,0 +1,56 @@
+package com.duit.merchant
+
+import kotlinx.coroutines.reactor.awaitSingleOrNull
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.r2dbc.core.awaitOneOrNull
+import org.springframework.stereotype.Repository
+import java.util.UUID
+
+@Repository
+class MerchantSimilarityRepository(
+    private val databaseClient: DatabaseClient
+) {
+    suspend fun findNearestMerchant(embedding: List<Float>): MerchantSimilarityResult? {
+        val vectorString = "[${embedding.joinToString(",")}]"
+        
+        // Use vector_cosine_ops (<=>) for cosine distance
+        val sql = """
+            SELECT id, name, category_id,
+                   1 - (embedding <=> :vector::vector) AS similarity
+            FROM merchants
+            WHERE embedding IS NOT NULL
+            ORDER BY embedding <=> :vector::vector
+            LIMIT 1
+        """.trimIndent()
+
+        return databaseClient.sql(sql)
+            .bind("vector", vectorString)
+            .map { row, _ ->
+                MerchantSimilarityResult(
+                    id = row.get("id", UUID::class.java)!!,
+                    name = row.get("name", String::class.java)!!,
+                    categoryId = row.get("category_id", UUID::class.java),
+                    similarity = row.get("similarity", Double::class.java) ?: 0.0
+                )
+            }
+            .awaitOneOrNull()
+    }
+    
+    suspend fun updateMerchantEmbedding(merchantId: UUID, embedding: List<Float>) {
+        val vectorString = "[${embedding.joinToString(",")}]"
+        val sql = "UPDATE merchants SET embedding = :vector::vector WHERE id = :id"
+        databaseClient.sql(sql)
+            .bind("id", merchantId)
+            .bind("vector", vectorString)
+            .fetch()
+            .rowsUpdated()
+            .awaitSingleOrNull()
+    }
+}
+
+data class MerchantSimilarityResult(
+    val id: UUID,
+    val name: String,
+    val categoryId: UUID?,
+    val similarity: Double
+)

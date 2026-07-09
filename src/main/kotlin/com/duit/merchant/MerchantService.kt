@@ -7,7 +7,12 @@ import org.springframework.stereotype.Service
 import java.util.UUID
 
 @Service
-class MerchantService(private val merchantRepository: MerchantRepository) {
+class MerchantService(
+    private val merchantRepository: MerchantRepository,
+    private val categorisationService: MerchantCategorisationService,
+    private val embeddingService: EmbeddingService,
+    private val similarityRepository: MerchantSimilarityRepository
+) {
 
     fun canonicalise(name: String): String = name.lowercase()
         .trim()
@@ -19,12 +24,24 @@ class MerchantService(private val merchantRepository: MerchantRepository) {
         if (existing != null) return existing
 
         return try {
-            merchantRepository.save(
+            val categorisation = categorisationService.categorise(name)
+            
+            val merchant = merchantRepository.save(
                 Merchant(
                     name = name.trim(),
-                    canonical = canonical
+                    canonical = canonical,
+                    categoryId = if (categorisation.confidence == ConfidenceLevel.HIGH) categorisation.categoryId else null
                 )
             )
+            
+            try {
+                val embedding = embeddingService.getEmbedding(name)
+                similarityRepository.updateMerchantEmbedding(merchant.id!!, embedding)
+            } catch (e: Exception) {
+                // If embedding fails, just continue
+            }
+            
+            merchantRepository.findById(merchant.id!!) ?: merchant
         } catch (e: DataIntegrityViolationException) {
             merchantRepository.findByCanonical(canonical)
                 ?: error("Merchant conflict resolution failed for: $canonical")
