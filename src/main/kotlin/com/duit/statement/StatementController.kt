@@ -1,0 +1,83 @@
+package com.duit.statement
+
+import com.duit.common.ApiResponse
+import com.duit.common.toApiResponse
+import org.springframework.core.io.buffer.DataBufferUtils
+import org.springframework.core.io.buffer.DataBufferLimitException
+import org.springframework.http.HttpStatus
+import org.springframework.http.codec.multipart.FilePart
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.web.bind.annotation.DeleteMapping
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestPart
+import org.springframework.web.bind.annotation.ResponseStatus
+import org.springframework.web.bind.annotation.RestController
+import reactor.core.publisher.Mono
+import java.util.UUID
+
+@RestController
+@RequestMapping("/statements")
+class StatementController(
+    private val statementService: StatementService,
+    private val importService: StatementImportService
+) {
+    @PostMapping("/upload")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun upload(
+        @AuthenticationPrincipal userId: UUID,
+        @RequestPart("file") file: FilePart
+    ): Mono<ApiResponse<StatementUploadResponse>> =
+        DataBufferUtils.join(file.content(), StatementPdfValidator.MAX_PDF_BYTES + 1)
+            .map { buffer ->
+                try {
+                    ByteArray(buffer.readableByteCount()).also(buffer::read)
+                } finally {
+                    DataBufferUtils.release(buffer)
+                }
+            }
+            .flatMap { bytes ->
+                statementService.upload(
+                    userId = userId,
+                    originalFileName = file.filename(),
+                    contentType = file.headers().contentType?.toString(),
+                    bytes = bytes
+                )
+            }
+            .onErrorMap(DataBufferLimitException::class.java) {
+                StatementValidationException("PDF must not exceed 10 MB")
+            }
+            .map { it.toApiResponse() }
+
+    @GetMapping("/{uploadId}")
+    fun get(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable uploadId: UUID
+    ): Mono<ApiResponse<StatementUploadResponse>> =
+        statementService.get(userId, uploadId).map { it.toApiResponse() }
+
+    @GetMapping("/{uploadId}/rows")
+    fun rows(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable uploadId: UUID
+    ): Mono<ApiResponse<List<StatementRowResponse>>> =
+        statementService.rows(userId, uploadId).map { it.toApiResponse() }
+
+    @PostMapping("/{uploadId}/confirm")
+    fun confirm(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable uploadId: UUID,
+        @RequestBody request: ConfirmStatementRequest
+    ): Mono<ApiResponse<StatementImportResponse>> =
+        importService.confirm(userId, uploadId, request).map { it.toApiResponse() }
+
+    @DeleteMapping("/{uploadId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun delete(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable uploadId: UUID
+    ): Mono<Void> = statementService.delete(userId, uploadId)
+}

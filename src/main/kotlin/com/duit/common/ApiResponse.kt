@@ -141,6 +141,24 @@ class GlobalExceptionHandler {
         error = ErrorDetail(code = "INVALID_ANOMALY_RESOLUTION", message = ex.message ?: "Invalid anomaly status")
     )
 
+    @ExceptionHandler(com.duit.statement.StatementNotFoundException::class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    fun handleStatementNotFound(ex: com.duit.statement.StatementNotFoundException) = ApiError(
+        error = ErrorDetail(code = "STATEMENT_NOT_FOUND", message = ex.message ?: "Statement upload not found")
+    )
+
+    @ExceptionHandler(com.duit.statement.StatementValidationException::class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    fun handleStatementValidation(ex: com.duit.statement.StatementValidationException) = ApiError(
+        error = ErrorDetail(code = "INVALID_STATEMENT", message = ex.message ?: "Invalid bank statement")
+    )
+
+    @ExceptionHandler(com.duit.statement.StatementConflictException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleStatementConflict(ex: com.duit.statement.StatementConflictException) = ApiError(
+        error = ErrorDetail(code = "STATEMENT_CONFLICT", message = ex.message ?: "Statement cannot be changed")
+    )
+
     @ExceptionHandler(Exception::class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     fun handleGeneric(ex: Exception): ApiError {

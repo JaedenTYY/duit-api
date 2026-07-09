@@ -100,6 +100,39 @@ class TransactionService(
     }
 
     @Transactional
+    suspend fun createImportedTransaction(
+        userId: UUID,
+        amount: BigDecimal,
+        merchantName: String,
+        categoryId: UUID?,
+        description: String,
+        occurredAt: Instant
+    ): TransactionResponse {
+        val categorisation = categorisationService.categorise(merchantName)
+        val merchantId = merchantService.findOrCreate(merchantName).id
+        val finalCategoryId = categoryId
+            ?: categorisation.categoryId.takeIf {
+                categorisation.confidence == com.duit.merchant.ConfidenceLevel.HIGH
+            }
+        val normalizedAmount = amount.setScale(moneyScale, roundingMode)
+        val transaction = Transaction(
+            userId = userId,
+            amount = normalizedAmount,
+            currency = "MYR",
+            amountMyr = normalizedAmount,
+            fxRate = BigDecimal.ONE.setScale(rateScale, roundingMode),
+            merchantId = merchantId,
+            categoryId = finalCategoryId,
+            description = description,
+            occurredAt = occurredAt,
+            source = "import"
+        )
+        val saved = transactionRepository.save(transaction)
+        anomalyDetectionService.processTransaction(saved).then().awaitSingleOrNull()
+        return saved.toResponse(categorisation)
+    }
+
+    @Transactional
     suspend fun updateTransaction(userId: UUID, transactionId: UUID, request: UpdateTransactionRequest): TransactionResponse {
         val existing = transactionRepository.findByIdAndUserId(transactionId, userId)
             ?: throw TransactionNotFoundException("Transaction not found or access denied")

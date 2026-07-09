@@ -44,6 +44,9 @@ dependencies {
     // JSON
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
 
+    // PDF statement text extraction (isolated on boundedElastic)
+    implementation("org.apache.pdfbox:pdfbox:3.0.2")
+
     // JWT — jjwt 0.12.x
     implementation("io.jsonwebtoken:jjwt-api:0.12.5")
     runtimeOnly("io.jsonwebtoken:jjwt-impl:0.12.5")
