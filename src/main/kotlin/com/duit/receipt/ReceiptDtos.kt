@@ -27,7 +27,12 @@ data class ReceiptExtractionResponse(
     val extractionId: UUID,
     val extractedData: ExtractedReceiptData,
     val rawOcrText: String,
-    val confidence: String
+    val confidence: String,
+    val suggestedCategoryId: UUID? = null,
+    val suggestedCategoryName: String? = null,
+    val similarityScore: Double? = null,
+    val categorisationConfidence: String? = null,
+    val categorisationMessage: String? = null
 )
 
 data class ConfirmExtractionRequest(

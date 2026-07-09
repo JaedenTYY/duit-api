@@ -64,7 +64,12 @@ data class TransactionResponse(
     val description: String?,
     val source: String,
     val occurredAt: Instant,
-    val createdAt: Instant
+    val createdAt: Instant,
+    val suggestedCategoryId: UUID? = null,
+    val suggestedCategoryName: String? = null,
+    val similarityScore: Double? = null,
+    val categorisationConfidence: String? = null,
+    val categorisationMessage: String? = null
 )
 
 data class TransactionPageResponse(

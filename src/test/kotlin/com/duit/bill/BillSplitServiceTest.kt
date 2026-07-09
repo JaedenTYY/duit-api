@@ -94,6 +94,7 @@ class BillSplitServiceTest {
             providers = listOf(SidecarOcrProvider("http://localhost:8082/ocr")),
             configuredProvider = "sidecar"
         )
+        val mockCategorisationService = mockk<com.duit.merchant.MerchantCategorisationService>()
         val mockReceiptService = ReceiptService(
             ocrService = mockOcrService,
             aiExtractionService = aiExtractionService,
@@ -101,7 +102,15 @@ class BillSplitServiceTest {
             merchantService = mockk(),
             transactionRepository = mockk(),
             categoryRepository = mockk(),
-            objectMapper = jacksonObjectMapper()
+            objectMapper = jacksonObjectMapper(),
+            categorisationService = mockCategorisationService
+        )
+        coEvery { mockCategorisationService.categorise(any()) } returns com.duit.merchant.CategorisationResult(
+            merchantId = null,
+            merchantName = "mock",
+            categoryId = null,
+            similarityScore = 0.0,
+            confidence = com.duit.merchant.ConfidenceLevel.LOW
         )
         val service = BillSplitService(
             mockReceiptService,

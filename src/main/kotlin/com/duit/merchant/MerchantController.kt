@@ -11,7 +11,10 @@ import java.util.UUID
 
 @RestController
 @RequestMapping("/merchants")
-class MerchantController(private val merchantService: MerchantService) {
+class MerchantController(
+    private val merchantService: MerchantService,
+    private val categorisationService: MerchantCategorisationService
+) {
 
     @GetMapping("/search")
     suspend fun search(
@@ -19,4 +22,11 @@ class MerchantController(private val merchantService: MerchantService) {
         @RequestParam q: String
     ): ApiResponse<List<MerchantResponse>> =
         merchantService.search(q).toApiResponse()
+
+    @GetMapping("/categorise")
+    suspend fun categorise(
+        @AuthenticationPrincipal userId: UUID,
+        @RequestParam name: String
+    ): ApiResponse<CategorisationResult> =
+        categorisationService.categorise(name).toApiResponse()
 }

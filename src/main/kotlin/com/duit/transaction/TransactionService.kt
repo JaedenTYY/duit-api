@@ -20,7 +20,8 @@ class TransactionService(
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val merchantService: MerchantService,
-    private val merchantRepository: MerchantRepository
+    private val merchantRepository: MerchantRepository,
+    private val categorisationService: com.duit.merchant.MerchantCategorisationService
 ) {
     private val moneyScale = 4
     private val rateScale = 6
@@ -71,7 +72,11 @@ class TransactionService(
         val amount = request.amount.setScale(moneyScale, roundingMode)
         val amountMyr = amount.multiply(fxRate).setScale(moneyScale, roundingMode)
 
+        val categorisation = request.merchantName?.let { categorisationService.categorise(it) }
         val merchantId = request.merchantName?.let { merchantService.findOrCreate(it).id }
+        
+        // Use categorisation if categoryId is not provided
+        val finalCategoryId = request.categoryId ?: if (categorisation?.confidence == com.duit.merchant.ConfidenceLevel.HIGH) categorisation.categoryId else null
 
         val transaction = Transaction(
             userId = userId,
@@ -80,13 +85,13 @@ class TransactionService(
             amountMyr = amountMyr,
             fxRate = fxRate,
             merchantId = merchantId,
-            categoryId = request.categoryId,
+            categoryId = finalCategoryId,
             description = request.description,
             occurredAt = request.occurredAt,
             source = "manual"
         )
 
-        return transactionRepository.save(transaction).toResponse()
+        return transactionRepository.save(transaction).toResponse(categorisation)
     }
 
     @Transactional
@@ -177,9 +182,9 @@ class TransactionService(
         )
     }
 
-    private suspend fun Transaction.toResponse(): TransactionResponse {
+    private suspend fun Transaction.toResponse(categorisation: com.duit.merchant.CategorisationResult? = null): TransactionResponse {
         val category = categoryId?.let { categoryRepository.findById(it) }
-        val merchantName = merchantId?.let { merchantRepository.findById(it)?.name }
+        val merchantNameStr = merchantId?.let { merchantRepository.findById(it)?.name }
 
         return TransactionResponse(
             id = id ?: error("Transaction ID must not be null after save"),
@@ -189,7 +194,7 @@ class TransactionService(
             amountMyr = amountMyr.toPlainString(),
             fxRate = fxRate.toPlainString(),
             merchantId = merchantId,
-            merchantName = merchantName,
+            merchantName = merchantNameStr,
             categoryId = categoryId,
             categoryName = category?.name,
             categoryIcon = category?.icon,
@@ -197,7 +202,18 @@ class TransactionService(
             description = description,
             source = source,
             occurredAt = occurredAt,
-            createdAt = createdAt
+            createdAt = createdAt,
+            suggestedCategoryId = categorisation?.categoryId,
+            suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
+            similarityScore = categorisation?.similarityScore,
+            categorisationConfidence = categorisation?.confidence?.name,
+            categorisationMessage = categorisation?.let {
+                when (it.confidence) {
+                    com.duit.merchant.ConfidenceLevel.HIGH -> "Auto-categorised with high confidence"
+                    com.duit.merchant.ConfidenceLevel.MEDIUM -> "Suggested category based on similar merchants"
+                    com.duit.merchant.ConfidenceLevel.LOW -> "Low confidence, please select a category manually"
+                }
+            }
         )
     }
 }

@@ -26,7 +26,8 @@ class ReceiptService(
     private val merchantService: MerchantService,
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
-    private val objectMapper: ObjectMapper
+    private val objectMapper: ObjectMapper,
+    private val categorisationService: com.duit.merchant.MerchantCategorisationService
 ) {
     private val logger = org.slf4j.LoggerFactory.getLogger(ReceiptService::class.java)
 
@@ -56,11 +57,24 @@ class ReceiptService(
             )
         )
 
+        val categorisation = extractedData.merchantName?.let { categorisationService.categorise(it) }
+
         return ReceiptExtractionResponse(
             extractionId = extraction.id ?: error("Extraction ID null after save"),
             extractedData = extractedData,
             rawOcrText = ocrText,
-            confidence = extractedData.confidence
+            confidence = extractedData.confidence,
+            suggestedCategoryId = categorisation?.categoryId,
+            suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
+            similarityScore = categorisation?.similarityScore,
+            categorisationConfidence = categorisation?.confidence?.name,
+            categorisationMessage = categorisation?.let {
+                when (it.confidence) {
+                    com.duit.merchant.ConfidenceLevel.HIGH -> "Auto-categorised with high confidence"
+                    com.duit.merchant.ConfidenceLevel.MEDIUM -> "Suggested category based on similar merchants"
+                    com.duit.merchant.ConfidenceLevel.LOW -> "Low confidence, please select a category manually"
+                }
+            }
         )
     }
 
@@ -73,6 +87,7 @@ class ReceiptService(
             throw ReceiptProcessingException("Extraction already processed")
         }
 
+        val categorisation = request.merchantName?.let { categorisationService.categorise(it) }
         val merchantId = request.merchantName?.let { merchantService.findOrCreate(it).id }
         
         val fxRate = when {
@@ -84,6 +99,9 @@ class ReceiptService(
         val amount = request.amount.setScale(moneyScale, roundingMode)
         val amountMyr = amount.multiply(fxRate).setScale(moneyScale, roundingMode)
 
+        // Use categorisation if categoryId is not provided
+        val finalCategoryId = request.categoryId ?: if (categorisation?.confidence == com.duit.merchant.ConfidenceLevel.HIGH) categorisation.categoryId else null
+
         val transaction = transactionRepository.save(
             Transaction(
                 userId = userId,
@@ -92,7 +110,7 @@ class ReceiptService(
                 amountMyr = amountMyr,
                 fxRate = fxRate,
                 merchantId = merchantId,
-                categoryId = request.categoryId,
+                categoryId = finalCategoryId,
                 description = request.description,
                 occurredAt = request.occurredAt,
                 source = "receipt"
@@ -106,10 +124,10 @@ class ReceiptService(
             )
         )
 
-        return transaction.toResponse()
+        return transaction.toResponse(categorisation)
     }
 
-    private suspend fun Transaction.toResponse(): TransactionResponse {
+    private suspend fun Transaction.toResponse(categorisation: com.duit.merchant.CategorisationResult? = null): TransactionResponse {
         val category = categoryId?.let { categoryRepository.findById(it) }
         val merchantName = merchantId?.let { merchantService.search(it.toString()).firstOrNull()?.name }
         
@@ -129,7 +147,18 @@ class ReceiptService(
             description = description,
             source = source,
             occurredAt = occurredAt,
-            createdAt = createdAt
+            createdAt = createdAt,
+            suggestedCategoryId = categorisation?.categoryId,
+            suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
+            similarityScore = categorisation?.similarityScore,
+            categorisationConfidence = categorisation?.confidence?.name,
+            categorisationMessage = categorisation?.let {
+                when (it.confidence) {
+                    com.duit.merchant.ConfidenceLevel.HIGH -> "Auto-categorised with high confidence"
+                    com.duit.merchant.ConfidenceLevel.MEDIUM -> "Suggested category based on similar merchants"
+                    com.duit.merchant.ConfidenceLevel.LOW -> "Low confidence, please select a category manually"
+                }
+            }
         )
     }
 
@@ -157,11 +186,24 @@ class ReceiptService(
             )
         )
 
+        val categorisation = extractedData.merchantName?.let { categorisationService.categorise(it) }
+
         return ReceiptExtractionResponse(
             extractionId = extraction.id ?: error("Extraction ID null after save"),
             extractedData = extractedData,
             rawOcrText = MockAiExtractionProvider.MOCK_RECEIPT_TEXT,
-            confidence = extractedData.confidence
+            confidence = extractedData.confidence,
+            suggestedCategoryId = categorisation?.categoryId,
+            suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
+            similarityScore = categorisation?.similarityScore,
+            categorisationConfidence = categorisation?.confidence?.name,
+            categorisationMessage = categorisation?.let {
+                when (it.confidence) {
+                    com.duit.merchant.ConfidenceLevel.HIGH -> "Auto-categorised with high confidence"
+                    com.duit.merchant.ConfidenceLevel.MEDIUM -> "Suggested category based on similar merchants"
+                    com.duit.merchant.ConfidenceLevel.LOW -> "Low confidence, please select a category manually"
+                }
+            }
         )
     }
 
