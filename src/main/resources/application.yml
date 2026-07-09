@@ -44,6 +44,10 @@ anthropic:
 
 app:
   mock-ai: ${APP_MOCK_AI:false}
+  anomaly:
+    threshold: ${APP_ANOMALY_THRESHOLD:0.65}
+    min-observations: ${APP_ANOMALY_MIN_OBSERVATIONS:20}
+    zone-id: ${APP_ANOMALY_ZONE_ID:Asia/Kuala_Lumpur}
 
 springdoc:
   swagger-ui:

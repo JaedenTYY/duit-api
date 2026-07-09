@@ -103,7 +103,8 @@ class BillSplitServiceTest {
             transactionRepository = mockk(),
             categoryRepository = mockk(),
             objectMapper = jacksonObjectMapper(),
-            categorisationService = mockCategorisationService
+            categorisationService = mockCategorisationService,
+            anomalyDetectionService = mockk()
         )
         coEvery { mockCategorisationService.categorise(any()) } returns com.duit.merchant.CategorisationResult(
             merchantId = null,

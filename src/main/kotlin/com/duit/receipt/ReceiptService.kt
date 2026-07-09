@@ -1,5 +1,6 @@
 package com.duit.receipt
 
+import com.duit.anomaly.AnomalyDetectionService
 import com.duit.merchant.MerchantService
 import com.duit.transaction.Transaction
 import com.duit.transaction.TransactionRepository
@@ -14,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional
 import org.springframework.web.reactive.function.BodyInserters
 import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.reactive.function.client.awaitBody
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
@@ -27,7 +29,8 @@ class ReceiptService(
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val objectMapper: ObjectMapper,
-    private val categorisationService: com.duit.merchant.MerchantCategorisationService
+    private val categorisationService: com.duit.merchant.MerchantCategorisationService,
+    private val anomalyDetectionService: AnomalyDetectionService
 ) {
     private val logger = org.slf4j.LoggerFactory.getLogger(ReceiptService::class.java)
 
@@ -124,6 +127,7 @@ class ReceiptService(
             )
         )
 
+        anomalyDetectionService.processTransaction(transaction).then().awaitSingleOrNull()
         return transaction.toResponse(categorisation)
     }
 

@@ -129,6 +129,18 @@ class GlobalExceptionHandler {
         error = ErrorDetail(code = "INSIGHT_NOT_FOUND", message = ex.message ?: "Insight not found")
     )
 
+    @ExceptionHandler(com.duit.anomaly.AnomalyNotFoundException::class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    fun handleAnomalyNotFound(ex: com.duit.anomaly.AnomalyNotFoundException) = ApiError(
+        error = ErrorDetail(code = "ANOMALY_NOT_FOUND", message = ex.message ?: "Anomaly alert not found")
+    )
+
+    @ExceptionHandler(com.duit.anomaly.InvalidAnomalyResolutionException::class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    fun handleInvalidAnomalyResolution(ex: com.duit.anomaly.InvalidAnomalyResolutionException) = ApiError(
+        error = ErrorDetail(code = "INVALID_ANOMALY_RESOLUTION", message = ex.message ?: "Invalid anomaly status")
+    )
+
     @ExceptionHandler(Exception::class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     fun handleGeneric(ex: Exception): ApiError {

@@ -2,8 +2,10 @@ package com.duit.transaction
 
 import com.duit.category.CategoryRepository
 import com.duit.category.toResponse
+import com.duit.anomaly.AnomalyDetectionService
 import com.duit.merchant.MerchantService
 import com.duit.merchant.MerchantRepository
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import kotlinx.coroutines.flow.map
@@ -21,7 +23,8 @@ class TransactionService(
     private val categoryRepository: CategoryRepository,
     private val merchantService: MerchantService,
     private val merchantRepository: MerchantRepository,
-    private val categorisationService: com.duit.merchant.MerchantCategorisationService
+    private val categorisationService: com.duit.merchant.MerchantCategorisationService,
+    private val anomalyDetectionService: AnomalyDetectionService
 ) {
     private val moneyScale = 4
     private val rateScale = 6
@@ -91,7 +94,9 @@ class TransactionService(
             source = "manual"
         )
 
-        return transactionRepository.save(transaction).toResponse(categorisation)
+        val saved = transactionRepository.save(transaction)
+        anomalyDetectionService.processTransaction(saved).then().awaitSingleOrNull()
+        return saved.toResponse(categorisation)
     }
 
     @Transactional
