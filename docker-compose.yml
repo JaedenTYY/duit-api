@@ -35,14 +35,18 @@ services:
     networks:
       - duit-network
 
-  tesseract:
-    # build: ./services/ocr
-    # Placeholder for OCR service
-    image: alpine
-    container_name: duit-tesseract
-    command: tail -f /dev/null
+  ocr:
+    build: ./services/ocr
+    container_name: duit-ocr
     ports:
       - "8082:8082"
+    environment:
+      - OCR_ENGINE=tesseract
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8082/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     networks:
       - duit-network
 

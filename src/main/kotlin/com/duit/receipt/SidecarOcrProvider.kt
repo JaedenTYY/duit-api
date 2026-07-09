@@ -22,6 +22,7 @@ class SidecarOcrProvider(
 
         val ocrResponse = try {
             ocrClient.post()
+                .uri("/ocr")
                 .contentType(MediaType.MULTIPART_FORM_DATA)
                 .body(BodyInserters.fromMultipartData(bodyBuilder.build()))
                 .retrieve()
@@ -37,5 +38,5 @@ class SidecarOcrProvider(
         return ocrResponse.text
     }
 
-    data class OcrResponse(val text: String, val confidence: String)
+    data class OcrResponse(val text: String, val confidence: Double, val provider: String)
 }

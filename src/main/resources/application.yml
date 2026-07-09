@@ -27,7 +27,7 @@ jwt:
 
 ocr:
   service:
-    url: ${OCR_SERVICE_URL:http://localhost:8082/ocr}
+    url: ${OCR_SERVICE_URL:http://localhost:8082}
 
 ai:
   provider: ${AI_PROVIDER:claude}
