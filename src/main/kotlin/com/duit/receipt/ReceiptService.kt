@@ -6,8 +6,6 @@ import com.duit.transaction.TransactionRepository
 import com.duit.transaction.TransactionResponse
 import com.duit.category.CategoryRepository
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
-import kotlinx.coroutines.reactor.awaitSingle
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.MediaType
 import org.springframework.http.client.MultipartBodyBuilder
@@ -22,74 +20,37 @@ import java.util.UUID
 
 @Service
 class ReceiptService(
-    @Value("\${ocr.service.url}") private val ocrUrl: String,
-    @Value("\${anthropic.api-key}") private val anthropicApiKey: String,
+    private val ocrService: OcrService,
+    private val aiExtractionService: AiExtractionService,
     private val receiptExtractionRepository: ReceiptExtractionRepository,
     private val merchantService: MerchantService,
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
     private val objectMapper: ObjectMapper
 ) {
-    private val ocrClient = WebClient.builder().baseUrl(ocrUrl).build()
-    private val anthropicClient = WebClient.builder().baseUrl("https://api.anthropic.com").build()
+    private val logger = org.slf4j.LoggerFactory.getLogger(ReceiptService::class.java)
 
     private val moneyScale = 4
     private val rateScale = 6
     private val roundingMode = RoundingMode.HALF_UP
 
     suspend fun processReceipt(userId: UUID, imageBytes: ByteArray, contentType: String): ReceiptExtractionResponse {
+        if (aiExtractionService.isMockMode()) {
+            return mockReceiptExtraction(userId, imageBytes, contentType)
+        }
+
         // STEP 1: OCR
-        val bodyBuilder = MultipartBodyBuilder()
-        bodyBuilder.part("file", imageBytes).contentType(MediaType.parseMediaType(contentType)).filename("receipt.jpg")
+        val ocrText = ocrService.performOcr(imageBytes, contentType)
 
-        val ocrResponse = try {
-            ocrClient.post()
-                .contentType(MediaType.MULTIPART_FORM_DATA)
-                .body(BodyInserters.fromMultipartData(bodyBuilder.build()))
-                .retrieve()
-                .awaitBody<OcrResponse>()
-        } catch (e: Exception) {
-            throw ReceiptProcessingException("OCR service unavailable: ${e.message}")
-        }
-
-        if (ocrResponse.text.isBlank()) {
-            throw ReceiptProcessingException("Could not extract text from image")
-        }
-
-        // STEP 2: Claude Extraction
-        val anthropicRequest = mapOf(
-            "model" to "claude-sonnet-4-20250514",
-            "max_tokens" to 1024,
-            "system" to CLAUDE_EXTRACTION_SYSTEM_PROMPT,
-            "messages" to listOf(mapOf("role" to "user", "content" to "Extract from this receipt text:\n\n${ocrResponse.text}"))
-        )
-
-        val anthropicResponse = try {
-            anthropicClient.post()
-                .uri("/v1/messages")
-                .header("x-api-key", anthropicApiKey)
-                .header("anthropic-version", "2023-06-01")
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(anthropicRequest)
-                .retrieve()
-                .awaitBody<AnthropicResponse>()
-        } catch (e: Exception) {
-            throw ReceiptProcessingException("Anthropic API error: ${e.message}")
-        }
-
-        val jsonText = anthropicResponse.content[0].text
-        val extractedData = try {
-            objectMapper.readValue<ExtractedReceiptData>(jsonText)
-        } catch (e: Exception) {
-            throw ReceiptProcessingException("Failed to parse extraction response: ${e.message}")
-        }
+        // STEP 2: AI Extraction
+        val extractedData = aiExtractionService.extract(ocrText)
 
         // STEP 3: Persist
         val extraction = receiptExtractionRepository.save(
             ReceiptExtraction(
                 userId = userId,
-                rawOcrText = ocrResponse.text,
-                extractedData = objectMapper.writeValueAsString(extractedData),
+                rawOcrText = ocrText,
+                extractedData = io.r2dbc.postgresql.codec.Json.of(objectMapper.writeValueAsString(extractedData)),
                 confidence = extractedData.confidence,
                 status = "pending"
             )
@@ -98,7 +59,7 @@ class ReceiptService(
         return ReceiptExtractionResponse(
             extractionId = extraction.id ?: error("Extraction ID null after save"),
             extractedData = extractedData,
-            rawOcrText = ocrResponse.text,
+            rawOcrText = ocrText,
             confidence = extractedData.confidence
         )
     }
@@ -172,38 +133,39 @@ class ReceiptService(
         )
     }
 
-    companion object {
-        private const val CLAUDE_EXTRACTION_SYSTEM_PROMPT = """
-        You are a receipt data extraction engine for Southeast Asian receipts.
-        Extract ONLY the following fields and return ONLY valid JSON with no preamble,
-        no explanation, and no markdown code fences.
+    private suspend fun mockReceiptExtraction(
+        userId: UUID,
+        imageBytes: ByteArray,
+        contentType: String
+    ): ReceiptExtractionResponse {
+        logger.warn(
+            "APP_MOCK_AI is enabled; using mock receipt extraction for userId={}, contentType={}, bytes={}",
+            userId,
+            contentType,
+            imageBytes.size
+        )
 
-        Required JSON schema:
-        {
-          "merchantName": string or null,
-          "merchantCategoryHint": string or null,
-          "date": "YYYY-MM-DD" or null,
-          "currency": "MYR" or "SGD" or "IDR" or "USD" or "THB",
-          "lineItems": [{"name": string, "qty": number, "unitPrice": number}],
-          "subtotal": number or null,
-          "tax": number or null,
-          "total": number,
-          "paymentMethod": "cash" or "card" or "ewallet" or "unknown",
-          "confidence": "high" or "medium" or "low"
-        }
+        val extractedData = aiExtractionService.extract(MockAiExtractionProvider.MOCK_RECEIPT_TEXT)
 
-        Rules:
-        - currency defaults to MYR if the receipt appears Malaysian
-        - total is mandatory — infer from subtotal + tax if not stated explicitly
-        - If a field cannot be determined, use null
-        - low confidence is always better than invented data
-        - Return ONLY the JSON object. No other text.
-        """
+        val extraction = receiptExtractionRepository.save(
+            ReceiptExtraction(
+                userId = userId,
+                rawOcrText = MockAiExtractionProvider.MOCK_RECEIPT_TEXT,
+                extractedData = io.r2dbc.postgresql.codec.Json.of(objectMapper.writeValueAsString(extractedData)),
+                confidence = extractedData.confidence,
+                status = "pending"
+            )
+        )
+
+        return ReceiptExtractionResponse(
+            extractionId = extraction.id ?: error("Extraction ID null after save"),
+            extractedData = extractedData,
+            rawOcrText = MockAiExtractionProvider.MOCK_RECEIPT_TEXT,
+            confidence = extractedData.confidence
+        )
     }
 
-    data class OcrResponse(val text: String, val confidence: String)
-    data class AnthropicResponse(val content: List<AnthropicContent>)
-    data class AnthropicContent(val text: String)
+
 }
 
 class ReceiptProcessingException(message: String) : RuntimeException(message)

@@ -44,8 +44,8 @@ class BillSplitService(
         }
 
         val items = receipt.lineItems.map { lineItem ->
-            val quantity = BigDecimal.valueOf(lineItem.qty).money()
-            val unitPrice = BigDecimal.valueOf(lineItem.unitPrice).money()
+            val quantity = lineItem.qty.money()
+            val unitPrice = lineItem.unitPrice.money()
             val lineTotal = quantity.multiply(unitPrice).money()
             if (lineItem.name.isBlank()) {
                 throw BillValidationException("Receipt item name must not be blank")
@@ -57,10 +57,10 @@ class BillSplitService(
         }
 
         val itemSubtotal = items.sumOf { it.lineTotal }.money()
-        val subtotal = receipt.subtotal?.let { BigDecimal.valueOf(it).money() } ?: itemSubtotal
-        val taxAmount = receipt.tax?.let { BigDecimal.valueOf(it).money() } ?: BigDecimal.ZERO.money()
-        val serviceCharge = BigDecimal.ZERO.money()
-        val totalAmount = BigDecimal.valueOf(receipt.total).money()
+        val subtotal = receipt.subtotal?.money() ?: itemSubtotal
+        val taxAmount = receipt.tax?.money() ?: BigDecimal.ZERO.money()
+        val serviceCharge = receipt.serviceCharge?.money() ?: BigDecimal.ZERO.money()
+        val totalAmount = receipt.total.money()
         if (subtotal <= BigDecimal.ZERO) {
             throw BillValidationException("Bill subtotal must be greater than zero")
         }

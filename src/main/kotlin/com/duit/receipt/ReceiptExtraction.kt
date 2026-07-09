@@ -1,5 +1,6 @@
 package com.duit.receipt
 
+import io.r2dbc.postgresql.codec.Json
 import org.springframework.data.annotation.Id
 import org.springframework.data.relational.core.mapping.Column
 import org.springframework.data.relational.core.mapping.Table
@@ -17,7 +18,7 @@ data class ReceiptExtraction(
     @Column("raw_ocr_text")
     val rawOcrText: String,
     @Column("extracted_data")
-    val extractedData: String,
+    val extractedData: Json,
     val confidence: String,
     val status: String = "pending",
     @Column("created_at")

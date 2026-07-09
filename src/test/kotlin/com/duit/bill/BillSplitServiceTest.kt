@@ -1,9 +1,16 @@
 package com.duit.bill
 
 import com.duit.receipt.ExtractedReceiptData
+import com.duit.receipt.AiExtractionService
 import com.duit.receipt.LineItem
+import com.duit.receipt.MockAiExtractionProvider
+import com.duit.receipt.OcrService
+import com.duit.receipt.ReceiptExtraction
+import com.duit.receipt.ReceiptExtractionRepository
 import com.duit.receipt.ReceiptExtractionResponse
 import com.duit.receipt.ReceiptService
+import com.duit.receipt.SidecarOcrProvider
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.mockk.coEvery
 import io.mockk.coJustRun
 import io.mockk.every
@@ -71,6 +78,70 @@ class BillSplitServiceTest {
         assertEquals("10.0000", response.taxAmount)
         assertEquals("110.0000", response.totalAmount)
         assertEquals(2, response.items.size)
+    }
+
+    @Test
+    fun `mock ai mode creates bill from uploaded receipt file`() = runBlocking {
+        val ownerId = UUID.randomUUID()
+        val billId = UUID.randomUUID()
+        val extractionRepository = mockk<ReceiptExtractionRepository>()
+        val aiExtractionService = AiExtractionService(
+            providers = listOf(MockAiExtractionProvider()),
+            configuredProvider = "claude",
+            mockAi = true
+        )
+        val mockOcrService = OcrService(
+            providers = listOf(SidecarOcrProvider("http://localhost:8082/ocr")),
+            configuredProvider = "sidecar"
+        )
+        val mockReceiptService = ReceiptService(
+            ocrService = mockOcrService,
+            aiExtractionService = aiExtractionService,
+            receiptExtractionRepository = extractionRepository,
+            merchantService = mockk(),
+            transactionRepository = mockk(),
+            categoryRepository = mockk(),
+            objectMapper = jacksonObjectMapper()
+        )
+        val service = BillSplitService(
+            mockReceiptService,
+            billRepository,
+            billItemRepository,
+            participantRepository,
+            claimRepository,
+            qrRepository,
+            qrService,
+            tokenService,
+            BillShareCalculator()
+        )
+
+        coEvery { extractionRepository.save(any()) } answers {
+            firstArg<ReceiptExtraction>().copy(id = UUID.randomUUID())
+        }
+        coEvery { qrService.defaultOrSelectedProfile(ownerId, null) } returns null
+        every { tokenService.newShareToken() } returns "mock-share-token"
+        coEvery { billRepository.save(any()) } answers {
+            firstArg<Bill>().copy(id = billId)
+        }
+        every { billItemRepository.saveAll(any<Iterable<BillItem>>()) } answers {
+            flowOf(
+                *firstArg<Iterable<BillItem>>()
+                    .map { it.copy(id = UUID.randomUUID()) }
+                    .toList()
+                    .toTypedArray()
+            )
+        }
+
+        val response = service.createFromReceipt(ownerId, imagePart())
+
+        assertEquals(billId, response.id)
+        assertEquals("Drip & Brew Cafe", response.merchantName)
+        assertEquals("MYR", response.currency)
+        assertEquals("60.0000", response.subtotal)
+        assertEquals("6.0000", response.serviceCharge)
+        assertEquals("3.9600", response.taxAmount)
+        assertEquals("69.9600", response.totalAmount)
+        assertEquals(listOf("Latte", "Iced Matcha", "Chicken Sandwich", "Burnt Cheesecake"), response.items.map { it.name })
     }
 
     @Test
@@ -211,12 +282,12 @@ class BillSplitServiceTest {
             date = "2026-07-08",
             currency = "MYR",
             lineItems = listOf(
-                LineItem(name = "Nasi Lemak", qty = 1.0, unitPrice = 60.0),
-                LineItem(name = "Teh Tarik", qty = 1.0, unitPrice = 40.0)
+                LineItem(name = "Nasi Lemak", qty = BigDecimal.ONE, unitPrice = BigDecimal("60.00")),
+                LineItem(name = "Teh Tarik", qty = BigDecimal.ONE, unitPrice = BigDecimal("40.00"))
             ),
-            subtotal = 100.0,
-            tax = 10.0,
-            total = 110.0,
+            subtotal = BigDecimal("100.00"),
+            tax = BigDecimal("10.00"),
+            total = BigDecimal("110.00"),
             paymentMethod = "card",
             confidence = "high"
         ),

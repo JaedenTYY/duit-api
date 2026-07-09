@@ -11,3 +11,6 @@ jwt:
 
 anthropic:
   api-key: test-anthropic-key
+
+qwen:
+  api-key: test-qwen-key

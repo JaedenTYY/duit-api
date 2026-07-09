@@ -31,3 +31,4 @@ redis_data/
 *-credentials.json
 *service-account*.json
 *credentials*.json
+!credentials.example.json

@@ -12,14 +12,16 @@ data class ExtractedReceiptData(
     val date: String?,
     val currency: String,
     val lineItems: List<LineItem>,
-    val subtotal: Double?,
-    val tax: Double?,
-    val total: Double,
+    val subtotal: BigDecimal?,
+    val serviceCharge: BigDecimal? = null,
+    val tax: BigDecimal?,
+    val discountAmount: BigDecimal? = null,
+    val total: BigDecimal,
     val paymentMethod: String,
     val confidence: String
 )
 
-data class LineItem(val name: String, val qty: Double, val unitPrice: Double)
+data class LineItem(val name: String, val qty: BigDecimal, val unitPrice: BigDecimal)
 
 data class ReceiptExtractionResponse(
     val extractionId: UUID,

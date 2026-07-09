@@ -1,5 +1,6 @@
 server:
   port: 8080
+  max-http-request-header-size: 32KB
 
 spring:
   application:
@@ -28,9 +29,21 @@ ocr:
   service:
     url: ${OCR_SERVICE_URL:http://localhost:8082/ocr}
 
+ai:
+  provider: ${AI_PROVIDER:claude}
+
+qwen:
+  api-key: ${QWEN_API_KEY:}
+  base-url: ${QWEN_BASE_URL:https://dashscope-intl.aliyuncs.com/compatible-mode/v1}
+  model: ${QWEN_MODEL:qwen-plus}
+
 anthropic:
-  api-key: ${ANTHROPIC_API_KEY}
-  base-url: https://api.anthropic.com
+  api-key: ${CLAUDE_API_KEY:${ANTHROPIC_API_KEY:}}
+  base-url: ${CLAUDE_BASE_URL:https://api.anthropic.com}
+  model: ${CLAUDE_MODEL:claude-sonnet-4-20250514}
+
+app:
+  mock-ai: ${APP_MOCK_AI:false}
 
 springdoc:
   swagger-ui:
