@@ -123,6 +123,12 @@ class GlobalExceptionHandler {
         error = ErrorDetail(code = "PAYMENT_QR_PROFILE_NOT_FOUND", message = ex.message ?: "Payment QR profile not found")
     )
 
+    @ExceptionHandler(com.duit.insight.InsightNotFoundException::class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    fun handleInsightNotFound(ex: com.duit.insight.InsightNotFoundException) = ApiError(
+        error = ErrorDetail(code = "INSIGHT_NOT_FOUND", message = ex.message ?: "Insight not found")
+    )
+
     @ExceptionHandler(Exception::class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     fun handleGeneric(ex: Exception): ApiError {
