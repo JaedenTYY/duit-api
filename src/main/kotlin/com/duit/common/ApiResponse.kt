@@ -159,6 +159,30 @@ class GlobalExceptionHandler {
         error = ErrorDetail(code = "STATEMENT_CONFLICT", message = ex.message ?: "Statement cannot be changed")
     )
 
+    @ExceptionHandler(com.duit.gmail.GmailConnectionException::class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    fun handleGmailConnection(ex: com.duit.gmail.GmailConnectionException) = ApiError(
+        error = ErrorDetail(code = "GMAIL_CONNECTION_ERROR", message = ex.message ?: "Gmail connection failed")
+    )
+
+    @ExceptionHandler(com.duit.gmail.GmailExtractionNotFoundException::class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    fun handleGmailExtractionNotFound(ex: com.duit.gmail.GmailExtractionNotFoundException) = ApiError(
+        error = ErrorDetail(code = "GMAIL_EXTRACTION_NOT_FOUND", message = ex.message ?: "eReceipt not found")
+    )
+
+    @ExceptionHandler(com.duit.gmail.GmailExtractionConflictException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleGmailExtractionConflict(ex: com.duit.gmail.GmailExtractionConflictException) = ApiError(
+        error = ErrorDetail(code = "GMAIL_EXTRACTION_CONFLICT", message = ex.message ?: "eReceipt cannot be changed")
+    )
+
+    @ExceptionHandler(com.duit.gmail.GmailValidationException::class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    fun handleGmailValidation(ex: com.duit.gmail.GmailValidationException) = ApiError(
+        error = ErrorDetail(code = "INVALID_GMAIL_ERECEIPT", message = ex.message ?: "Invalid eReceipt")
+    )
+
     @ExceptionHandler(Exception::class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     fun handleGeneric(ex: Exception): ApiError {

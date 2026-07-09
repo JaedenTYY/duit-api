@@ -35,6 +35,14 @@ ai:
 statement:
   provider: ${STATEMENT_PROVIDER:mock}
 
+gmail:
+  provider: ${GMAIL_PROVIDER:mock}
+  client-id: ${GMAIL_CLIENT_ID:}
+  client-secret: ${GMAIL_CLIENT_SECRET:}
+  redirect-uri: ${GMAIL_REDIRECT_URI:http://localhost:8080/gmail/callback}
+  frontend-url: ${GMAIL_FRONTEND_URL:http://localhost:5173/gmail}
+  token-encryption-key: ${GMAIL_TOKEN_ENCRYPTION_KEY:}
+
 qwen:
   api-key: ${QWEN_API_KEY:}
   base-url: ${QWEN_BASE_URL:https://dashscope-intl.aliyuncs.com/compatible-mode/v1}

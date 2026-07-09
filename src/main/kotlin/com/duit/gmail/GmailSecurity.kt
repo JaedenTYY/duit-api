@@ -1,0 +1,191 @@
+package com.duit.gmail
+
+import org.springframework.beans.factory.annotation.Value
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate
+import org.springframework.stereotype.Service
+import org.springframework.util.LinkedMultiValueMap
+import org.springframework.web.reactive.function.BodyInserters
+import org.springframework.web.reactive.function.client.WebClient
+import org.springframework.web.util.UriComponentsBuilder
+import reactor.core.publisher.Mono
+import java.nio.ByteBuffer
+import java.security.SecureRandom
+import java.time.Duration
+import java.util.Base64
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import com.fasterxml.jackson.annotation.JsonProperty
+
+@Service
+class GmailTokenEncryptionService(
+    @Value("\${gmail.token-encryption-key:}") private val encodedKey: String
+) {
+    private val secureRandom = SecureRandom()
+
+    fun encrypt(plaintext: String): String {
+        val iv = ByteArray(12).also(secureRandom::nextBytes)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key(), GCMParameterSpec(128, iv))
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        return Base64.getEncoder().encodeToString(
+            ByteBuffer.allocate(iv.size + ciphertext.size).put(iv).put(ciphertext).array()
+        )
+    }
+
+    fun decrypt(payload: String): String {
+        val bytes = try {
+            Base64.getDecoder().decode(payload)
+        } catch (error: IllegalArgumentException) {
+            throw GmailConnectionException("Stored Gmail token is invalid", error)
+        }
+        if (bytes.size <= 12) throw GmailConnectionException("Stored Gmail token is invalid")
+        val iv = bytes.copyOfRange(0, 12)
+        val ciphertext = bytes.copyOfRange(12, bytes.size)
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
+        } catch (error: Exception) {
+            throw GmailConnectionException("Stored Gmail token could not be decrypted", error)
+        }
+    }
+
+    private fun key(): SecretKeySpec {
+        val decoded = try {
+            Base64.getDecoder().decode(encodedKey)
+        } catch (error: IllegalArgumentException) {
+            throw GmailConnectionException("GMAIL_TOKEN_ENCRYPTION_KEY must be base64 encoded", error)
+        }
+        if (decoded.size != 32) {
+            throw GmailConnectionException("GMAIL_TOKEN_ENCRYPTION_KEY must decode to exactly 32 bytes")
+        }
+        return SecretKeySpec(decoded, "AES")
+    }
+}
+
+@Service
+class GmailOAuthStateService(
+    private val redisTemplate: ReactiveStringRedisTemplate
+) {
+    fun create(userId: UUID): Mono<String> {
+        val state = UUID.randomUUID().toString().replace("-", "") +
+            UUID.randomUUID().toString().replace("-", "")
+        return redisTemplate.opsForValue()
+            .set(key(state), userId.toString(), Duration.ofMinutes(10))
+            .flatMap { stored ->
+                if (stored) Mono.just(state)
+                else Mono.error(GmailConnectionException("Unable to create Gmail OAuth state"))
+            }
+    }
+
+    fun consume(state: String): Mono<UUID> =
+        redisTemplate.opsForValue()
+            .getAndDelete(key(state))
+            .switchIfEmpty(Mono.error(GmailConnectionException("Gmail OAuth state is invalid or expired")))
+            .map { value ->
+                try {
+                    UUID.fromString(value)
+                } catch (error: IllegalArgumentException) {
+                    throw GmailConnectionException("Gmail OAuth state is invalid", error)
+                }
+            }
+
+    private fun key(state: String) = "gmail:oauth-state:$state"
+}
+
+@Service
+class GoogleGmailOAuthClient(
+    @Value("\${gmail.client-id:}") private val clientId: String,
+    @Value("\${gmail.client-secret:}") private val clientSecret: String,
+    @Value("\${gmail.redirect-uri}") private val redirectUri: String
+) {
+    private val webClient = WebClient.builder().build()
+
+    fun authorizationUrl(state: String): String {
+        requireConfigured()
+        return UriComponentsBuilder
+            .fromUriString("https://accounts.google.com/o/oauth2/v2/auth")
+            .queryParam("client_id", clientId)
+            .queryParam("redirect_uri", redirectUri)
+            .queryParam("response_type", "code")
+            .queryParam("scope", GMAIL_READONLY_SCOPE)
+            .queryParam("access_type", "offline")
+            .queryParam("prompt", "consent")
+            .queryParam("include_granted_scopes", "false")
+            .queryParam("state", state)
+            .build()
+            .encode()
+            .toUriString()
+    }
+
+    fun exchangeCode(code: String): Mono<GoogleTokenResponse> {
+        requireConfigured()
+        val form = LinkedMultiValueMap<String, String>().apply {
+            add("client_id", clientId)
+            add("client_secret", clientSecret)
+            add("code", code)
+            add("grant_type", "authorization_code")
+            add("redirect_uri", redirectUri)
+        }
+        return webClient.post()
+            .uri("https://oauth2.googleapis.com/token")
+            .body(BodyInserters.fromFormData(form))
+            .retrieve()
+            .bodyToMono(GoogleTokenResponse::class.java)
+            .onErrorMap { GmailConnectionException("Google token exchange failed", it) }
+    }
+
+    fun refreshAccessToken(refreshToken: String): Mono<String> {
+        requireConfigured()
+        val form = LinkedMultiValueMap<String, String>().apply {
+            add("client_id", clientId)
+            add("client_secret", clientSecret)
+            add("refresh_token", refreshToken)
+            add("grant_type", "refresh_token")
+        }
+        return webClient.post()
+            .uri("https://oauth2.googleapis.com/token")
+            .body(BodyInserters.fromFormData(form))
+            .retrieve()
+            .bodyToMono(GoogleTokenResponse::class.java)
+            .map { it.accessToken }
+            .onErrorMap { GmailConnectionException("Google access token refresh failed", it) }
+    }
+
+    fun providerEmail(accessToken: String): Mono<String> =
+        webClient.get()
+            .uri("https://gmail.googleapis.com/gmail/v1/users/me/profile")
+            .headers { it.setBearerAuth(accessToken) }
+            .retrieve()
+            .bodyToMono(GmailProfileResponse::class.java)
+            .map { it.emailAddress }
+            .onErrorMap { GmailConnectionException("Unable to read Gmail profile", it) }
+
+    fun revoke(refreshToken: String): Mono<Void> {
+        val form = LinkedMultiValueMap<String, String>().apply { add("token", refreshToken) }
+        return webClient.post()
+            .uri("https://oauth2.googleapis.com/revoke")
+            .body(BodyInserters.fromFormData(form))
+            .retrieve()
+            .toBodilessEntity()
+            .then()
+    }
+
+    private fun requireConfigured() {
+        if (clientId.isBlank() || clientSecret.isBlank()) {
+            throw GmailConnectionException("Google Gmail OAuth client is not configured")
+        }
+    }
+}
+
+data class GoogleTokenResponse(
+    @JsonProperty("access_token") val accessToken: String,
+    @JsonProperty("refresh_token") val refreshToken: String? = null,
+    val scope: String? = null
+)
+
+data class GmailProfileResponse(
+    @JsonProperty("emailAddress") val emailAddress: String
+)

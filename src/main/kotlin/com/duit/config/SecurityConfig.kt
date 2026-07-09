@@ -36,6 +36,7 @@ class SecurityConfig(private val jwtService: JwtService) {
             .authorizeExchange { exchanges ->
                 exchanges
                     .pathMatchers("/auth/**").permitAll()
+                    .pathMatchers("/gmail/callback").permitAll()
                     .pathMatchers("/guest/bills/**").permitAll()
                     .pathMatchers(
                         "/swagger-ui.html",
