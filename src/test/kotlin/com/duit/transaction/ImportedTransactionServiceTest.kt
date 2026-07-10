@@ -12,12 +12,10 @@ import com.duit.merchant.MerchantRepository
 import com.duit.merchant.MerchantService
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import reactor.core.publisher.Mono
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -57,8 +55,7 @@ class ImportedTransactionServiceTest {
         coEvery { transactionRepository.save(any()) } answers {
             firstArg<Transaction>().copy(id = transactionId)
         }
-        every { anomalyDetectionService.processTransaction(any()) } returns
-            Mono.just(mockk<AnomalyProcessingResult>())
+        coEvery { anomalyDetectionService.processTransaction(any()) } returns mockk<AnomalyProcessingResult>()
         coEvery { categoryRepository.findById(categoryId) } returns category
         coEvery { merchantRepository.findById(merchantId) } returns merchant
 
@@ -76,7 +73,7 @@ class ImportedTransactionServiceTest {
         assertEquals(categoryId, response.categoryId)
         coVerify(exactly = 1) { categorisationService.categorise("ZUS Coffee") }
         coVerify(exactly = 1) { transactionRepository.save(match { it.source == "import" }) }
-        io.mockk.verify(exactly = 1) {
+        coVerify(exactly = 1) {
             anomalyDetectionService.processTransaction(match { it.id == transactionId })
         }
     }

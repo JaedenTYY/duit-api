@@ -134,7 +134,7 @@ class ReceiptService(
             receiptItems.map { it.copy(transactionId = transaction.id) }
         ).toList()
 
-        anomalyDetectionService.processTransaction(transaction).then().awaitSingleOrNull()
+        anomalyDetectionService.processTransaction(transaction)
         return transaction.toResponse(categorisation)
     }
 

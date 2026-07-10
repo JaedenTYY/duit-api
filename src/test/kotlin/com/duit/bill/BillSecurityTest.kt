@@ -1,5 +1,6 @@
 package com.duit.bill
 
+import com.duit.common.ErrorCode
 import com.ninjasquad.springmockk.MockkBean
 import io.mockk.coEvery
 import org.junit.jupiter.api.Test
@@ -37,6 +38,6 @@ class BillSecurityTest {
             .exchange()
             .expectStatus().isNotFound
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo("BILL_UNAVAILABLE")
+            .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_BILL_002.name)
     }
 }

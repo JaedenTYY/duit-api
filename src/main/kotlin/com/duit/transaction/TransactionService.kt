@@ -95,7 +95,7 @@ class TransactionService(
         )
 
         val saved = transactionRepository.save(transaction)
-        anomalyDetectionService.processTransaction(saved).then().awaitSingleOrNull()
+        anomalyDetectionService.processTransaction(saved)
         return saved.toResponse(categorisation)
     }
 
@@ -128,7 +128,7 @@ class TransactionService(
             source = "import"
         )
         val saved = transactionRepository.save(transaction)
-        anomalyDetectionService.processTransaction(saved).then().awaitSingleOrNull()
+        anomalyDetectionService.processTransaction(saved)
         return saved.toResponse(categorisation)
     }
 

@@ -1,10 +1,10 @@
 package com.duit.anomaly
 
 import com.duit.transaction.Transaction
+import kotlinx.coroutines.reactor.awaitSingle
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import reactor.core.publisher.Flux
-import reactor.core.publisher.Mono
 import java.util.UUID
 
 @Service
@@ -17,83 +17,66 @@ class AnomalyDetectionService(
     private val modelUpdater: OnlineAnomalyModelUpdater
 ) {
     @Transactional
-    fun processTransaction(transaction: Transaction): Mono<AnomalyProcessingResult> {
+    suspend fun processTransaction(transaction: Transaction): AnomalyProcessingResult {
         val transactionId = transaction.id
-            ?: return Mono.error(IllegalArgumentException("Transaction must be persisted before anomaly scoring"))
+            ?: throw IllegalArgumentException("Transaction must be persisted before anomaly scoring")
 
-        return modelRepository.initializeAndLock(transaction.userId)
-            .flatMap { storedModel ->
-                val baseline = if (storedModel.observationCount == 0L) {
-                    historyRepository.findBootstrapHistory(transaction.userId, transactionId)
-                        .reduce(storedModel) { model, historicalTransaction ->
-                            modelUpdater.update(model, historicalTransaction)
-                        }
-                } else {
-                    Mono.just(storedModel)
+        val storedModel = modelRepository.initializeAndLock(transaction.userId).awaitSingle()
+        val model = if (storedModel.observationCount == 0L) {
+            historyRepository.findBootstrapHistory(transaction.userId, transactionId)
+                .reduce(storedModel) { currentModel, historicalTransaction ->
+                    modelUpdater.update(currentModel, historicalTransaction)
                 }
-                baseline.flatMap { model ->
-                    alertRepository.transactionContext(transaction.merchantId, transaction.categoryId)
-                        .flatMap { context ->
-                            val features = featureExtractor.extract(transaction, context, model)
-                            val scoring = scorer.score(features, model)
-                            val updatedModel = modelUpdater.update(model, transaction)
+                .awaitSingle()
+        } else {
+            storedModel
+        }
 
-                            modelRepository.save(transaction.userId, updatedModel)
-                                .then(
-                                    if (scoring.isAnomaly) {
-                                        alertRepository.save(transaction.userId, transactionId, scoring)
-                                            .map { alert -> AnomalyProcessingResult(scoring, alert) }
-                                    } else {
-                                        Mono.just(AnomalyProcessingResult(scoring, null))
-                                    }
-                                )
-                        }
-                }
+        val context = alertRepository.transactionContext(transaction.merchantId, transaction.categoryId).awaitSingle()
+        val features = featureExtractor.extract(transaction, context, model)
+        val scoring = scorer.score(features, model)
+        val updatedModel = modelUpdater.update(model, transaction)
+
+        modelRepository.save(transaction.userId, updatedModel).awaitSingleOrNull()
+
+        return if (scoring.isAnomaly) {
+            val alert = alertRepository.save(transaction.userId, transactionId, scoring).awaitSingle()
+            AnomalyProcessingResult(scoring, alert)
+        } else {
+            AnomalyProcessingResult(scoring, null)
         }
     }
 
-    fun list(userId: UUID): Flux<AnomalyAlertResponse> =
-        alertRepository.findByUserId(userId).map { it.toResponse() }
+    suspend fun list(userId: UUID): List<AnomalyAlertResponse> =
+        alertRepository.findByUserId(userId).map { it.toResponse() }.collectList().awaitSingle()
 
-    fun latest(userId: UUID): Mono<AnomalyAlertResponse> =
-        alertRepository.findLatestByUserId(userId)
-            .switchIfEmpty(Mono.error(AnomalyNotFoundException("No anomaly alerts found")))
-            .map { it.toResponse() }
+    suspend fun latest(userId: UUID): AnomalyAlertResponse {
+        val latest = alertRepository.findLatestByUserId(userId).awaitSingleOrNull()
+            ?: throw AnomalyNotFoundException("No anomaly alerts found")
+        return latest.toResponse()
+    }
 
     @Transactional
-    fun resolve(userId: UUID, alertId: UUID, request: ResolveAnomalyRequest): Mono<AnomalyAlertResponse> {
+    suspend fun resolve(userId: UUID, alertId: UUID, request: ResolveAnomalyRequest): AnomalyAlertResponse {
         val status = request.status
         if (status == null || status == AnomalyStatus.pending) {
-            return Mono.error(InvalidAnomalyResolutionException("Status must be confirmed or dismissed"))
+            throw InvalidAnomalyResolutionException("Status must be confirmed or dismissed")
         }
 
-        return alertRepository.findByIdAndUserId(alertId, userId)
-            .switchIfEmpty(Mono.error(AnomalyNotFoundException("Anomaly alert not found")))
-            .flatMap { existing ->
-                if (existing.status != AnomalyStatus.pending) {
-                    Mono.just(existing)
-                } else {
-                    alertRepository.resolve(alertId, userId, status)
-                        .flatMap { resolved ->
-                            if (status != AnomalyStatus.dismissed) {
-                                Mono.just(resolved)
-                            } else {
-                                modelRepository.initializeAndLock(userId)
-                                    .flatMap { model ->
-                                        modelRepository.save(
-                                            userId,
-                                            modelUpdater.recordDismissal(
-                                                model,
-                                                resolved.features.feedbackSignature
-                                            )
-                                        )
-                                    }
-                                    .thenReturn(resolved)
-                            }
-                        }
-                }
-            }
-            .map { it.toResponse() }
+        val existing = alertRepository.findByIdAndUserId(alertId, userId).awaitSingleOrNull()
+            ?: throw AnomalyNotFoundException("Anomaly alert not found")
+
+        if (existing.status != AnomalyStatus.pending) {
+            return existing.toResponse()
+        }
+
+        val resolved = alertRepository.resolve(alertId, userId, status).awaitSingle()
+        if (status == AnomalyStatus.dismissed) {
+            val model = modelRepository.initializeAndLock(userId).awaitSingle()
+            val updatedModel = modelUpdater.recordDismissal(model, resolved.features.feedbackSignature)
+            modelRepository.save(userId, updatedModel).awaitSingleOrNull()
+        }
+        return resolved.toResponse()
     }
 }
 

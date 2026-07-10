@@ -4,10 +4,15 @@ import com.duit.transaction.Transaction
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
-import reactor.test.StepVerifier
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -29,7 +34,7 @@ class AnomalyDetectionServiceTest {
     )
 
     @Test
-    fun `creates alert when established user score exceeds threshold`() {
+    fun `creates alert when established user score exceeds threshold`() = runBlocking {
         val categoryId = UUID.randomUUID()
         val transaction = transaction("100.0000", categoryId, UUID.randomUUID(), "2026-07-09T19:00:00Z")
         every { modelRepository.initializeAndLock(transaction.userId) } returns Mono.just(model(categoryId))
@@ -41,15 +46,16 @@ class AnomalyDetectionServiceTest {
             Mono.just(alert(transaction, scoring))
         }
 
-        StepVerifier.create(service.processTransaction(transaction))
-            .expectNextMatches { it.scoring.isAnomaly && it.alert != null }
-            .verifyComplete()
+        val result = service.processTransaction(transaction)
+
+        assertTrue(result.scoring.isAnomaly)
+        assertNotNull(result.alert)
 
         verify(exactly = 1) { alertRepository.save(transaction.userId, transaction.id!!, any()) }
     }
 
     @Test
-    fun `does not create alert when score stays below threshold`() {
+    fun `does not create alert when score stays below threshold`() = runBlocking {
         val categoryId = UUID.randomUUID()
         val merchantId = UUID.randomUUID()
         val transaction = transaction("20.0000", categoryId, merchantId, "2026-07-09T04:00:00Z")
@@ -59,15 +65,16 @@ class AnomalyDetectionServiceTest {
             Mono.just(TransactionContext("Usual Merchant", "Food & Dining"))
         every { modelRepository.save(transaction.userId, any()) } returns Mono.empty()
 
-        StepVerifier.create(service.processTransaction(transaction))
-            .expectNextMatches { !it.scoring.isAnomaly && it.alert == null }
-            .verifyComplete()
+        val result = service.processTransaction(transaction)
+
+        assertFalse(result.scoring.isAnomaly)
+        assertNull(result.alert)
 
         verify(exactly = 0) { alertRepository.save(any(), any(), any()) }
     }
 
     @Test
-    fun `bootstraps existing transaction history before first online score`() {
+    fun `bootstraps existing transaction history before first online score`() = runBlocking {
         val categoryId = UUID.randomUUID()
         val merchantId = UUID.randomUUID()
         val transaction = transaction("100.0000", categoryId, UUID.randomUUID(), "2026-07-09T19:00:00Z")
@@ -88,9 +95,10 @@ class AnomalyDetectionServiceTest {
             Mono.just(alert(transaction, scoring))
         }
 
-        StepVerifier.create(service.processTransaction(transaction))
-            .expectNextMatches { !it.scoring.coldStart && it.alert != null }
-            .verifyComplete()
+        val result = service.processTransaction(transaction)
+
+        assertFalse(result.scoring.coldStart)
+        assertNotNull(result.alert)
 
         verify(exactly = 1) {
             historyRepository.findBootstrapHistory(transaction.userId, transaction.id!!)
@@ -98,7 +106,7 @@ class AnomalyDetectionServiceTest {
     }
 
     @Test
-    fun `dismiss resolve remains compatible and records feedback once`() {
+    fun `dismiss resolve remains compatible and records feedback once`() = runBlocking {
         val userId = UUID.randomUUID()
         val alertId = UUID.randomUUID()
         val existing = alert(
@@ -115,11 +123,9 @@ class AnomalyDetectionServiceTest {
         every { modelRepository.initializeAndLock(userId) } returns Mono.just(OnlineAnomalyModel())
         every { modelRepository.save(userId, any()) } returns Mono.empty()
 
-        StepVerifier.create(
-            service.resolve(userId, alertId, ResolveAnomalyRequest(AnomalyStatus.dismissed))
-        )
-            .expectNextMatches { it.status == AnomalyStatus.dismissed }
-            .verifyComplete()
+        val response = service.resolve(userId, alertId, ResolveAnomalyRequest(AnomalyStatus.dismissed))
+
+        assertEquals(AnomalyStatus.dismissed, response.status)
 
         verify(exactly = 1) {
             modelRepository.save(

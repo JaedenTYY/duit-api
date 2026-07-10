@@ -10,7 +10,6 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
-import reactor.core.publisher.Mono
 import java.util.UUID
 
 @RestController
@@ -19,31 +18,26 @@ class AnomalyController(
     private val anomalyDetectionService: AnomalyDetectionService
 ) {
     @GetMapping
-    fun list(@AuthenticationPrincipal userId: UUID): Mono<ApiResponse<List<AnomalyAlertResponse>>> =
-        anomalyDetectionService.list(userId)
-            .collectList()
-            .map { it.toApiResponse() }
+    suspend fun list(@AuthenticationPrincipal userId: UUID): ApiResponse<List<AnomalyAlertResponse>> =
+        anomalyDetectionService.list(userId).toApiResponse()
 
     @GetMapping("/latest")
-    fun latest(@AuthenticationPrincipal userId: UUID): Mono<ApiResponse<AnomalyAlertResponse>> =
-        anomalyDetectionService.latest(userId)
-            .map { it.toApiResponse() }
+    suspend fun latest(@AuthenticationPrincipal userId: UUID): ApiResponse<AnomalyAlertResponse> =
+        anomalyDetectionService.latest(userId).toApiResponse()
 
     @PostMapping("/{id}/resolve")
-    fun resolve(
+    suspend fun resolve(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
         @RequestBody request: ResolveAnomalyRequest
-    ): Mono<ApiResponse<AnomalyAlertResponse>> =
-        anomalyDetectionService.resolve(userId, id, request)
-            .map { it.toApiResponse() }
+    ): ApiResponse<AnomalyAlertResponse> =
+        anomalyDetectionService.resolve(userId, id, request).toApiResponse()
 
     @PatchMapping("/{id}/resolve")
-    fun resolveWithPatch(
+    suspend fun resolveWithPatch(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
         @RequestBody request: ResolveAnomalyRequest
-    ): Mono<ApiResponse<AnomalyAlertResponse>> =
-        anomalyDetectionService.resolve(userId, id, request)
-            .map { it.toApiResponse() }
+    ): ApiResponse<AnomalyAlertResponse> =
+        anomalyDetectionService.resolve(userId, id, request).toApiResponse()
 }
