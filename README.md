@@ -1,24 +1,221 @@
-# duit-api
+# Duit API
 
-## Local credentials
+`duit-api` is the Kotlin Spring Boot WebFlux backend for Duit, an AI-assisted
+personal finance application for Southeast Asian users. It owns authentication,
+financial data persistence, receipt extraction, statement import, anomaly
+scoring, insights, merchant/category intelligence, and bill-splitting APIs.
 
-For local development, copy `credentials.example.json` to `credentials.json` and edit the values there.
-`credentials.json` is gitignored and loaded automatically when the app starts.
+The API is the source of truth. The frontend may cache responses, but all
+authorization, validation, monetary calculations, and persistence decisions must
+be enforced here.
+
+## Tech Stack
+
+- Kotlin 1.9 and Java 21
+- Spring Boot 3.2 WebFlux
+- Spring Security with JWT bearer authentication
+- R2DBC PostgreSQL for non-blocking request-path database access
+- Flyway migrations for schema management
+- PostgreSQL with TimescaleDB and pgvector extensions
+- Reactive Redis for cache/pub-sub integration
+- Google Cloud Vision, Gemini, Claude, and Qwen provider integrations
+- Springdoc OpenAPI for API documentation and frontend code generation
+- JUnit 5, Reactor Test, MockK, and Testcontainers for tests
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Client["duit-web / mobile shell"]
+
+    subgraph API["duit-api"]
+        Security["Spring Security + JWT"]
+        Controllers["WebFlux Controllers"]
+        Services["Domain Services"]
+        Repositories["Reactive R2DBC Repositories"]
+        Errors["Global ApiResponse Error Mapping"]
+        Providers["OCR / AI / Embedding Providers"]
+    end
+
+    Postgres[("PostgreSQL + TimescaleDB + pgvector")]
+    Redis[("Redis")]
+    Vision["Google Vision"]
+    LLM["Gemini / Claude / Qwen"]
+    OpenApi["/v3/api-docs"]
+
+    Client --> Security
+    Security --> Controllers
+    Controllers --> Services
+    Services --> Repositories
+    Services --> Providers
+    Services --> Redis
+    Repositories --> Postgres
+    Providers --> Vision
+    Providers --> LLM
+    Controllers --> Errors
+    Controllers --> OpenApi
+```
+
+### Reactive Boundary
+
+Controllers and services should expose `Mono`, `Flux`, or `suspend` APIs that
+bridge cleanly into Reactor. Do not introduce blocking JDBC, blocking HTTP
+clients, or `Thread.sleep` on WebFlux request threads.
+
+When a provider library is blocking, isolate it explicitly on Reactor
+`boundedElastic`. The Google Cloud Vision SDK and PDF parsing paths are examples
+of this boundary because those libraries do not provide native reactive APIs.
+
+## Request Lifecycle
+
+```mermaid
+sequenceDiagram
+    participant Client as Client
+    participant Security as SecurityWebFilterChain
+    participant Controller as Controller
+    participant Service as Service
+    participant Repo as R2DBC Repository
+    participant DB as PostgreSQL
+    participant Error as Global Error Handler
+
+    Client->>Security: HTTP request with optional bearer token
+    Security->>Controller: Authenticated principal or anonymous route
+    Controller->>Service: Validate request DTO and call domain method
+    Service->>Repo: Reactive query or write
+    Repo->>DB: Non-blocking R2DBC operation
+    DB-->>Repo: Row stream/result
+    Repo-->>Service: Mono/Flux
+    Service-->>Controller: Domain DTO
+    Controller-->>Client: ApiResponse success
+
+    alt Exception
+        Controller->>Error: Exception propagated
+        Error-->>Client: ApiResponse error with ErrorCode enum
+    end
+```
+
+## Domain Modules
+
+| Package | Responsibility |
+| --- | --- |
+| `auth` | Registration, login, password verification, JWT issuing |
+| `config` | Security, R2DBC, OpenAPI, and local credential loading |
+| `common` | Shared API response and centralized exception mapping |
+| `transaction` | Transaction CRUD, summaries, and category assignment |
+| `category` | Category lookup and defaults |
+| `receipt` | Receipt upload, OCR, AI extraction, and receipt item storage |
+| `statement` | Bank statement import and parsing |
+| `merchant` | Merchant matching, embeddings, and categorization |
+| `anomaly` | Transaction anomaly scoring and model state |
+| `insight` | Weekly insight generation and AI narrative providers |
+| `bill` | Bill creation, item sharing, payment QR profile display |
+| `gmail` | Gmail e-receipt ingestion support |
+| `health` | Runtime health checks |
+
+## Database Design
+
+Flyway migrations live in `src/main/resources/db/migration/`.
+
+```mermaid
+erDiagram
+    USERS ||--o{ TRANSACTIONS : owns
+    USERS ||--o{ RECEIPT_EXTRACTIONS : uploads
+    USERS ||--o{ BILLS : creates
+    CATEGORIES ||--o{ TRANSACTIONS : classifies
+    RECEIPT_EXTRACTIONS ||--o{ RECEIPT_ITEMS : contains
+    BILLS ||--o{ BILL_ITEMS : contains
+    BILLS ||--o{ BILL_PARTICIPANTS : includes
+    BILL_ITEMS ||--o{ BILL_ITEM_CLAIMS : claimed_by
+
+    USERS {
+        uuid id
+        text email
+        text full_name
+    }
+    TRANSACTIONS {
+        uuid id
+        uuid user_id
+        numeric amount
+        timestamptz transaction_date
+    }
+    RECEIPT_EXTRACTIONS {
+        uuid id
+        uuid user_id
+        text status
+    }
+    RECEIPT_ITEMS {
+        uuid id
+        uuid receipt_extraction_id
+        uuid transaction_id
+        numeric quantity
+        numeric unit_price
+    }
+    BILLS {
+        uuid id
+        uuid owner_id
+        numeric subtotal
+        numeric tax
+        numeric total
+    }
+```
+
+Money columns use `NUMERIC(12,4)`. Do not use floating-point types for monetary
+values. Time-series transaction queries should use cursor-based pagination
+rather than `OFFSET` against hypertables.
+
+The receipt item migration intentionally stores `transaction_id` without a
+foreign key to the `transactions` hypertable. TimescaleDB has stricter
+constraints for foreign keys involving hypertables, and the application layer
+should validate associations instead of introducing a migration that fails CI or
+deployment.
+
+## Installation
+
+Prerequisites:
+
+- Java 21
+- Docker or a local PostgreSQL instance with TimescaleDB and pgvector available
+- Redis
+- npm/Node only if you are also regenerating the frontend client from OpenAPI
+
+Install dependencies and run tests:
 
 ```bash
-cp credentials.example.json credentials.json
+./gradlew test
+```
+
+Start the API:
+
+```bash
+JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
+SPRING_PROFILES_ACTIVE=local \
 ./gradlew bootRun
 ```
 
-You can use a different file path with `CREDENTIALS_FILE=/path/to/credentials.json ./gradlew bootRun`.
+The local profile enables mock receipt extraction so the frontend can exercise
+receipt and bill flows without paid provider credentials.
 
-## Development mock receipt extraction
+## Local Credentials
 
-Set `APP_MOCK_AI=true` when running the API locally to bypass OCR/AI receipt extraction for development.
+For local development, create a private `credentials.json` from the example:
 
-In mock mode, `POST /bills/from-receipt` still requires the normal multipart `file` upload, but returns a realistic fixed bill for `Drip & Brew Cafe` so the frontend bill-splitting flow can be tested without a Claude/Gemini subscription.
+```bash
+cp credentials.example.json credentials.json
+```
 
-Examples:
+`credentials.json` is gitignored and loaded automatically at startup. You can
+use a different path:
+
+```bash
+CREDENTIALS_FILE=/absolute/path/to/credentials.json ./gradlew bootRun
+```
+
+Never commit provider keys, Google service account JSON files, JWT secrets, or
+local Spring configuration files.
+
+## Provider Configuration
+
+Development mock mode:
 
 ```bash
 JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
@@ -26,15 +223,7 @@ APP_MOCK_AI=true \
 ./gradlew bootRun
 ```
 
-The `local` Spring profile also enables mock AI by default:
-
-```bash
-SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
-```
-
-## AI receipt extraction providers
-
-Production receipt extraction defaults to Google Cloud Vision OCR plus Gemini structured parsing:
+Google Vision OCR plus Gemini parsing:
 
 ```bash
 JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
@@ -47,25 +236,7 @@ APP_MOCK_AI=false \
 ./gradlew bootRun
 ```
 
-Google Vision uses the official blocking SDK, and the API isolates that call on Reactor `boundedElastic` so WebFlux request threads are not blocked. Do not log or commit the service account JSON file.
-
-Select the OCR provider with `OCR_PROVIDER=google-vision`, `OCR_PROVIDER=sidecar`, or `OCR_PROVIDER=mock`.
-Select the AI provider with `AI_PROVIDER=gemini`, `AI_PROVIDER=mock`, `AI_PROVIDER=qwen`, or `AI_PROVIDER=claude`.
-`APP_MOCK_AI=true` always forces mock mode, regardless of `AI_PROVIDER`.
-
-Gemini can be configured with:
-
-```bash
-JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
-AI_PROVIDER=gemini \
-GEMINI_API_KEY=your_gemini_api_key \
-GEMINI_BASE_URL=https://generativelanguage.googleapis.com \
-GEMINI_MODEL=gemini-2.5-flash \
-APP_MOCK_AI=false \
-./gradlew bootRun
-```
-
-Qwen uses its OpenAI-compatible chat completions API:
+Qwen:
 
 ```bash
 JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
@@ -77,7 +248,7 @@ APP_MOCK_AI=false \
 ./gradlew bootRun
 ```
 
-Claude can be enabled with:
+Claude:
 
 ```bash
 JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
@@ -87,3 +258,56 @@ CLAUDE_MODEL=claude-sonnet-4-20250514 \
 APP_MOCK_AI=false \
 ./gradlew bootRun
 ```
+
+## OpenAPI
+
+When the app is running, OpenAPI is available at:
+
+```text
+http://127.0.0.1:8080/v3/api-docs
+```
+
+The frontend stores a generated `openapi.json` snapshot and uses Orval to
+generate typed API clients. Any DTO or endpoint change here should be reviewed
+with the generated frontend diff.
+
+## Verification
+
+Run the backend CI gate locally:
+
+```bash
+./gradlew clean test
+```
+
+For API contract changes, also start the app and inspect:
+
+```text
+http://127.0.0.1:8080/v3/api-docs
+```
+
+For authentication and error-mapping changes, trigger invalid credentials and
+confirm the response uses the standardized `ErrorCode` enum, such as
+`ERR_AUTH_001` for invalid credentials.
+
+## GitHub Workflow
+
+The backend workflow runs on push and pull request:
+
+```mermaid
+flowchart LR
+    Push["push / pull_request"] --> Checkout["actions/checkout@v4"]
+    Checkout --> Java["actions/setup-java@v4 with Temurin 21"]
+    Java --> Tests["./gradlew test"]
+```
+
+Keeping `./gradlew clean test` green locally is the best predictor that the
+GitHub workflow will pass.
+
+## Security Notes
+
+- Backend authorization is authoritative; frontend guards are only UX.
+- Do not generate, validate, or process DuitNow payment payloads.
+- User-provided payment QR images may be stored/displayed, but payment rails are
+  outside the app boundary.
+- Receipt images, OCR text, statement content, JWTs, and provider keys are
+  sensitive and must not be logged or committed.

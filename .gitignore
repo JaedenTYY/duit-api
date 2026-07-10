@@ -16,11 +16,18 @@ out/
 # Logs
 *.log
 app.pid
+*.pid
 
 # Local configuration & Secrets
 .env
+.env.*
+!.env.example
+credentials.json
+credentials.*.json
+!credentials.example.json
 src/main/resources/application-local.yml
 src/main/resources/application-dev.yml
+src/main/resources/application-*.local.yml
 
 # Docker
 postgres_data/
@@ -32,3 +39,7 @@ redis_data/
 *service-account*.json
 *credentials*.json
 !credentials.example.json
+
+# Test/runtime caches
+.pytest_cache/
+target/

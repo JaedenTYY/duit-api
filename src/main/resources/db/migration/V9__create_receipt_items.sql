@@ -1,7 +1,7 @@
 CREATE TABLE receipt_items (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     receipt_extraction_id UUID REFERENCES receipt_extractions(id) ON DELETE CASCADE NOT NULL,
-    transaction_id UUID REFERENCES transactions(id),
+    transaction_id UUID,
     name TEXT NOT NULL,
     quantity NUMERIC(12,4) NOT NULL,
     unit_price NUMERIC(12,4) NOT NULL,
