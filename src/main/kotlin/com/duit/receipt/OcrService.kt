@@ -7,7 +7,7 @@ import org.springframework.stereotype.Service
 @Service
 class OcrService(
     providers: List<OcrProvider>,
-    @Value("\${ocr.provider:sidecar}") private val configuredProvider: String
+    @Value("\${ocr.provider:google-vision}") private val configuredProvider: String
 ) {
     private val logger = LoggerFactory.getLogger(OcrService::class.java)
     private val providersByName = providers.associateBy { it.name.lowercase() }
@@ -17,7 +17,7 @@ class OcrService(
     fun selectedProvider(): OcrProvider {
         val providerName = selectedProviderName()
         return providersByName[providerName]
-            ?: throw ReceiptProcessingException("Unsupported OCR provider '\$providerName'. Supported providers: \${providersByName.keys.sorted()}")
+            ?: throw ReceiptProcessingException("Unsupported OCR provider '$providerName'. Supported providers: ${providersByName.keys.sorted()}")
     }
 
     suspend fun performOcr(imageBytes: ByteArray, contentType: String): OcrResult {

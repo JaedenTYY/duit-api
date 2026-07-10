@@ -26,11 +26,12 @@ jwt:
   expiry-seconds: ${JWT_EXPIRY:86400}
 
 ocr:
+  provider: ${OCR_PROVIDER:google-vision}
   service:
     url: ${OCR_SERVICE_URL:http://localhost:8082}
 
 ai:
-  provider: ${AI_PROVIDER:claude}
+  provider: ${AI_PROVIDER:gemini}
 
 statement:
   provider: ${STATEMENT_PROVIDER:mock}
@@ -52,6 +53,11 @@ anthropic:
   api-key: ${CLAUDE_API_KEY:${ANTHROPIC_API_KEY:}}
   base-url: ${CLAUDE_BASE_URL:https://api.anthropic.com}
   model: ${CLAUDE_MODEL:claude-sonnet-4-20250514}
+
+gemini:
+  api-key: ${GEMINI_API_KEY:}
+  base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
+  model: ${GEMINI_MODEL:gemini-2.5-flash}
 
 app:
   mock-ai: ${APP_MOCK_AI:false}

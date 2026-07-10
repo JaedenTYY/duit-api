@@ -10,11 +10,12 @@ class AiExtractionServiceTest {
     private val mockProvider = MockAiExtractionProvider()
     private val qwenProvider = StaticProvider("qwen")
     private val claudeProvider = StaticProvider("claude")
+    private val geminiProvider = StaticProvider("gemini")
 
     @Test
     fun `APP_MOCK_AI forces mock provider`() = runBlocking {
         val service = AiExtractionService(
-            providers = listOf(mockProvider, qwenProvider, claudeProvider),
+            providers = listOf(mockProvider, qwenProvider, claudeProvider, geminiProvider),
             configuredProvider = "qwen",
             mockAi = true
         )
@@ -28,7 +29,7 @@ class AiExtractionServiceTest {
     @Test
     fun `selects configured provider when mock is disabled`() = runBlocking {
         val service = AiExtractionService(
-            providers = listOf(mockProvider, qwenProvider, claudeProvider),
+            providers = listOf(mockProvider, qwenProvider, claudeProvider, geminiProvider),
             configuredProvider = "qwen",
             mockAi = false
         )
@@ -40,10 +41,24 @@ class AiExtractionServiceTest {
     }
 
     @Test
+    fun `selects gemini provider when configured`() = runBlocking {
+        val service = AiExtractionService(
+            providers = listOf(mockProvider, qwenProvider, claudeProvider, geminiProvider),
+            configuredProvider = "gemini",
+            mockAi = false
+        )
+
+        val data = service.extract("receipt text", 0.8)
+
+        assertEquals("gemini", service.selectedProviderName())
+        assertEquals("gemini merchant", data.merchantName)
+    }
+
+    @Test
     fun `unsupported provider fails with controlled error`() {
         val service = AiExtractionService(
-            providers = listOf(mockProvider, qwenProvider, claudeProvider),
-            configuredProvider = "gemini",
+            providers = listOf(mockProvider, qwenProvider, claudeProvider, geminiProvider),
+            configuredProvider = "unknown",
             mockAi = false
         )
 

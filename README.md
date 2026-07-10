@@ -34,8 +34,36 @@ SPRING_PROFILES_ACTIVE=local ./gradlew bootRun
 
 ## AI receipt extraction providers
 
-Select the provider with `AI_PROVIDER=mock`, `AI_PROVIDER=qwen`, or `AI_PROVIDER=claude`.
+Production receipt extraction defaults to Google Cloud Vision OCR plus Gemini structured parsing:
+
+```bash
+JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
+OCR_PROVIDER=google-vision \
+GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/google-service-account.json \
+AI_PROVIDER=gemini \
+GEMINI_API_KEY=your_gemini_api_key \
+GEMINI_MODEL=gemini-2.5-flash \
+APP_MOCK_AI=false \
+./gradlew bootRun
+```
+
+Google Vision uses the official blocking SDK, and the API isolates that call on Reactor `boundedElastic` so WebFlux request threads are not blocked. Do not log or commit the service account JSON file.
+
+Select the OCR provider with `OCR_PROVIDER=google-vision`, `OCR_PROVIDER=sidecar`, or `OCR_PROVIDER=mock`.
+Select the AI provider with `AI_PROVIDER=gemini`, `AI_PROVIDER=mock`, `AI_PROVIDER=qwen`, or `AI_PROVIDER=claude`.
 `APP_MOCK_AI=true` always forces mock mode, regardless of `AI_PROVIDER`.
+
+Gemini can be configured with:
+
+```bash
+JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
+AI_PROVIDER=gemini \
+GEMINI_API_KEY=your_gemini_api_key \
+GEMINI_BASE_URL=https://generativelanguage.googleapis.com \
+GEMINI_MODEL=gemini-2.5-flash \
+APP_MOCK_AI=false \
+./gradlew bootRun
+```
 
 Qwen uses its OpenAI-compatible chat completions API:
 

@@ -7,7 +7,7 @@ import org.springframework.stereotype.Service
 @Service
 class AiExtractionService(
     providers: List<AiExtractionProvider>,
-    @Value("\${ai.provider:claude}") private val configuredProvider: String,
+    @Value("\${ai.provider:gemini}") private val configuredProvider: String,
     @Value("\${app.mock-ai:false}") private val mockAi: Boolean
 ) {
     private val logger = LoggerFactory.getLogger(AiExtractionService::class.java)

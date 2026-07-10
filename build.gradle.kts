@@ -44,6 +44,9 @@ dependencies {
     // JSON
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
 
+    // Google Cloud Vision OCR SDK. The client is blocking, so receipt code isolates it on boundedElastic.
+    implementation("com.google.cloud:google-cloud-vision:3.66.0")
+
     // PDF statement text extraction (isolated on boundedElastic)
     implementation("org.apache.pdfbox:pdfbox:3.0.2")
 
