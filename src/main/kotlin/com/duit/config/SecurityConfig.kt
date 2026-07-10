@@ -45,6 +45,7 @@ class SecurityConfig(private val jwtService: JwtService) {
                         "/webjars/**"
                     ).permitAll()
                     .pathMatchers("/api/ping").permitAll()
+                    .pathMatchers("/api/demo/**").permitAll()
                     .pathMatchers("/actuator/health", "/actuator/info").permitAll()
                     .anyExchange().authenticated()
             }

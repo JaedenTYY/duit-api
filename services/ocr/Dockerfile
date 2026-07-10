@@ -4,8 +4,8 @@ RUN apt-get update && apt-get install -y \
     tesseract-ocr \
     tesseract-ocr-eng \
     tesseract-ocr-msa \
-    libgl1-mesa-glx \
     && rm -rf /var/lib/apt/lists/*
+
 
 WORKDIR /app
 

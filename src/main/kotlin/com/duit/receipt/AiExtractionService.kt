@@ -23,11 +23,11 @@ class AiExtractionService(
             ?: throw ReceiptProcessingException("Unsupported AI provider '$providerName'. Supported providers: ${providersByName.keys.sorted()}")
     }
 
-    suspend fun extract(ocrText: String): ExtractedReceiptData {
+    suspend fun extract(ocrText: String, ocrConfidence: Double): ExtractedReceiptData {
         val provider = selectedProvider()
         if (provider.name == "mock") {
             logger.warn("Using mock AI receipt extraction")
         }
-        return provider.extract(ocrText)
+        return provider.extract(ocrText, ocrConfidence)
     }
 }

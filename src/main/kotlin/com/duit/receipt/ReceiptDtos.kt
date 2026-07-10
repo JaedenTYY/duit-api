@@ -18,7 +18,8 @@ data class ExtractedReceiptData(
     val discountAmount: BigDecimal? = null,
     val total: BigDecimal,
     val paymentMethod: String,
-    val confidence: String
+    val confidence: String,
+    val fieldsNeedingReview: List<String> = emptyList()
 )
 
 data class LineItem(val name: String, val qty: BigDecimal, val unitPrice: BigDecimal)

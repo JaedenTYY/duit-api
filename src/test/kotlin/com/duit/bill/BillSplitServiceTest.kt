@@ -85,6 +85,7 @@ class BillSplitServiceTest {
         val ownerId = UUID.randomUUID()
         val billId = UUID.randomUUID()
         val extractionRepository = mockk<ReceiptExtractionRepository>()
+        val receiptItemRepository = mockk<com.duit.receipt.ReceiptItemRepository>()
         val aiExtractionService = AiExtractionService(
             providers = listOf(MockAiExtractionProvider()),
             configuredProvider = "claude",
@@ -99,6 +100,7 @@ class BillSplitServiceTest {
             ocrService = mockOcrService,
             aiExtractionService = aiExtractionService,
             receiptExtractionRepository = extractionRepository,
+            receiptItemRepository = receiptItemRepository,
             merchantService = mockk(),
             transactionRepository = mockk(),
             categoryRepository = mockk(),
@@ -128,6 +130,7 @@ class BillSplitServiceTest {
         coEvery { extractionRepository.save(any()) } answers {
             firstArg<ReceiptExtraction>().copy(id = UUID.randomUUID())
         }
+        every { receiptItemRepository.saveAll(any<Iterable<com.duit.receipt.ReceiptItem>>()) } returns flowOf()
         coEvery { qrService.defaultOrSelectedProfile(ownerId, null) } returns null
         every { tokenService.newShareToken() } returns "mock-share-token"
         coEvery { billRepository.save(any()) } answers {

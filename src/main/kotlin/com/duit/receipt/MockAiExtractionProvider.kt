@@ -7,7 +7,7 @@ import java.math.BigDecimal
 class MockAiExtractionProvider : AiExtractionProvider {
     override val name = "mock"
 
-    override suspend fun extract(ocrText: String): ExtractedReceiptData = ExtractedReceiptData(
+    override suspend fun extract(ocrText: String, ocrConfidence: Double): ExtractedReceiptData = ExtractedReceiptData(
         merchantName = "Drip & Brew Cafe",
         merchantCategoryHint = "Cafe",
         date = null,
@@ -40,4 +40,3 @@ class MockAiExtractionProvider : AiExtractionProvider {
         """.trimIndent()
     }
 }
-

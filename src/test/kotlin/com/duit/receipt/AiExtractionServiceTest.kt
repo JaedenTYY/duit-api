@@ -19,7 +19,7 @@ class AiExtractionServiceTest {
             mockAi = true
         )
 
-        val data = service.extract("ignored")
+        val data = service.extract("ignored", 0.99)
 
         assertEquals("mock", service.selectedProviderName())
         assertEquals("Drip & Brew Cafe", data.merchantName)
@@ -33,7 +33,7 @@ class AiExtractionServiceTest {
             mockAi = false
         )
 
-        val data = service.extract("receipt text")
+        val data = service.extract("receipt text", 0.8)
 
         assertEquals("qwen", service.selectedProviderName())
         assertEquals("qwen merchant", data.merchantName)
@@ -48,12 +48,12 @@ class AiExtractionServiceTest {
         )
 
         assertThrows(ReceiptProcessingException::class.java) {
-            runBlocking { service.extract("receipt text") }
+            runBlocking { service.extract("receipt text", 0.8) }
         }
     }
 
     private class StaticProvider(override val name: String) : AiExtractionProvider {
-        override suspend fun extract(ocrText: String) = ExtractedReceiptData(
+        override suspend fun extract(ocrText: String, ocrConfidence: Double) = ExtractedReceiptData(
             merchantName = "$name merchant",
             merchantCategoryHint = null,
             date = null,
@@ -67,4 +67,3 @@ class AiExtractionServiceTest {
         )
     }
 }
-

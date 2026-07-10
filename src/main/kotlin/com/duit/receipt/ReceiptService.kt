@@ -7,14 +7,9 @@ import com.duit.transaction.TransactionRepository
 import com.duit.transaction.TransactionResponse
 import com.duit.category.CategoryRepository
 import com.fasterxml.jackson.databind.ObjectMapper
-import org.springframework.beans.factory.annotation.Value
-import org.springframework.http.MediaType
-import org.springframework.http.client.MultipartBodyBuilder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import org.springframework.web.reactive.function.BodyInserters
-import org.springframework.web.reactive.function.client.WebClient
-import org.springframework.web.reactive.function.client.awaitBody
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -25,6 +20,7 @@ class ReceiptService(
     private val ocrService: OcrService,
     private val aiExtractionService: AiExtractionService,
     private val receiptExtractionRepository: ReceiptExtractionRepository,
+    private val receiptItemRepository: ReceiptItemRepository,
     private val merchantService: MerchantService,
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
@@ -44,28 +40,33 @@ class ReceiptService(
         }
 
         // STEP 1: OCR
-        val ocrText = ocrService.performOcr(imageBytes, contentType)
+        val ocrResult = ocrService.performOcr(imageBytes, contentType)
+        if (ocrResult.confidence < 0.5) {
+            logger.warn("Low OCR confidence from {}: {}", ocrResult.provider, ocrResult.confidence)
+        }
 
         // STEP 2: AI Extraction
-        val extractedData = aiExtractionService.extract(ocrText)
+        val extractedData = aiExtractionService.extract(ocrResult.text, ocrResult.confidence)
 
         // STEP 3: Persist
         val extraction = receiptExtractionRepository.save(
             ReceiptExtraction(
                 userId = userId,
-                rawOcrText = ocrText,
+                rawOcrText = "",
                 extractedData = io.r2dbc.postgresql.codec.Json.of(objectMapper.writeValueAsString(extractedData)),
                 confidence = extractedData.confidence,
                 status = "pending"
             )
         )
+        val extractionId = extraction.id ?: error("Extraction ID null after save")
+        persistReceiptItems(extractionId, extractedData)
 
         val categorisation = extractedData.merchantName?.let { categorisationService.categorise(it) }
 
         return ReceiptExtractionResponse(
-            extractionId = extraction.id ?: error("Extraction ID null after save"),
+            extractionId = extractionId,
             extractedData = extractedData,
-            rawOcrText = ocrText,
+            rawOcrText = "",
             confidence = extractedData.confidence,
             suggestedCategoryId = categorisation?.categoryId,
             suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
@@ -126,6 +127,12 @@ class ReceiptService(
                 transactionId = transaction.id
             )
         )
+        val receiptItems = receiptItemRepository
+            .findByReceiptExtractionIdOrderByCreatedAtAsc(requireNotNull(extraction.id))
+            .toList()
+        receiptItemRepository.saveAll(
+            receiptItems.map { it.copy(transactionId = transaction.id) }
+        ).toList()
 
         anomalyDetectionService.processTransaction(transaction).then().awaitSingleOrNull()
         return transaction.toResponse(categorisation)
@@ -178,24 +185,26 @@ class ReceiptService(
             imageBytes.size
         )
 
-        val extractedData = aiExtractionService.extract(MockAiExtractionProvider.MOCK_RECEIPT_TEXT)
+        val extractedData = aiExtractionService.extract(MockAiExtractionProvider.MOCK_RECEIPT_TEXT, 0.99)
 
         val extraction = receiptExtractionRepository.save(
             ReceiptExtraction(
                 userId = userId,
-                rawOcrText = MockAiExtractionProvider.MOCK_RECEIPT_TEXT,
+                rawOcrText = "",
                 extractedData = io.r2dbc.postgresql.codec.Json.of(objectMapper.writeValueAsString(extractedData)),
                 confidence = extractedData.confidence,
                 status = "pending"
             )
         )
+        val extractionId = extraction.id ?: error("Extraction ID null after save")
+        persistReceiptItems(extractionId, extractedData)
 
         val categorisation = extractedData.merchantName?.let { categorisationService.categorise(it) }
 
         return ReceiptExtractionResponse(
-            extractionId = extraction.id ?: error("Extraction ID null after save"),
+            extractionId = extractionId,
             extractedData = extractedData,
-            rawOcrText = MockAiExtractionProvider.MOCK_RECEIPT_TEXT,
+            rawOcrText = "",
             confidence = extractedData.confidence,
             suggestedCategoryId = categorisation?.categoryId,
             suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
@@ -209,6 +218,22 @@ class ReceiptService(
                 }
             }
         )
+    }
+
+    private suspend fun persistReceiptItems(extractionId: UUID, extractedData: ExtractedReceiptData) {
+        receiptItemRepository.saveAll(
+            extractedData.lineItems.map { item ->
+                val quantity = item.qty.setScale(moneyScale, roundingMode)
+                val unitPrice = item.unitPrice.setScale(moneyScale, roundingMode)
+                ReceiptItem(
+                    receiptExtractionId = extractionId,
+                    name = item.name.trim(),
+                    quantity = quantity,
+                    unitPrice = unitPrice,
+                    lineTotal = quantity.multiply(unitPrice).setScale(moneyScale, roundingMode)
+                )
+            }
+        ).toList()
     }
 
 

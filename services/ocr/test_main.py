@@ -1,5 +1,5 @@
 from fastapi.testclient import TestClient
-from main import app
+from main import app, resolve_preprocess_options
 import io
 from PIL import Image
 
@@ -21,9 +21,32 @@ def test_ocr_success():
     img.save(img_byte_arr, format='JPEG')
     img_byte_arr.seek(0)
     
-    response = client.post("/ocr", files={"file": ("test.jpg", img_byte_arr, "image/jpeg")})
+    response = client.post("/ocr?preprocess=none&psm=6", files={"file": ("test.jpg", img_byte_arr, "image/jpeg")})
     assert response.status_code == 200
     data = response.json()
     assert "text" in data
     assert "confidence" in data
     assert "provider" in data
+
+def test_preprocess_full_preset_enables_core_hardening_steps():
+    options = resolve_preprocess_options("full")
+
+    assert options.grayscale is True
+    assert options.adaptive_threshold is True
+    assert options.deskew is True
+    assert options.upscale is True
+    assert options.denoise is False
+
+def test_preprocess_query_overrides_preset_steps():
+    options = resolve_preprocess_options(
+        "minimal",
+        adaptive_threshold=True,
+        deskew=True,
+        denoise=True,
+    )
+
+    assert options.grayscale is True
+    assert options.adaptive_threshold is True
+    assert options.deskew is True
+    assert options.upscale is True
+    assert options.denoise is True

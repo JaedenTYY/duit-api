@@ -22,7 +22,7 @@ class QwenAiExtractionProvider(
 
     private val client by lazy { WebClient.builder().baseUrl(baseUrl.trimEnd('/')).build() }
 
-    override suspend fun extract(ocrText: String): ExtractedReceiptData {
+    override suspend fun extract(ocrText: String, ocrConfidence: Double): ExtractedReceiptData {
         if (apiKey.isBlank()) {
             throw ReceiptProcessingException("Qwen AI provider is selected but QWEN_API_KEY is not configured")
         }
@@ -32,7 +32,7 @@ class QwenAiExtractionProvider(
                 .uri("/chat/completions")
                 .header("Authorization", "Bearer $apiKey")
                 .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(buildChatCompletionRequest(ocrText))
+                .bodyValue(buildChatCompletionRequest(ocrText, ocrConfidence))
                 .retrieve()
                 .awaitBody<QwenChatCompletionResponse>()
         } catch (e: Exception) {
@@ -42,11 +42,11 @@ class QwenAiExtractionProvider(
         return parseChatCompletionResponse(response)
     }
 
-    fun buildChatCompletionRequest(ocrText: String) = QwenChatCompletionRequest(
+    fun buildChatCompletionRequest(ocrText: String, ocrConfidence: Double) = QwenChatCompletionRequest(
         model = model,
         messages = listOf(
             ChatMessage("system", STRICT_SYSTEM_PROMPT),
-            ChatMessage("user", buildUserPrompt(ocrText))
+            ChatMessage("user", buildUserPrompt(ocrText, ocrConfidence))
         ),
         temperature = BigDecimal("0"),
         response_format = mapOf("type" to "json_object")
@@ -91,8 +91,9 @@ class QwenAiExtractionProvider(
         )
     }
 
-    private fun buildUserPrompt(ocrText: String) = """
+    private fun buildUserPrompt(ocrText: String, ocrConfidence: Double) = """
         Extract receipt data from the OCR text below.
+        OCR confidence: $ocrConfidence.
 
         Return exactly this JSON shape:
         {

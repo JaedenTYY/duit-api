@@ -14,8 +14,9 @@ class OcrServiceTest {
 
         val result = service.performOcr(byteArrayOf(), "image/jpeg")
 
-        assertTrue(result.contains("Drip & Brew Cafe"))
-        assertTrue(result.contains("RM69.96"))
+        assertTrue(result.text.contains("Drip & Brew Cafe"))
+        assertTrue(result.text.contains("RM69.96"))
+        assertEquals(0.99, result.confidence)
     }
 
     @Test

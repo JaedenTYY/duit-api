@@ -20,7 +20,7 @@ class OcrService(
             ?: throw ReceiptProcessingException("Unsupported OCR provider '\$providerName'. Supported providers: \${providersByName.keys.sorted()}")
     }
 
-    suspend fun performOcr(imageBytes: ByteArray, contentType: String): String {
+    suspend fun performOcr(imageBytes: ByteArray, contentType: String): OcrResult {
         val provider = selectedProvider()
         if (provider.name == "mock") {
             logger.info("Using mock OCR provider")

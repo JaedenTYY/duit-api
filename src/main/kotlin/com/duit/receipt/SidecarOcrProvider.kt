@@ -16,7 +16,7 @@ class SidecarOcrProvider(
     
     private val ocrClient = WebClient.builder().baseUrl(ocrUrl).build()
 
-    override suspend fun performOcr(imageBytes: ByteArray, contentType: String): String {
+    override suspend fun performOcr(imageBytes: ByteArray, contentType: String): OcrResult {
         val bodyBuilder = MultipartBodyBuilder()
         bodyBuilder.part("file", imageBytes).contentType(MediaType.parseMediaType(contentType)).filename("receipt.jpg")
 
@@ -35,7 +35,11 @@ class SidecarOcrProvider(
             throw ReceiptProcessingException("Could not extract text from image")
         }
 
-        return ocrResponse.text
+        return OcrResult(
+            text = ocrResponse.text,
+            confidence = ocrResponse.confidence,
+            provider = ocrResponse.provider
+        )
     }
 
     data class OcrResponse(val text: String, val confidence: Double, val provider: String)

@@ -15,13 +15,14 @@ class QwenAiExtractionProviderTest {
 
     @Test
     fun `maps OCR text to OpenAI compatible chat completion request`() {
-        val request = provider.buildChatCompletionRequest("Shop\nTotal 12.50")
+        val request = provider.buildChatCompletionRequest("Shop\nTotal 12.50", 0.73)
 
         assertEquals("qwen-test", request.model)
         assertEquals("system", request.messages[0].role)
         assertEquals(QwenAiExtractionProvider.STRICT_SYSTEM_PROMPT, request.messages[0].content)
         assertEquals("user", request.messages[1].role)
         assertEquals(true, request.messages[1].content.contains("Shop\nTotal 12.50"))
+        assertEquals(true, request.messages[1].content.contains("OCR confidence: 0.73"))
         assertEquals(mapOf("type" to "json_object"), request.response_format)
     }
 

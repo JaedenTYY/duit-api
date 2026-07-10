@@ -8,9 +8,9 @@ class MockOcrProvider : OcrProvider {
     override val name = "mock"
     private val logger = LoggerFactory.getLogger(MockOcrProvider::class.java)
 
-    override suspend fun performOcr(imageBytes: ByteArray, contentType: String): String {
+    override suspend fun performOcr(imageBytes: ByteArray, contentType: String): OcrResult {
         logger.info("Using mock OCR provider for receipt image (size {} bytes)", imageBytes.size)
-        return """
+        val text = """
             Drip & Brew Cafe
             Lot G-12, Sunway
             Latte RM12.00
@@ -22,5 +22,6 @@ class MockOcrProvider : OcrProvider {
             SST 6% RM3.96
             Total RM69.96
         """.trimIndent()
+        return OcrResult(text = text, confidence = 0.99, provider = name)
     }
 }
