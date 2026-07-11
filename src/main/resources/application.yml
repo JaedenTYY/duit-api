@@ -33,6 +33,11 @@ ocr:
 ai:
   provider: ${AI_PROVIDER:gemini}
 
+receipt:
+  max-image-bytes: ${RECEIPT_MAX_IMAGE_BYTES:10485760}
+  max-ocr-chars: ${RECEIPT_MAX_OCR_CHARS:12000}
+  allowed-content-types: ${RECEIPT_ALLOWED_CONTENT_TYPES:image/jpeg,image/png,image/webp,image/heic,image/heif}
+
 statement:
   provider: ${STATEMENT_PROVIDER:mock}
 
@@ -57,7 +62,9 @@ anthropic:
 gemini:
   api-key: ${GEMINI_API_KEY:}
   base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
-  model: ${GEMINI_MODEL:gemini-2.5-flash}
+  model: ${GEMINI_MODEL:gemini-flash-lite-latest}
+  max-output-tokens: ${GEMINI_MAX_OUTPUT_TOKENS:1600}
+  request-timeout-seconds: ${GEMINI_REQUEST_TIMEOUT_SECONDS:30}
 
 app:
   mock-ai: ${APP_MOCK_AI:false}

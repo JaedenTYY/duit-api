@@ -35,6 +35,7 @@ redis_data/
 
 # GCP / provider credentials
 /gcp-credentials.json
+/duit-google-vision.json
 *-credentials.json
 *service-account*.json
 *credentials*.json

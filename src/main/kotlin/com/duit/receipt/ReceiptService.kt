@@ -7,6 +7,7 @@ import com.duit.transaction.TransactionRepository
 import com.duit.transaction.TransactionResponse
 import com.duit.category.CategoryRepository
 import com.fasterxml.jackson.databind.ObjectMapper
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import kotlinx.coroutines.flow.toList
@@ -26,15 +27,23 @@ class ReceiptService(
     private val categoryRepository: CategoryRepository,
     private val objectMapper: ObjectMapper,
     private val categorisationService: com.duit.merchant.MerchantCategorisationService,
-    private val anomalyDetectionService: AnomalyDetectionService
+    private val anomalyDetectionService: AnomalyDetectionService,
+    @Value("\${receipt.max-image-bytes:10485760}") private val maxImageBytes: Int = 10 * 1024 * 1024,
+    @Value("\${receipt.allowed-content-types:image/jpeg,image/png,image/webp,image/heic,image/heif}") allowedContentTypes: String = "image/jpeg,image/png,image/webp,image/heic,image/heif"
 ) {
     private val logger = org.slf4j.LoggerFactory.getLogger(ReceiptService::class.java)
+    private val allowedContentTypeSet = allowedContentTypes.split(',')
+        .map { it.trim().lowercase() }
+        .filter { it.isNotBlank() }
+        .toSet()
 
     private val moneyScale = 4
     private val rateScale = 6
     private val roundingMode = RoundingMode.HALF_UP
 
     suspend fun processReceipt(userId: UUID, imageBytes: ByteArray, contentType: String): ReceiptExtractionResponse {
+        validateReceiptImage(imageBytes, contentType)
+
         if (aiExtractionService.isMockMode()) {
             return mockReceiptExtraction(userId, imageBytes, contentType)
         }
@@ -236,6 +245,18 @@ class ReceiptService(
         ).toList()
     }
 
+    private fun validateReceiptImage(imageBytes: ByteArray, contentType: String) {
+        if (imageBytes.isEmpty()) {
+            throw ReceiptProcessingException("Receipt image must not be empty")
+        }
+        if (imageBytes.size > maxImageBytes) {
+            throw ReceiptProcessingException("Receipt image must not exceed $maxImageBytes bytes")
+        }
+        val normalizedContentType = contentType.substringBefore(';').trim().lowercase()
+        if (normalizedContentType !in allowedContentTypeSet) {
+            throw ReceiptProcessingException("Unsupported receipt image type '$normalizedContentType'")
+        }
+    }
 
 }
 
