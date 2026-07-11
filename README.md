@@ -192,8 +192,9 @@ SPRING_PROFILES_ACTIVE=local \
 ./gradlew bootRun
 ```
 
-The local profile enables mock receipt extraction so the frontend can exercise
-receipt and bill flows without paid provider credentials.
+The local profile keeps local database and Redis defaults, but it does not force
+mock receipt extraction. Receipt upload and split-bill receipt parsing use the
+providers configured in `credentials.json` or environment variables.
 
 ## Local Credentials
 
@@ -219,6 +220,9 @@ Development mock mode:
 
 ```bash
 JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
+SPRING_PROFILES_ACTIVE=local \
+AI_PROVIDER=mock \
+OCR_PROVIDER=mock \
 APP_MOCK_AI=true \
 ./gradlew bootRun
 ```
@@ -231,7 +235,7 @@ OCR_PROVIDER=google-vision \
 GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/google-service-account.json \
 AI_PROVIDER=gemini \
 GEMINI_API_KEY=your_gemini_api_key \
-GEMINI_MODEL=gemini-2.5-flash \
+GEMINI_MODEL=gemini-flash-lite-latest \
 APP_MOCK_AI=false \
 ./gradlew bootRun
 ```

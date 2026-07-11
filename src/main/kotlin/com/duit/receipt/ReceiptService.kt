@@ -188,7 +188,7 @@ class ReceiptService(
         contentType: String
     ): ReceiptExtractionResponse {
         logger.warn(
-            "APP_MOCK_AI is enabled; using mock receipt extraction for userId={}, contentType={}, bytes={}",
+            "Mock receipt extraction is enabled; using mock receipt data for userId={}, contentType={}, bytes={}",
             userId,
             contentType,
             imageBytes.size
