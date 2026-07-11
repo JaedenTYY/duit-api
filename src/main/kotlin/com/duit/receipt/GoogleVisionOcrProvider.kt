@@ -1,15 +1,21 @@
 package com.duit.receipt
 
+import com.google.api.gax.core.FixedCredentialsProvider
+import com.google.auth.oauth2.GoogleCredentials
 import com.google.cloud.vision.v1.AnnotateImageRequest
 import com.google.cloud.vision.v1.Feature
 import com.google.cloud.vision.v1.Image
 import com.google.cloud.vision.v1.ImageAnnotatorClient
+import com.google.cloud.vision.v1.ImageAnnotatorSettings
 import com.google.protobuf.ByteString
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.reactor.awaitSingle
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Component
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
+import java.nio.file.Files
+import java.nio.file.Path
 
 @Component
 class GoogleVisionOcrProvider(
@@ -52,7 +58,9 @@ data class GoogleVisionDetection(
 )
 
 @Component
-class GoogleVisionSdkTextDetector : GoogleVisionTextDetector {
+class GoogleVisionSdkTextDetector(
+    @Value("\${GOOGLE_APPLICATION_CREDENTIALS:}") private val credentialsPath: String
+) : GoogleVisionTextDetector {
     private var client: ImageAnnotatorClient? = null
 
     override fun detectText(imageBytes: ByteArray): GoogleVisionDetection {
@@ -94,7 +102,25 @@ class GoogleVisionSdkTextDetector : GoogleVisionTextDetector {
     private fun client(): ImageAnnotatorClient {
         client?.let { return it }
         return synchronized(this) {
-            client ?: ImageAnnotatorClient.create().also { client = it }
+            client ?: createClient().also { client = it }
+        }
+    }
+
+    private fun createClient(): ImageAnnotatorClient {
+        if (credentialsPath.isBlank()) {
+            return ImageAnnotatorClient.create()
+        }
+
+        val path = Path.of(credentialsPath).toAbsolutePath()
+        if (!Files.isRegularFile(path)) {
+            throw ReceiptProcessingException("Google Vision credentials file does not exist: $path")
+        }
+
+        Files.newInputStream(path).use { input ->
+            val settings = ImageAnnotatorSettings.newBuilder()
+                .setCredentialsProvider(FixedCredentialsProvider.create(GoogleCredentials.fromStream(input)))
+                .build()
+            return ImageAnnotatorClient.create(settings)
         }
     }
 
