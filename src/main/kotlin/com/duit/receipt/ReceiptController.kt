@@ -9,6 +9,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.*
 import kotlinx.coroutines.reactor.awaitSingle
 import java.util.UUID
+import org.springframework.core.io.buffer.DataBufferUtils
 
 @RestController
 @RequestMapping("/receipt")
@@ -20,19 +21,10 @@ class ReceiptController(private val receiptService: ReceiptService) {
         @AuthenticationPrincipal userId: UUID,
         @RequestPart("file") file: FilePart
     ): ApiResponse<ReceiptExtractionResponse> {
-        val bytes = file.content().map { it.asByteBuffer() }
-            .collectList()
-            .map { buffers ->
-                val totalSize = buffers.sumOf { it.remaining() }
-                val byteArray = ByteArray(totalSize)
-                var offset = 0
-                for (buffer in buffers) {
-                    val size = buffer.remaining()
-                    buffer.get(byteArray, offset, size)
-                    offset += size
-                }
-                byteArray
-            }.awaitSingle()
+        val dataBuffer = DataBufferUtils.join(file.content()).awaitSingle()
+        val bytes = ByteArray(dataBuffer.readableByteCount())
+        dataBuffer.read(bytes)
+        DataBufferUtils.release(dataBuffer)
 
         val contentType = file.headers().contentType?.toString() ?: "image/jpeg"
         return receiptService.processReceipt(userId, bytes, contentType).toApiResponse()

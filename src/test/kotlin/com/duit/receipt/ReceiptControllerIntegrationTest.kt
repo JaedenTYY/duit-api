@@ -94,7 +94,7 @@ class ReceiptControllerIntegrationTest {
             .uri("/receipt/upload")
             .header("Authorization", "Bearer valid-token")
             .contentType(MediaType.MULTIPART_FORM_DATA)
-            .bodyValue(multipartFile(byteArrayOf(1, 2, 3, 4), MediaType.IMAGE_JPEG))
+            .bodyValue(multipartFile(validJpegBytes(), MediaType.IMAGE_JPEG))
             .exchange()
             .expectStatus().isCreated
             .expectBody()
@@ -131,8 +131,10 @@ class ReceiptControllerIntegrationTest {
             .expectStatus().isEqualTo(422)
             .expectBody()
             .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_RECEIPT_001.name)
-            .jsonPath("$.error.message").isEqualTo("Unsupported receipt image type 'application/pdf'")
+            .jsonPath("$.error.message").isEqualTo("Unsupported receipt image type 'application/pdf'. Use JPEG, PNG, or WebP.")
     }
+
+    private fun validJpegBytes() = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
 
     private fun multipartFile(bytes: ByteArray, contentType: MediaType) = MultipartBodyBuilder()
         .apply {

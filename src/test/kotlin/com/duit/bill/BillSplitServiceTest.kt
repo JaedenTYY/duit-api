@@ -347,7 +347,7 @@ class BillSplitServiceTest {
 
     private fun imagePart(): FilePart {
         val headers = HttpHeaders().apply { contentType = MediaType.IMAGE_JPEG }
-        val buffer = DefaultDataBufferFactory().wrap(byteArrayOf(1, 2, 3))
+        val buffer = DefaultDataBufferFactory().wrap(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()))
         return mockk {
             every { headers() } returns headers
             every { content() } returns Flux.just(buffer)

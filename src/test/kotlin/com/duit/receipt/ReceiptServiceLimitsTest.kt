@@ -55,6 +55,21 @@ class ReceiptServiceLimitsTest {
             }
         }
 
-        assertEquals("Unsupported receipt image type 'application/pdf'", error.message)
+        assertEquals("Unsupported receipt image type 'application/pdf'. Use JPEG, PNG, or WebP.", error.message)
+    }
+
+    @Test
+    fun `rejects invalid receipt image bytes before provider calls`() {
+        val error = assertThrows(ReceiptProcessingException::class.java) {
+            runBlocking {
+                service().processReceipt(
+                    userId = UUID.randomUUID(),
+                    imageBytes = byteArrayOf(1, 2, 3, 4),
+                    contentType = "image/jpeg"
+                )
+            }
+        }
+
+        assertEquals("Receipt image data is invalid. Retake the photo or export it as JPEG, PNG, or WebP.", error.message)
     }
 }

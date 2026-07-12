@@ -29,7 +29,7 @@ class ReceiptService(
     private val categorisationService: com.duit.merchant.MerchantCategorisationService,
     private val anomalyDetectionService: AnomalyDetectionService,
     @Value("\${receipt.max-image-bytes:10485760}") private val maxImageBytes: Int = 10 * 1024 * 1024,
-    @Value("\${receipt.allowed-content-types:image/jpeg,image/png,image/webp,image/heic,image/heif}") allowedContentTypes: String = "image/jpeg,image/png,image/webp,image/heic,image/heif"
+    @Value("\${receipt.allowed-content-types:image/jpeg,image/png,image/webp}") allowedContentTypes: String = "image/jpeg,image/png,image/webp"
 ) {
     private val logger = org.slf4j.LoggerFactory.getLogger(ReceiptService::class.java)
     private val allowedContentTypeSet = allowedContentTypes.split(',')
@@ -254,9 +254,39 @@ class ReceiptService(
         }
         val normalizedContentType = contentType.substringBefore(';').trim().lowercase()
         if (normalizedContentType !in allowedContentTypeSet) {
-            throw ReceiptProcessingException("Unsupported receipt image type '$normalizedContentType'")
+            throw ReceiptProcessingException("Unsupported receipt image type '$normalizedContentType'. Use JPEG, PNG, or WebP.")
+        }
+        if (!hasSupportedImageSignature(imageBytes, normalizedContentType)) {
+            throw ReceiptProcessingException("Receipt image data is invalid. Retake the photo or export it as JPEG, PNG, or WebP.")
         }
     }
+
+    private fun hasSupportedImageSignature(imageBytes: ByteArray, contentType: String): Boolean =
+        when (contentType) {
+            "image/jpeg" -> imageBytes.size >= 3 &&
+                imageBytes[0] == 0xFF.toByte() &&
+                imageBytes[1] == 0xD8.toByte() &&
+                imageBytes[2] == 0xFF.toByte()
+            "image/png" -> imageBytes.size >= 8 &&
+                imageBytes[0] == 0x89.toByte() &&
+                imageBytes[1] == 0x50.toByte() &&
+                imageBytes[2] == 0x4E.toByte() &&
+                imageBytes[3] == 0x47.toByte() &&
+                imageBytes[4] == 0x0D.toByte() &&
+                imageBytes[5] == 0x0A.toByte() &&
+                imageBytes[6] == 0x1A.toByte() &&
+                imageBytes[7] == 0x0A.toByte()
+            "image/webp" -> imageBytes.size >= 12 &&
+                imageBytes[0] == 0x52.toByte() &&
+                imageBytes[1] == 0x49.toByte() &&
+                imageBytes[2] == 0x46.toByte() &&
+                imageBytes[3] == 0x46.toByte() &&
+                imageBytes[8] == 0x57.toByte() &&
+                imageBytes[9] == 0x45.toByte() &&
+                imageBytes[10] == 0x42.toByte() &&
+                imageBytes[11] == 0x50.toByte()
+            else -> false
+        }
 
 }
 

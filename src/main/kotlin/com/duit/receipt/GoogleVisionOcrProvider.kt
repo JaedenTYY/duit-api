@@ -79,7 +79,7 @@ class GoogleVisionSdkTextDetector(
             ?: throw ReceiptProcessingException("Google Vision returned no OCR response")
 
         if (response.hasError()) {
-            throw ReceiptProcessingException("Google Vision OCR error: ${response.error.message}")
+            throw ReceiptProcessingException(googleVisionErrorMessage(response.error.message))
         }
 
         val text = when {
@@ -138,5 +138,13 @@ class GoogleVisionSdkTextDetector(
         }
 
         return confidences.average().coerceIn(0.0, 1.0)
+    }
+
+    private fun googleVisionErrorMessage(message: String): String {
+        if (message.contains("Bad image data", ignoreCase = true)) {
+            return "Google Vision could not read this image. Retake the receipt photo or export it as JPEG, PNG, or WebP."
+        }
+
+        return "Google Vision OCR error: $message"
     }
 }
