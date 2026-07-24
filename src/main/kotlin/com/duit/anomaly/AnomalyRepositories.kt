@@ -225,7 +225,7 @@ class AnomalyTransactionHistoryRepository(
     fun findBootstrapHistory(
         userId: UUID,
         currentTransactionId: UUID,
-        limit: Int = 200
+        limit: Int
     ): Flux<Transaction> =
         databaseClient.sql(
             """

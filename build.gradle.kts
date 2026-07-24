@@ -85,3 +85,12 @@ tasks.withType<KotlinCompile> {
 tasks.withType<Test> {
     useJUnitPlatform()
 }
+
+tasks.register<JavaExec>("evaluateHst") {
+    group = "verification"
+    description = "Runs the deterministic Streaming Half-Space Trees engineering evaluation"
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.duit.anomaly.HstSyntheticEvaluationKt")
+    args(layout.buildDirectory.file("reports/hst/evaluation.txt").get().asFile.absolutePath)
+}
