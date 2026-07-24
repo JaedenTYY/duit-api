@@ -1,5 +1,8 @@
 # Duit API
 
+Production deployment to an Azure Ubuntu VM is documented in
+[`docs/AZURE_DEPLOYMENT.md`](docs/AZURE_DEPLOYMENT.md).
+
 `duit-api` is the Kotlin Spring Boot WebFlux backend for Duit, an AI-assisted
 personal finance application for Southeast Asian users. It owns authentication,
 financial data persistence, receipt extraction, statement import, anomaly
