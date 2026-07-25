@@ -61,17 +61,22 @@ class AnomalyPersistenceIntegrationTest {
 
     @Test
     fun `fresh database applies the real Flyway chain including processing results`() = runBlocking {
-        val migrationSucceeded = databaseClient.sql(
+        val migrations = databaseClient.sql(
             """
-            SELECT success
+            SELECT version, success
             FROM flyway_schema_history
-            WHERE version = '11'
+            WHERE version IS NOT NULL
+            ORDER BY installed_rank
             """.trimIndent()
         )
             .map { row, _ ->
-                requireNotNull(row.get("success", java.lang.Boolean::class.java)).booleanValue()
+                requireNotNull(row.get("version", String::class.java)) to
+                    requireNotNull(
+                        row.get("success", java.lang.Boolean::class.java)
+                    ).booleanValue()
             }
-            .one()
+            .all()
+            .collectList()
             .awaitSingle()
         val columns = databaseClient.sql(
             """
@@ -85,12 +90,29 @@ class AnomalyPersistenceIntegrationTest {
             .all()
             .collectList()
             .awaitSingle()
+        val constraints = databaseClient.sql(
+            """
+            SELECT conname
+            FROM pg_constraint
+            WHERE conname IN (
+                'uq_transactions_id_occurred_at_user',
+                'fk_anomaly_transaction_scores_transaction_owner'
+            )
+            ORDER BY conname
+            """.trimIndent()
+        )
+            .map { row, _ -> requireNotNull(row.get("conname", String::class.java)) }
+            .all()
+            .collectList()
+            .awaitSingle()
 
-        assertTrue(migrationSucceeded)
+        assertEquals((1..10).map(Int::toString), migrations.map { it.first })
+        assertTrue(migrations.all { it.second })
         assertTrue(
             columns.containsAll(
                 listOf(
                     "transaction_id",
+                    "transaction_occurred_at",
                     "user_id",
                     "model_version",
                     "anomaly_score",
@@ -98,6 +120,13 @@ class AnomalyPersistenceIntegrationTest {
                     "alert_id"
                 )
             )
+        )
+        assertEquals(
+            listOf(
+                "fk_anomaly_transaction_scores_transaction_owner",
+                "uq_transactions_id_occurred_at_user"
+            ),
+            constraints
         )
     }
 
@@ -123,7 +152,89 @@ class AnomalyPersistenceIntegrationTest {
         assertEquals(HstAnomalyScorer.MODEL_VERSION, restored.modelVersion)
         assertNotNull(restored.hst!!.identity)
         assertEquals(first.scoring, ownedResult.scoring)
+        assertEquals(transaction.occurredAt, ownedResult.transactionOccurredAt)
         assertNull(crossUserResult)
+    }
+
+    @Test
+    fun `score insert rejects a user who does not own the transaction`() = runBlocking {
+        val ownerId = insertUser()
+        val wrongUserId = insertUser()
+        val transaction = transaction(ownerId, "20.0000", "2026-07-11T04:00:00.123456Z")
+        insertTransaction(transaction)
+
+        assertThrows(RuntimeException::class.java) {
+            runBlocking {
+                resultRepository.save(
+                    transaction.id!!,
+                    transaction.occurredAt,
+                    wrongUserId,
+                    scoringResult(),
+                    null
+                ).awaitSingleOrNull()
+            }
+        }
+        assertEquals(
+            0,
+            count(
+                "SELECT COUNT(*) FROM anomaly_transaction_scores WHERE transaction_id = :id",
+                transaction.id!!
+            )
+        )
+    }
+
+    @Test
+    fun `score insert rejects a nonexistent transaction`() = runBlocking {
+        val userId = insertUser()
+        val missingTransactionId = UUID.randomUUID()
+
+        assertThrows(RuntimeException::class.java) {
+            runBlocking {
+                resultRepository.save(
+                    missingTransactionId,
+                    Instant.parse("2026-07-12T04:00:00Z"),
+                    userId,
+                    scoringResult(),
+                    null
+                ).awaitSingleOrNull()
+            }
+        }
+        assertEquals(
+            0,
+            count(
+                "SELECT COUNT(*) FROM anomaly_transaction_scores WHERE transaction_id = :id",
+                missingTransactionId
+            )
+        )
+    }
+
+    @Test
+    fun `deleting a transaction cascades to its processing result`() = runBlocking {
+        val userId = insertUser()
+        val transaction = transaction(userId, "20.0000", "2026-07-13T04:00:00.654321Z")
+        insertTransaction(transaction)
+        service.processTransaction(transaction)
+
+        val deleted = databaseClient.sql(
+            """
+            DELETE FROM transactions
+            WHERE id = :id AND occurred_at = :occurredAt
+            """.trimIndent()
+        )
+            .bind("id", transaction.id!!)
+            .bind("occurredAt", transaction.occurredAt)
+            .fetch()
+            .rowsUpdated()
+            .awaitSingle()
+
+        assertEquals(1L, deleted)
+        assertEquals(
+            0,
+            count(
+                "SELECT COUNT(*) FROM anomaly_transaction_scores WHERE transaction_id = :id",
+                transaction.id!!
+            )
+        )
     }
 
     @Test
@@ -321,6 +432,17 @@ class AnomalyPersistenceIntegrationTest {
         ).fetch().rowsUpdated().awaitSingle()
     }
 
+    private fun scoringResult() = AnomalyScoringResult(
+        score = BigDecimal("0.250000"),
+        threshold = BigDecimal("0.950000"),
+        rawHstMassDepthScore = 10.0,
+        title = "Integration fixture",
+        explanation = "Database relationship fixture",
+        features = AnomalyFeatureVector(),
+        isAnomaly = false,
+        coldStart = false
+    )
+
     private fun transaction(
         userId: UUID,
         amount: String,
@@ -349,7 +471,7 @@ class AnomalyPersistenceIntegrationTest {
         ).apply {
             withDatabaseName("duit_hst_test")
             withUsername("duit")
-            withPassword("duit_test")
+            withPassword(UUID.randomUUID().toString())
         }
 
         @JvmStatic

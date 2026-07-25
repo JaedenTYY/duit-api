@@ -246,7 +246,8 @@ class AnomalyProcessingResultRepository(
     ): Mono<StoredAnomalyProcessingResult> =
         databaseClient.sql(
             """
-            SELECT transaction_id, user_id, algorithm, model_version, anomaly_score,
+            SELECT transaction_id, transaction_occurred_at, user_id,
+                   algorithm, model_version, anomaly_score,
                    threshold, raw_hst_mass_depth_score, cold_start, is_anomaly,
                    features::text AS features, title, explanation, alert_id, processed_at
             FROM anomaly_transaction_scores
@@ -260,6 +261,7 @@ class AnomalyProcessingResultRepository(
 
     fun save(
         transactionId: UUID,
+        transactionOccurredAt: Instant,
         userId: UUID,
         scoring: AnomalyScoringResult,
         alertId: UUID?
@@ -267,18 +269,21 @@ class AnomalyProcessingResultRepository(
         var spec = databaseClient.sql(
             """
             INSERT INTO anomaly_transaction_scores (
-                transaction_id, user_id, algorithm, model_version, anomaly_score,
+                transaction_id, transaction_occurred_at, user_id,
+                algorithm, model_version, anomaly_score,
                 threshold, raw_hst_mass_depth_score, cold_start, is_anomaly,
                 features, title, explanation, alert_id
             )
             VALUES (
-                :transactionId, :userId, :algorithm, :modelVersion, :score,
+                :transactionId, :transactionOccurredAt, :userId,
+                :algorithm, :modelVersion, :score,
                 :threshold, :rawScore, :coldStart, :isAnomaly,
                 CAST(:features AS JSONB), :title, :explanation, :alertId
             )
             """.trimIndent()
         )
             .bind("transactionId", transactionId)
+            .bind("transactionOccurredAt", transactionOccurredAt)
             .bind("userId", userId)
             .bind("algorithm", HstAnomalyScorer.ALGORITHM)
             .bind("modelVersion", HstAnomalyScorer.MODEL_VERSION)
@@ -313,6 +318,8 @@ class AnomalyProcessingResultRepository(
         val ignored = metadata
         return StoredAnomalyProcessingResult(
             transactionId = requireNotNull(row.get("transaction_id", UUID::class.java)),
+            transactionOccurredAt =
+                requireNotNull(row.get("transaction_occurred_at", Instant::class.java)),
             userId = requireNotNull(row.get("user_id", UUID::class.java)),
             scoring = AnomalyScoringResult(
                 score = requireNotNull(row.get("anomaly_score", BigDecimal::class.java)),

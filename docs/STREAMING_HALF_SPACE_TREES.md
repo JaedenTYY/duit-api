@@ -19,6 +19,26 @@ The HST score is an anomaly score, not a calibrated fraud probability. An alert
 means that a transaction is a behavioural deviation from the user's learned
 profile. It is not proof of fraud.
 
+## Release integrity status
+
+PR #1 was merged into `main` as
+`5a13964eeaf45c2b77ade6d1167cb9620d1b3eb8`. The
+`repair-hst-release-integrity` branch corrects the resulting migration sequence
+and transaction-ownership constraint; it does not replace or roll back the HST
+algorithm.
+
+No repository or GitHub deployment record shows the former HST V11 migration
+being applied to a persistent database. The post-merge workflow used only a
+disposable Testcontainers database, and no persistent local PostgreSQL instance
+was available. The HST migration is therefore finalized as
+`V10__create_anomaly_transaction_scores.sql`. Unfinished local profile-assets
+work previously occupying V10 was preserved outside this branch as V12.
+
+Flyway migrations are immutable after reaching a persistent environment. A
+database that has already recorded V11 must never receive a retrospective V10;
+such evidence would require a new forward-only migration instead. This
+correction does not deploy to Azure or any other environment.
+
 ## Algorithm
 
 Each user has an ensemble of fixed, data-independent binary Half-Space Trees.
@@ -170,12 +190,12 @@ guess at repairs to arbitrary mass data.
 
 ### Durable transaction idempotency
 
-Flyway migration `V11__create_anomaly_transaction_scores.sql` adds
+Flyway migration `V10__create_anomaly_transaction_scores.sql` adds
 `anomaly_transaction_scores`. Its primary key is `transaction_id`, and every
-row records the user, algorithm/model version, normalized and raw scores,
-threshold, cold-start and anomaly decisions, explanation features and text,
-optional owner-matched alert ID, and processing time. A result exists for every
-processed transaction—not only alerts.
+row records the exact transaction occurrence timestamp, user, algorithm/model
+version, normalized and raw scores, threshold, cold-start and anomaly decisions,
+explanation features and text, optional owner-matched alert ID, and processing
+time. A result exists for every processed transaction—not only alerts.
 
 Inside one reactive database transaction, processing now:
 
@@ -190,9 +210,12 @@ Inside one reactive database transaction, processing now:
 The post-lock check serializes concurrent duplicate requests for a user. If any
 write fails, the reactive transaction rolls back the model, alert, and result
 together. The owner-scoped alert foreign key prevents a result from referring
-to another user's alert. There is deliberately no foreign key from
-`transaction_id` alone to the TimescaleDB hypertable because its production
-primary key is the composite `(id, occurred_at)`.
+to another user's alert. A TimescaleDB-compatible parent uniqueness constraint
+on `(id, occurred_at, user_id)` and a composite child foreign key on
+`(transaction_id, transaction_occurred_at, user_id)` ensure that the source
+transaction exists and has the same owner. The constraint includes the
+hypertable partitioning column and uses `ON DELETE CASCADE`, so deleting a
+transaction removes its processing result.
 
 ## Legacy rebuilding and bootstrap
 
@@ -311,8 +334,10 @@ Database verification is separate from pure unit tests:
 The tagged suite starts the production-compatible TimescaleDB/pgvector image,
 runs the real `classpath:db/migration` Flyway chain, and exercises JSONB,
 owner-scoped result reads, row locking, concurrent duplicate processing, alert
-uniqueness, and transactional rollback. It is not silently disabled when
-Docker is unavailable: the dedicated task fails, and CI runs it explicitly.
+uniqueness, exact transaction timestamps, composite ownership enforcement,
+transaction-delete cascading, and transactional rollback. It is not silently
+disabled when Docker is unavailable: the dedicated task fails, and CI runs it
+explicitly.
 
 ## Known limitations
 

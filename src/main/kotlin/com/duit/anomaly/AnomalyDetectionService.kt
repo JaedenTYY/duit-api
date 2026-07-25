@@ -60,6 +60,7 @@ class AnomalyDetectionService(
         }
         processingResultRepository.save(
             transactionId = transactionId,
+            transactionOccurredAt = transaction.occurredAt,
             userId = transaction.userId,
             scoring = scoringOutcome.scoring,
             alertId = alert?.id
