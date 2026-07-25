@@ -1,8 +1,13 @@
 ALTER TABLE anomaly_alerts
     ADD CONSTRAINT uq_anomaly_alerts_id_user UNIQUE (id, user_id);
 
+ALTER TABLE transactions
+    ADD CONSTRAINT uq_transactions_id_occurred_at_user
+        UNIQUE (id, occurred_at, user_id);
+
 CREATE TABLE anomaly_transaction_scores (
     transaction_id UUID PRIMARY KEY,
+    transaction_occurred_at TIMESTAMPTZ NOT NULL,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     algorithm VARCHAR(64) NOT NULL,
     model_version INTEGER NOT NULL,
@@ -20,7 +25,11 @@ CREATE TABLE anomaly_transaction_scores (
     CONSTRAINT fk_anomaly_transaction_scores_alert_owner
         FOREIGN KEY (alert_id, user_id)
         REFERENCES anomaly_alerts (id, user_id)
-        ON DELETE SET NULL (alert_id)
+        ON DELETE SET NULL (alert_id),
+    CONSTRAINT fk_anomaly_transaction_scores_transaction_owner
+        FOREIGN KEY (transaction_id, transaction_occurred_at, user_id)
+        REFERENCES transactions (id, occurred_at, user_id)
+        ON DELETE CASCADE
 );
 
 CREATE INDEX idx_anomaly_transaction_scores_user_processed_at

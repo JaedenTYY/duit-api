@@ -37,7 +37,7 @@ class AnomalyDetectionServiceTest {
             processingResultRepository.findByTransactionIdAndUserId(any(), any())
         } returns Mono.empty()
         every {
-            processingResultRepository.save(any(), any(), any(), any())
+            processingResultRepository.save(any(), any(), any(), any(), any())
         } returns Mono.empty()
     }
 
@@ -316,9 +316,15 @@ class AnomalyDetectionServiceTest {
             Mono.just(alert(transaction, thirdArg()).copy(id = uniqueAlertId))
         }
         every {
-            processingResultRepository.save(transaction.id!!, userId, any(), uniqueAlertId)
+            processingResultRepository.save(
+                transaction.id!!,
+                transaction.occurredAt,
+                userId,
+                any(),
+                uniqueAlertId
+            )
         } answers {
-            storedResult = storedResult(transaction, thirdArg(), uniqueAlertId)
+            storedResult = storedResult(transaction, arg(3), uniqueAlertId)
             Mono.empty()
         }
         every { alertRepository.findByIdAndUserId(uniqueAlertId, userId) } answers {
@@ -336,7 +342,13 @@ class AnomalyDetectionServiceTest {
         verify(exactly = 2) { modelRepository.initializeAndLock(userId) }
         verify(exactly = 1) { modelRepository.save(userId, any()) }
         verify(exactly = 1) {
-            processingResultRepository.save(transaction.id!!, userId, any(), uniqueAlertId)
+            processingResultRepository.save(
+                transaction.id!!,
+                transaction.occurredAt,
+                userId,
+                any(),
+                uniqueAlertId
+            )
         }
         verify(exactly = 1) { alertRepository.save(userId, transaction.id!!, any()) }
     }
@@ -368,9 +380,15 @@ class AnomalyDetectionServiceTest {
             Mono.empty()
         }
         every {
-            processingResultRepository.save(transaction.id!!, userId, any(), null)
+            processingResultRepository.save(
+                transaction.id!!,
+                transaction.occurredAt,
+                userId,
+                any(),
+                null
+            )
         } answers {
-            storedResult = storedResult(transaction, thirdArg(), null)
+            storedResult = storedResult(transaction, arg(3), null)
             Mono.empty()
         }
 
@@ -384,7 +402,13 @@ class AnomalyDetectionServiceTest {
         assertEquals(modelAfterFirst, currentModel)
         verify(exactly = 1) { modelRepository.save(userId, any()) }
         verify(exactly = 1) {
-            processingResultRepository.save(transaction.id!!, userId, any(), null)
+            processingResultRepository.save(
+                transaction.id!!,
+                transaction.occurredAt,
+                userId,
+                any(),
+                null
+            )
         }
         verify(exactly = 0) { alertRepository.save(any(), any(), any()) }
     }
@@ -417,9 +441,15 @@ class AnomalyDetectionServiceTest {
             Mono.empty()
         }
         every {
-            processingResultRepository.save(transaction.id!!, transaction.userId, any(), null)
+            processingResultRepository.save(
+                transaction.id!!,
+                transaction.occurredAt,
+                transaction.userId,
+                any(),
+                null
+            )
         } answers {
-            storedResult = storedResult(transaction, thirdArg(), null)
+            storedResult = storedResult(transaction, arg(3), null)
             Mono.empty()
         }
 
@@ -432,7 +462,13 @@ class AnomalyDetectionServiceTest {
         assertEquals(1, currentModel.hst!!.referenceSamples)
         verify(exactly = 1) { modelRepository.save(transaction.userId, any()) }
         verify(exactly = 1) {
-            processingResultRepository.save(transaction.id!!, transaction.userId, any(), null)
+            processingResultRepository.save(
+                transaction.id!!,
+                transaction.occurredAt,
+                transaction.userId,
+                any(),
+                null
+            )
         }
     }
 
@@ -473,7 +509,13 @@ class AnomalyDetectionServiceTest {
             alertRepository.transactionContext(any(), any())
             modelRepository.save(userId, any())
             alertRepository.save(userId, transaction.id!!, any())
-            processingResultRepository.save(transaction.id!!, userId, any(), any())
+            processingResultRepository.save(
+                transaction.id!!,
+                transaction.occurredAt,
+                userId,
+                any(),
+                any()
+            )
         }
     }
 
@@ -568,6 +610,7 @@ class AnomalyDetectionServiceTest {
         alertId: UUID?
     ) = StoredAnomalyProcessingResult(
         transactionId = requireNotNull(transaction.id),
+        transactionOccurredAt = transaction.occurredAt,
         userId = transaction.userId,
         scoring = scoring,
         alertId = alertId,

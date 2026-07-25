@@ -141,6 +141,7 @@ data class AnomalyProcessingResult(
 
 data class StoredAnomalyProcessingResult(
     val transactionId: UUID,
+    val transactionOccurredAt: Instant,
     val userId: UUID,
     val scoring: AnomalyScoringResult,
     val alertId: UUID?,
