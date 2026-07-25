@@ -26,7 +26,7 @@ class MerchantCategorisationTest {
         val mockEmbeddingService = mockk<EmbeddingService>()
         val mockRepository = mockk<MerchantSimilarityRepository>()
         
-        val service = MerchantCategorisationService(mockEmbeddingService, mockRepository)
+        val service = GlobalMerchantCategorisationService(mockEmbeddingService, mockRepository)
         
         val testEmbedding = List(384) { 0.1f }
         coEvery { mockEmbeddingService.getEmbedding("TEALIVE") } returns testEmbedding
@@ -38,6 +38,7 @@ class MerchantCategorisationTest {
         val result = service.categorise("TEALIVE")
         
         assertEquals(categoryId, result.categoryId)
+        assertEquals(CategorisationSource.SEMANTIC_SIMILARITY, result.source)
         assertEquals(ConfidenceLevel.HIGH, result.confidence)
         assertEquals(0.90, result.similarityScore)
     }
@@ -47,7 +48,7 @@ class MerchantCategorisationTest {
         val mockEmbeddingService = mockk<EmbeddingService>()
         val mockRepository = mockk<MerchantSimilarityRepository>()
         
-        val service = MerchantCategorisationService(mockEmbeddingService, mockRepository)
+        val service = GlobalMerchantCategorisationService(mockEmbeddingService, mockRepository)
         
         val testEmbedding = List(384) { 0.1f }
         coEvery { mockEmbeddingService.getEmbedding("TEALIVE") } returns testEmbedding
@@ -68,7 +69,7 @@ class MerchantCategorisationTest {
         val mockEmbeddingService = mockk<EmbeddingService>()
         val mockRepository = mockk<MerchantSimilarityRepository>()
         
-        val service = MerchantCategorisationService(mockEmbeddingService, mockRepository)
+        val service = GlobalMerchantCategorisationService(mockEmbeddingService, mockRepository)
         
         val testEmbedding = List(384) { 0.1f }
         coEvery { mockEmbeddingService.getEmbedding("TEALIVE") } returns testEmbedding

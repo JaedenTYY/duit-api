@@ -4,8 +4,8 @@ import com.duit.auth.JwtService
 import com.duit.category.CategoryRepository
 import com.duit.common.ErrorCode
 import com.duit.merchant.CategorisationResult
-import com.duit.merchant.ConfidenceLevel
-import com.duit.merchant.MerchantCategorisationService
+import com.duit.merchant.CategorisationSource
+import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.MerchantService
 import com.duit.transaction.TransactionRepository
 import com.ninjasquad.springmockk.MockkBean
@@ -62,7 +62,7 @@ class ReceiptControllerIntegrationTest {
     private lateinit var categoryRepository: CategoryRepository
 
     @MockkBean
-    private lateinit var categorisationService: MerchantCategorisationService
+    private lateinit var categoryResolutionService: MerchantCategoryResolutionService
 
     private val userId = UUID.fromString("00000000-0000-0000-0000-000000000123")
     private val extractionId = UUID.fromString("11111111-1111-1111-1111-111111111111")
@@ -79,12 +79,12 @@ class ReceiptControllerIntegrationTest {
         every { receiptItemRepository.saveAll(any<Iterable<ReceiptItem>>()) } answers {
             flowOf(*firstArg<Iterable<ReceiptItem>>().toList().toTypedArray())
         }
-        coEvery { categorisationService.categorise("Integration Cafe") } returns CategorisationResult(
+        coEvery { categoryResolutionService.resolveByMerchantName(userId, "Integration Cafe") } returns CategorisationResult(
             merchantId = null,
             merchantName = "Integration Cafe",
             categoryId = null,
-            similarityScore = 0.0,
-            confidence = ConfidenceLevel.LOW
+            source = CategorisationSource.NONE,
+            personalised = false
         )
     }
 

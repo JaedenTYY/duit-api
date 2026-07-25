@@ -44,5 +44,6 @@ data class ConfirmExtractionRequest(
     val description: String?,
     @field:NotNull val occurredAt: Instant,
     val fxRate: BigDecimal?,
-    val merchantName: String?
+    val merchantName: String?,
+    val rememberMerchantCategory: Boolean = false
 )

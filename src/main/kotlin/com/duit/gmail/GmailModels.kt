@@ -92,7 +92,8 @@ data class GmailSyncResponse(
 )
 
 data class ConfirmEmailExtractionRequest(
-    val categoryId: UUID? = null
+    val categoryId: UUID? = null,
+    val rememberMerchantCategory: Boolean = false
 )
 
 fun EmailExtraction.toResponse() = EmailExtractionResponse(

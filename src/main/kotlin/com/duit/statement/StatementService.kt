@@ -1,6 +1,7 @@
 package com.duit.statement
 
-import com.duit.merchant.MerchantCategorisationService
+import com.duit.merchant.MerchantCategoryResolutionService
+import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import com.duit.transaction.TransactionService
 import kotlinx.coroutines.reactor.mono
 import org.springframework.dao.DuplicateKeyException
@@ -18,7 +19,7 @@ class StatementService(
     private val textExtractor: PdfStatementTextExtractor,
     private val parsingService: StatementParsingService,
     private val hashingService: StatementHashingService,
-    private val categorisationService: MerchantCategorisationService
+    private val categoryResolutionService: MerchantCategoryResolutionService
 ) {
     fun upload(
         userId: UUID,
@@ -61,7 +62,7 @@ class StatementService(
                                 drafts.size > MAX_STATEMENT_ROWS -> Mono.error(
                                     StatementValidationException("A statement can contain at most 500 transaction rows")
                                 )
-                                else -> categorise(drafts)
+                                else -> categorise(userId, drafts)
                             }
                         }
                         .flatMap { rows ->
@@ -96,16 +97,19 @@ class StatementService(
                 }
             }
 
-    private fun categorise(drafts: List<StatementDraftRow>): Mono<List<CategorisedStatementDraft>> =
+    private fun categorise(
+        userId: UUID,
+        drafts: List<StatementDraftRow>
+    ): Mono<List<CategorisedStatementDraft>> =
         Flux.fromIterable(drafts)
             .concatMap { draft ->
-                mono { categorisationService.categorise(draft.merchantName) }
+                mono { categoryResolutionService.resolveByMerchantName(userId, draft.merchantName) }
                     .map { result ->
                         CategorisedStatementDraft(
                             draft = draft,
                             rowHash = hashingService.rowHash(draft),
                             suggestedCategoryId = result.categoryId,
-                            categorisationConfidence = result.confidence.name
+                            categorisationConfidence = result.confidence?.name
                         )
                     }
             }
@@ -197,7 +201,9 @@ class StatementImportService(
                                         merchantName = row.merchantName,
                                         categoryId = categoryId,
                                         description = row.description,
-                                        occurredAt = row.occurredAt
+                                        occurredAt = row.occurredAt,
+                                        rememberMerchantCategory = selection.rememberMerchantCategory,
+                                        preferenceSource = UserMerchantCategoryPreferenceSource.STATEMENT_REVIEW
                                     )
                                 }.flatMap { transaction ->
                                     repository.markImported(row.id, transaction.id)

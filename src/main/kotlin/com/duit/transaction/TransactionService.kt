@@ -5,6 +5,10 @@ import com.duit.category.toResponse
 import com.duit.anomaly.AnomalyDetectionService
 import com.duit.merchant.MerchantService
 import com.duit.merchant.MerchantRepository
+import com.duit.merchant.MerchantCategoryResolutionService
+import com.duit.merchant.UserMerchantCategoryPreferenceService
+import com.duit.merchant.UserMerchantCategoryPreferenceSource
+import com.duit.merchant.userFacingMessage
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -23,7 +27,8 @@ class TransactionService(
     private val categoryRepository: CategoryRepository,
     private val merchantService: MerchantService,
     private val merchantRepository: MerchantRepository,
-    private val categorisationService: com.duit.merchant.MerchantCategorisationService,
+    private val categoryResolutionService: MerchantCategoryResolutionService,
+    private val preferenceService: UserMerchantCategoryPreferenceService,
     private val anomalyDetectionService: AnomalyDetectionService
 ) {
     private val moneyScale = 4
@@ -75,11 +80,17 @@ class TransactionService(
         val amount = request.amount.setScale(moneyScale, roundingMode)
         val amountMyr = amount.multiply(fxRate).setScale(moneyScale, roundingMode)
 
-        val categorisation = request.merchantName?.let { categorisationService.categorise(it) }
-        val merchantId = request.merchantName?.let { merchantService.findOrCreate(it).id }
+        request.categoryId?.let { preferenceService.requireCategory(it) }
+        val merchant = request.merchantName?.takeIf { it.isNotBlank() }?.let { merchantService.findOrCreate(it) }
+        val categorisation = merchant?.takeIf { request.categoryId == null }?.let {
+            categoryResolutionService.resolveForMerchant(userId, it)
+        }
+        val merchantId = merchant?.id
         
         // Use categorisation if categoryId is not provided
-        val finalCategoryId = request.categoryId ?: if (categorisation?.confidence == com.duit.merchant.ConfidenceLevel.HIGH) categorisation.categoryId else null
+        val finalCategoryId = request.categoryId ?: categorisation?.categoryId?.takeIf {
+            categorisation.isAutomaticCategory()
+        }
 
         val transaction = Transaction(
             userId = userId,
@@ -95,6 +106,14 @@ class TransactionService(
         )
 
         val saved = transactionRepository.save(transaction)
+        if (request.rememberMerchantCategory && merchant?.id != null && finalCategoryId != null) {
+            preferenceService.upsert(
+                userId = userId,
+                merchantId = merchant.id,
+                categoryId = finalCategoryId,
+                source = UserMerchantCategoryPreferenceSource.TRANSACTION_CREATE
+            )
+        }
         anomalyDetectionService.processTransaction(saved)
         return saved.toResponse(categorisation)
     }
@@ -106,14 +125,21 @@ class TransactionService(
         merchantName: String,
         categoryId: UUID?,
         description: String,
-        occurredAt: Instant
+        occurredAt: Instant,
+        rememberMerchantCategory: Boolean = false,
+        preferenceSource: UserMerchantCategoryPreferenceSource? = null
     ): TransactionResponse {
-        val categorisation = categorisationService.categorise(merchantName)
-        val merchantId = merchantService.findOrCreate(merchantName).id
-        val finalCategoryId = categoryId
-            ?: categorisation.categoryId.takeIf {
-                categorisation.confidence == com.duit.merchant.ConfidenceLevel.HIGH
-            }
+        val merchant = merchantService.findOrCreate(merchantName)
+        val categorisation = if (categoryId == null) {
+            categoryResolutionService.resolveForMerchant(userId, merchant)
+        } else {
+            null
+        }
+        val merchantId = merchant.id
+        categoryId?.let { preferenceService.requireCategory(it) }
+        val finalCategoryId = categoryId ?: categorisation?.categoryId?.takeIf {
+            categorisation.isAutomaticCategory()
+        }
         val normalizedAmount = amount.setScale(moneyScale, roundingMode)
         val transaction = Transaction(
             userId = userId,
@@ -128,6 +154,16 @@ class TransactionService(
             source = "import"
         )
         val saved = transactionRepository.save(transaction)
+        if (rememberMerchantCategory && merchant.id != null && finalCategoryId != null) {
+            preferenceService.upsert(
+                userId = userId,
+                merchantId = merchant.id,
+                categoryId = finalCategoryId,
+                source = requireNotNull(preferenceSource) {
+                    "A source is required when remembering an imported merchant category"
+                }
+            )
+        }
         anomalyDetectionService.processTransaction(saved)
         return saved.toResponse(categorisation)
     }
@@ -147,14 +183,8 @@ class TransactionService(
         
         val amountMyr = newAmount.multiply(newFxRate).setScale(moneyScale, roundingMode)
 
+        request.categoryId?.let { preferenceService.requireCategory(it) }
         val newCategoryId = request.categoryId ?: existing.categoryId
-
-        if (existing.merchantId != null && request.categoryId != null && request.categoryId != existing.categoryId) {
-            val merchant = merchantRepository.findById(existing.merchantId)
-            if (merchant != null) {
-                merchantRepository.save(merchant.copy(categoryId = request.categoryId))
-            }
-        }
 
         val updated = existing.copy(
             amount = newAmount.setScale(moneyScale, roundingMode),
@@ -166,7 +196,18 @@ class TransactionService(
             occurredAt = request.occurredAt ?: existing.occurredAt
         )
 
-        return transactionRepository.save(updated).toResponse()
+        val saved = transactionRepository.save(updated)
+        if (request.rememberMerchantCategory && existing.merchantId != null) {
+            val categoryId = newCategoryId
+                ?: throw InvalidTransactionException("Choose a category before saving a merchant preference")
+            preferenceService.upsert(
+                userId = userId,
+                merchantId = existing.merchantId,
+                categoryId = categoryId,
+                source = UserMerchantCategoryPreferenceSource.TRANSACTION_EDIT
+            )
+        }
+        return saved.toResponse()
     }
 
     @Transactional
@@ -245,13 +286,7 @@ class TransactionService(
             suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
             similarityScore = categorisation?.similarityScore,
             categorisationConfidence = categorisation?.confidence?.name,
-            categorisationMessage = categorisation?.let {
-                when (it.confidence) {
-                    com.duit.merchant.ConfidenceLevel.HIGH -> "Auto-categorised with high confidence"
-                    com.duit.merchant.ConfidenceLevel.MEDIUM -> "Suggested category based on similar merchants"
-                    com.duit.merchant.ConfidenceLevel.LOW -> "Low confidence, please select a category manually"
-                }
-            }
+            categorisationMessage = categorisation?.userFacingMessage()
         )
     }
 }

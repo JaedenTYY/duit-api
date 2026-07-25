@@ -23,9 +23,10 @@ profile. It is not proof of fraud.
 
 PR #1 was merged into `main` as
 `5a13964eeaf45c2b77ade6d1167cb9620d1b3eb8`. The
-`repair-hst-release-integrity` branch corrects the resulting migration sequence
-and transaction-ownership constraint; it does not replace or roll back the HST
-algorithm.
+`repair-hst-release-integrity` was merged through PR #2 as
+`77422a378c63d5a8a9386020b9a69cd68e8a6ead`. It corrected the resulting
+migration sequence and transaction-ownership constraint; it did not replace or
+roll back the HST algorithm.
 
 No repository or GitHub deployment record shows the former HST V11 migration
 being applied to a persistent database. The post-merge workflow used only a

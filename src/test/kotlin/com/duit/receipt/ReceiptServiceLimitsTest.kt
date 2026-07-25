@@ -2,7 +2,8 @@ package com.duit.receipt
 
 import com.duit.anomaly.AnomalyDetectionService
 import com.duit.category.CategoryRepository
-import com.duit.merchant.MerchantCategorisationService
+import com.duit.merchant.MerchantCategoryResolutionService
+import com.duit.merchant.UserMerchantCategoryPreferenceService
 import com.duit.merchant.MerchantService
 import com.duit.transaction.TransactionRepository
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -23,7 +24,8 @@ class ReceiptServiceLimitsTest {
         transactionRepository = mockk<TransactionRepository>(),
         categoryRepository = mockk<CategoryRepository>(),
         objectMapper = jacksonObjectMapper(),
-        categorisationService = mockk<MerchantCategorisationService>(),
+        categoryResolutionService = mockk<MerchantCategoryResolutionService>(),
+        preferenceService = mockk<UserMerchantCategoryPreferenceService>(),
         anomalyDetectionService = mockk<AnomalyDetectionService>(),
         maxImageBytes = maxImageBytes
     )

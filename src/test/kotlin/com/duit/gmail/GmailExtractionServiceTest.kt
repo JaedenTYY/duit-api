@@ -2,6 +2,7 @@ package com.duit.gmail
 
 import com.duit.transaction.TransactionResponse
 import com.duit.transaction.TransactionService
+import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -31,7 +32,9 @@ class GmailExtractionServiceTest {
                 extraction.merchantName,
                 extraction.suggestedCategoryId,
                 "${extraction.sender}: ${extraction.subject}",
-                extraction.occurredAt
+                extraction.occurredAt,
+                false,
+                UserMerchantCategoryPreferenceSource.GMAIL_REVIEW
             )
         } returns transaction(transactionId, userId, extraction)
         every { repository.markConfirmed(extraction.id, transactionId) } returns Mono.empty()
@@ -55,7 +58,9 @@ class GmailExtractionServiceTest {
                 extraction.merchantName,
                 extraction.suggestedCategoryId,
                 any(),
-                extraction.occurredAt
+                extraction.occurredAt,
+                false,
+                UserMerchantCategoryPreferenceSource.GMAIL_REVIEW
             )
         }
     }

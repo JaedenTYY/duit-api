@@ -106,7 +106,7 @@ class AnomalyPersistenceIntegrationTest {
             .collectList()
             .awaitSingle()
 
-        assertEquals((1..10).map(Int::toString), migrations.map { it.first })
+        assertEquals((1..11).map(Int::toString), migrations.map { it.first })
         assertTrue(migrations.all { it.second })
         assertTrue(
             columns.containsAll(
