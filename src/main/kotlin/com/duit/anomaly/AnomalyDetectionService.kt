@@ -11,6 +11,7 @@ import java.util.UUID
 class AnomalyDetectionService(
     private val modelRepository: AnomalyModelRepository,
     private val alertRepository: AnomalyAlertRepository,
+    private val processingResultRepository: AnomalyProcessingResultRepository,
     private val historyRepository: AnomalyTransactionHistoryRepository,
     private val featureExtractor: TransactionFeatureExtractor,
     private val featureProjector: HstFeatureProjector,
@@ -24,6 +25,17 @@ class AnomalyDetectionService(
             ?: throw IllegalArgumentException("Transaction must be persisted before anomaly scoring")
 
         val storedModel = modelRepository.initializeAndLock(transaction.userId).awaitSingle()
+        val alreadyProcessed = processingResultRepository.findByTransactionIdAndUserId(
+            transactionId,
+            transaction.userId
+        ).awaitSingleOrNull()
+        if (alreadyProcessed != null) {
+            val existingAlert = alreadyProcessed.alertId?.let { alertId ->
+                alertRepository.findByIdAndUserId(alertId, transaction.userId).awaitSingle()
+            }
+            return AnomalyProcessingResult(alreadyProcessed.scoring, existingAlert)
+        }
+
         val model = rebuildIfRequired(storedModel, transaction.userId, transactionId)
 
         val context = alertRepository.transactionContext(transaction.merchantId, transaction.categoryId).awaitSingle()
@@ -37,16 +49,22 @@ class AnomalyDetectionService(
 
         modelRepository.save(transaction.userId, updatedModel).awaitSingleOrNull()
 
-        return if (scoringOutcome.scoring.isAnomaly) {
-            val alert = alertRepository.save(
+        val alert = if (scoringOutcome.scoring.isAnomaly) {
+            alertRepository.save(
                 transaction.userId,
                 transactionId,
                 scoringOutcome.scoring
             ).awaitSingle()
-            AnomalyProcessingResult(scoringOutcome.scoring, alert)
         } else {
-            AnomalyProcessingResult(scoringOutcome.scoring, null)
+            null
         }
+        processingResultRepository.save(
+            transactionId = transactionId,
+            userId = transaction.userId,
+            scoring = scoringOutcome.scoring,
+            alertId = alert?.id
+        ).awaitSingleOrNull()
+        return AnomalyProcessingResult(scoringOutcome.scoring, alert)
     }
 
     private suspend fun rebuildIfRequired(

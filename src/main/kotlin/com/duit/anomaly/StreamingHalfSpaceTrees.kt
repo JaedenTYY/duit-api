@@ -169,7 +169,8 @@ class StreamingHalfSpaceTrees(
     }
 
     private fun mixedSeed(seed: Long, first: Long, second: Long, salt: Long): Long {
-        var value = seed xor salt xor (ALGORITHM_VERSION * VERSION_GAMMA)
+        var value =
+            seed xor salt xor (ALGORITHM_IMPLEMENTATION_VERSION.toLong() * VERSION_GAMMA)
         value = mix64(value xor first * GOLDEN_GAMMA)
         return mix64(value xor second * NODE_GAMMA)
     }
@@ -187,10 +188,11 @@ class StreamingHalfSpaceTrees(
     private data class TerminalNode(val nodeId: Long, val depth: Int)
 
     companion object {
+        const val ALGORITHM_IMPLEMENTATION_VERSION = 1
+
         private const val GOLDEN_GAMMA = -7046029254386353131L
         private const val NODE_GAMMA = -3335678366873096957L
         private const val VERSION_GAMMA = 6364136223846793005L
-        private const val ALGORITHM_VERSION = 1L
         private const val MIX_MULTIPLIER_ONE = -4658895280553007687L
         private const val MIX_MULTIPLIER_TWO = -7723592293110705685L
         private const val WORKSPACE_SALT = 0x13579BDF2468ACE0L

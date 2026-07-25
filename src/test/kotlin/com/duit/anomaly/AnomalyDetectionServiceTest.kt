@@ -23,6 +23,7 @@ import java.util.UUID
 class AnomalyDetectionServiceTest {
     private val modelRepository = mockk<AnomalyModelRepository>()
     private val alertRepository = mockk<AnomalyAlertRepository>()
+    private val processingResultRepository = mockk<AnomalyProcessingResultRepository>()
     private val historyRepository = mockk<AnomalyTransactionHistoryRepository>()
     private val properties = properties()
     private val extractor = TransactionFeatureExtractor("Asia/Kuala_Lumpur")
@@ -30,6 +31,15 @@ class AnomalyDetectionServiceTest {
     private val scorer = HstAnomalyScorer(properties)
     private val updater = OnlineAnomalyModelUpdater("Asia/Kuala_Lumpur")
     private val service = service(properties)
+
+    init {
+        every {
+            processingResultRepository.findByTransactionIdAndUserId(any(), any())
+        } returns Mono.empty()
+        every {
+            processingResultRepository.save(any(), any(), any(), any())
+        } returns Mono.empty()
+    }
 
     @Test
     fun `new user remains cold start and model is saved without alert`() = runBlocking {
@@ -136,6 +146,57 @@ class AnomalyDetectionServiceTest {
     }
 
     @Test
+    fun `corrupt current-version state is rebuilt from history instead of used`() = runBlocking {
+        val userId = UUID.randomUUID()
+        val categoryId = UUID.randomUUID()
+        val merchantId = UUID.randomUUID()
+        val current = transaction(
+            "20.0000",
+            userId,
+            categoryId,
+            merchantId,
+            "2026-07-05T04:00:00Z"
+        )
+        val trained = trainedModel(userId, categoryId, merchantId)
+        val state = requireNotNull(trained.hst)
+        val corruptState = state.copy(
+            trees = listOf(
+                state.trees.first().copy(reference = mutableMapOf(1L to 0))
+            ) + state.trees.drop(1)
+        )
+        val history = (1..4).map { day ->
+            transaction(
+                "20.0000",
+                userId,
+                categoryId,
+                merchantId,
+                "2026-07-0${day}T04:00:00Z"
+            )
+        }
+        val savedModel = slot<OnlineAnomalyModel>()
+        every { modelRepository.initializeAndLock(userId) } returns
+            Mono.just(trained.copy(hst = corruptState))
+        every {
+            historyRepository.findBootstrapHistory(
+                userId,
+                current.id!!,
+                properties.hst.bootstrapLimit
+            )
+        } returns Flux.fromIterable(history)
+        every { alertRepository.transactionContext(any(), any()) } returns
+            Mono.just(TransactionContext("Usual Merchant", "Food & Dining"))
+        every { modelRepository.save(userId, capture(savedModel)) } returns Mono.empty()
+
+        service.processTransaction(current)
+
+        assertEquals(5, savedModel.captured.observationCount)
+        assertTrue(savedModel.captured.hst!!.hasValidInvariants())
+        verify(exactly = 1) {
+            historyRepository.findBootstrapHistory(userId, current.id!!, properties.hst.bootstrapLimit)
+        }
+    }
+
+    @Test
     fun `established model creates alert and stores normalized HST score`() = runBlocking {
         val categoryId = UUID.randomUUID()
         val merchantId = UUID.randomUUID()
@@ -227,7 +288,7 @@ class AnomalyDetectionServiceTest {
     }
 
     @Test
-    fun `duplicate anomalous processing returns repository unique alert`() = runBlocking {
+    fun `sequential duplicate returns original alert without updating model twice`() = runBlocking {
         val userId = UUID.randomUUID()
         val transaction = transaction(
             "9999.0000",
@@ -237,8 +298,14 @@ class AnomalyDetectionServiceTest {
             occurredAt = "2026-07-09T19:00:00Z"
         )
         var currentModel = trainedModel(userId, UUID.randomUUID(), UUID.randomUUID())
+        var storedResult: StoredAnomalyProcessingResult? = null
         val uniqueAlertId = UUID.randomUUID()
         every { modelRepository.initializeAndLock(userId) } answers { Mono.just(currentModel) }
+        every {
+            processingResultRepository.findByTransactionIdAndUserId(transaction.id!!, userId)
+        } answers {
+            storedResult?.let { Mono.just(it) } ?: Mono.empty()
+        }
         every { alertRepository.transactionContext(any(), any()) } returns
             Mono.just(TransactionContext("New Merchant", "Other"))
         every { modelRepository.save(userId, any()) } answers {
@@ -248,14 +315,125 @@ class AnomalyDetectionServiceTest {
         every { alertRepository.save(userId, transaction.id!!, any()) } answers {
             Mono.just(alert(transaction, thirdArg()).copy(id = uniqueAlertId))
         }
+        every {
+            processingResultRepository.save(transaction.id!!, userId, any(), uniqueAlertId)
+        } answers {
+            storedResult = storedResult(transaction, thirdArg(), uniqueAlertId)
+            Mono.empty()
+        }
+        every { alertRepository.findByIdAndUserId(uniqueAlertId, userId) } answers {
+            Mono.just(alert(transaction, requireNotNull(storedResult).scoring).copy(id = uniqueAlertId))
+        }
+
+        val first = service.processTransaction(transaction)
+        val modelAfterFirst = currentModel.deepCopyMasses()
+        val duplicate = service.processTransaction(transaction)
+
+        assertEquals(first.scoring, duplicate.scoring)
+        assertEquals(uniqueAlertId, first.alert!!.id)
+        assertEquals(uniqueAlertId, duplicate.alert!!.id)
+        assertEquals(modelAfterFirst, currentModel)
+        verify(exactly = 2) { modelRepository.initializeAndLock(userId) }
+        verify(exactly = 1) { modelRepository.save(userId, any()) }
+        verify(exactly = 1) {
+            processingResultRepository.save(transaction.id!!, userId, any(), uniqueAlertId)
+        }
+        verify(exactly = 1) { alertRepository.save(userId, transaction.id!!, any()) }
+    }
+
+    @Test
+    fun `normal duplicate returns persisted result without model or alert change`() = runBlocking {
+        val strictProperties = properties(threshold = 1.0)
+        val strictService = service(strictProperties)
+        val userId = UUID.randomUUID()
+        val categoryId = UUID.randomUUID()
+        val merchantId = UUID.randomUUID()
+        val transaction = transaction(
+            "20.0000",
+            userId,
+            categoryId,
+            merchantId,
+            "2026-07-05T04:00:00Z"
+        )
+        var currentModel = trainedModel(userId, categoryId, merchantId, strictProperties)
+        var storedResult: StoredAnomalyProcessingResult? = null
+        every { modelRepository.initializeAndLock(userId) } answers { Mono.just(currentModel) }
+        every {
+            processingResultRepository.findByTransactionIdAndUserId(transaction.id!!, userId)
+        } answers { storedResult?.let { Mono.just(it) } ?: Mono.empty() }
+        every { alertRepository.transactionContext(any(), any()) } returns
+            Mono.just(TransactionContext("Usual Merchant", "Food & Dining"))
+        every { modelRepository.save(userId, any()) } answers {
+            currentModel = secondArg()
+            Mono.empty()
+        }
+        every {
+            processingResultRepository.save(transaction.id!!, userId, any(), null)
+        } answers {
+            storedResult = storedResult(transaction, thirdArg(), null)
+            Mono.empty()
+        }
+
+        val first = strictService.processTransaction(transaction)
+        val modelAfterFirst = currentModel.deepCopyMasses()
+        val duplicate = strictService.processTransaction(transaction)
+
+        assertFalse(first.scoring.isAnomaly)
+        assertNull(first.alert)
+        assertEquals(first, duplicate)
+        assertEquals(modelAfterFirst, currentModel)
+        verify(exactly = 1) { modelRepository.save(userId, any()) }
+        verify(exactly = 1) {
+            processingResultRepository.save(transaction.id!!, userId, any(), null)
+        }
+        verify(exactly = 0) { alertRepository.save(any(), any(), any()) }
+    }
+
+    @Test
+    fun `cold start duplicate contributes exactly one reference observation`() = runBlocking {
+        val transaction = transaction("20.0000")
+        var currentModel = OnlineAnomalyModel()
+        var storedResult: StoredAnomalyProcessingResult? = null
+        every { modelRepository.initializeAndLock(transaction.userId) } answers {
+            Mono.just(currentModel)
+        }
+        every {
+            processingResultRepository.findByTransactionIdAndUserId(
+                transaction.id!!,
+                transaction.userId
+            )
+        } answers { storedResult?.let { Mono.just(it) } ?: Mono.empty() }
+        every {
+            historyRepository.findBootstrapHistory(
+                transaction.userId,
+                transaction.id!!,
+                properties.hst.bootstrapLimit
+            )
+        } returns Flux.empty()
+        every { alertRepository.transactionContext(any(), any()) } returns
+            Mono.just(TransactionContext("Usual Merchant", "Food & Dining"))
+        every { modelRepository.save(transaction.userId, any()) } answers {
+            currentModel = secondArg()
+            Mono.empty()
+        }
+        every {
+            processingResultRepository.save(transaction.id!!, transaction.userId, any(), null)
+        } answers {
+            storedResult = storedResult(transaction, thirdArg(), null)
+            Mono.empty()
+        }
 
         val first = service.processTransaction(transaction)
         val duplicate = service.processTransaction(transaction)
 
-        assertEquals(uniqueAlertId, first.alert!!.id)
-        assertEquals(uniqueAlertId, duplicate.alert!!.id)
-        verify(exactly = 2) { modelRepository.initializeAndLock(userId) }
-        verify(exactly = 2) { modelRepository.save(userId, any()) }
+        assertTrue(first.scoring.coldStart)
+        assertEquals(first, duplicate)
+        assertEquals(1, currentModel.observationCount)
+        assertEquals(1, currentModel.hst!!.referenceSamples)
+        verify(exactly = 1) { modelRepository.save(transaction.userId, any()) }
+        verify(exactly = 1) {
+            processingResultRepository.save(transaction.id!!, transaction.userId, any(), null)
+        }
     }
 
     @Test
@@ -291,15 +469,18 @@ class AnomalyDetectionServiceTest {
         assertNotNull(processMethod.getAnnotation(Transactional::class.java))
         verifyOrder {
             modelRepository.initializeAndLock(userId)
+            processingResultRepository.findByTransactionIdAndUserId(transaction.id!!, userId)
             alertRepository.transactionContext(any(), any())
             modelRepository.save(userId, any())
             alertRepository.save(userId, transaction.id!!, any())
+            processingResultRepository.save(transaction.id!!, userId, any(), any())
         }
     }
 
     private fun service(config: AnomalyProperties) = AnomalyDetectionService(
         modelRepository,
         alertRepository,
+        processingResultRepository,
         historyRepository,
         extractor,
         HstFeatureProjector(config),
@@ -380,6 +561,32 @@ class AnomalyDetectionServiceTest {
         status = AnomalyStatus.pending,
         createdAt = Instant.parse("2026-07-09T20:00:00Z")
     )
+
+    private fun storedResult(
+        transaction: Transaction,
+        scoring: AnomalyScoringResult,
+        alertId: UUID?
+    ) = StoredAnomalyProcessingResult(
+        transactionId = requireNotNull(transaction.id),
+        userId = transaction.userId,
+        scoring = scoring,
+        alertId = alertId,
+        processedAt = Instant.parse("2026-07-09T20:00:01Z")
+    )
+
+    private fun OnlineAnomalyModel.deepCopyMasses(): OnlineAnomalyModel {
+        val state = hst
+        return copy(
+            hst = state?.copy(
+                trees = state.trees.map { tree ->
+                    HalfSpaceTreeMassState(
+                        reference = tree.reference.toMutableMap(),
+                        latest = tree.latest.toMutableMap()
+                    )
+                }
+            )
+        )
+    }
 
     private fun transaction(
         amount: String,

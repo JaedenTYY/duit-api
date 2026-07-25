@@ -7,8 +7,21 @@ data class HalfSpaceTreeMassState(
     val latest: MutableMap<Long, Int> = mutableMapOf()
 )
 
+data class HstModelIdentity(
+    val algorithm: String,
+    val modelVersion: Int,
+    val algorithmImplementationVersion: Int,
+    val featureSchemaVersion: Int,
+    val featureNames: List<String>,
+    val projectionVersion: Int,
+    val amountReferenceMyr: String,
+    val zoneId: String,
+    val treeConfiguration: HalfSpaceTreeConfiguration
+)
+
 data class HalfSpaceTreeState(
     val configuration: HalfSpaceTreeConfiguration,
+    val identity: HstModelIdentity? = null,
     val samplesSeen: Long = 0,
     val referenceSamples: Int = 0,
     val latestSamples: Int = 0,
@@ -20,17 +33,49 @@ data class HalfSpaceTreeState(
     val coldStart: Boolean
         get() = referenceSamples < configuration.windowSize
 
-    init {
-        require(samplesSeen >= 0) { "samplesSeen must not be negative" }
-        require(referenceSamples in 0..configuration.windowSize) {
-            "referenceSamples must be between 0 and windowSize"
+    fun hasValidInvariants(): Boolean {
+        val windowSize = configuration.windowSize
+        if (samplesSeen < 0 || windowsRotated < 0) return false
+        if (referenceSamples !in 0..windowSize) return false
+        if (latestSamples !in 0 until windowSize) return false
+        if (trees.size != configuration.treeCount) return false
+
+        val learning = referenceSamples < windowSize
+        if (learning) {
+            if (latestSamples != 0 || windowsRotated != 0L) return false
+            if (samplesSeen != referenceSamples.toLong()) return false
+        } else {
+            val expectedSamples =
+                windowSize.toLong() +
+                    windowsRotated * windowSize.toLong() +
+                    latestSamples.toLong()
+            if (samplesSeen != expectedSamples) return false
         }
-        require(latestSamples in 0 until configuration.windowSize) {
-            "latestSamples must be between 0 and windowSize - 1"
-        }
-        require(windowsRotated >= 0) { "windowsRotated must not be negative" }
-        require(trees.size == configuration.treeCount) {
-            "Tree mass state count ${trees.size} does not match configured tree count ${configuration.treeCount}"
+
+        val maximumNodeId = (1L shl (configuration.maxDepth + 1)) - 1L
+        return trees.all { tree ->
+            validMassMap(tree.reference, referenceSamples, maximumNodeId) &&
+                validMassMap(tree.latest, latestSamples, maximumNodeId) &&
+                rootMassMatches(tree.reference, referenceSamples) &&
+                rootMassMatches(tree.latest, latestSamples)
         }
     }
+
+    private fun validMassMap(
+        masses: Map<Long, Int>,
+        correspondingSamples: Int,
+        maximumNodeId: Long
+    ): Boolean =
+        masses.all { (nodeId, mass) ->
+            nodeId in 1..maximumNodeId &&
+                mass > 0 &&
+                mass <= correspondingSamples
+        }
+
+    private fun rootMassMatches(masses: Map<Long, Int>, samples: Int): Boolean =
+        if (samples == 0) {
+            masses.isEmpty()
+        } else {
+            masses[1L] == samples
+        }
 }

@@ -10,6 +10,7 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Positive
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.validation.annotation.Validated
+import java.time.ZoneId
 
 @Validated
 @ConfigurationProperties(prefix = "app.anomaly")
@@ -21,10 +22,14 @@ data class AnomalyProperties(
     @field:Valid
     val hst: HstProperties = HstProperties()
 ) {
+    val normalizedZoneId: String
+        get() = ZoneId.of(zoneId).id
+
     init {
         require(algorithm == "streaming-half-space-trees") {
             "app.anomaly.algorithm must be streaming-half-space-trees"
         }
+        ZoneId.of(zoneId)
     }
 }
 
@@ -49,9 +54,9 @@ data class HstProperties(
     @field:Min(2)
     val bootstrapLimit: Int = 500
 ) {
-    @get:AssertTrue(message = "app.anomaly.hst.size-limit must not exceed window-size")
+    @get:AssertTrue(message = "app.anomaly.hst.size-limit must be less than window-size")
     val validSizeLimit: Boolean
-        get() = sizeLimit <= windowSize
+        get() = sizeLimit < windowSize
 
     @get:AssertTrue(message = "app.anomaly.hst.bootstrap-limit must be at least window-size")
     val validBootstrapLimit: Boolean
@@ -65,7 +70,9 @@ data class HstProperties(
         require(treeCount in 1..100) { "treeCount must be between 1 and 100" }
         require(maxDepth in 1..30) { "maxDepth must be between 1 and 30" }
         require(windowSize in 2..10_000) { "windowSize must be between 2 and 10000" }
-        require(sizeLimit in 0..windowSize) { "sizeLimit must be between 0 and windowSize" }
+        require(sizeLimit in 0 until windowSize) {
+            "sizeLimit must be greater than or equal to 0 and less than windowSize"
+        }
         require(threshold in 0.0..1.0) { "threshold must be between 0 and 1" }
         require(amountReferenceMyr > 0.0 && amountReferenceMyr.isFinite()) {
             "amountReferenceMyr must be finite and positive"
@@ -108,7 +115,9 @@ data class HalfSpaceTreeConfiguration(
         require(treeCount in 1..100) { "treeCount must be between 1 and 100" }
         require(maxDepth in 1..30) { "maxDepth must be between 1 and 30" }
         require(windowSize in 2..10_000) { "windowSize must be between 2 and 10000" }
-        require(sizeLimit in 0..windowSize) { "sizeLimit must be between 0 and windowSize" }
+        require(sizeLimit in 0 until windowSize) {
+            "sizeLimit must be greater than or equal to 0 and less than windowSize"
+        }
         require(featureCount > 0) { "featureCount must be positive" }
         require(
             HstProperties.sparseStateBudget(treeCount, maxDepth, windowSize) <=

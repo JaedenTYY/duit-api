@@ -18,14 +18,31 @@ class HstAnomalyScorer(
         BigDecimal.valueOf(properties.hst.threshold).setScale(SCORE_SCALE, RoundingMode.HALF_UP)
     private val configuration =
         properties.hst.algorithmConfiguration(HstFeatureProjector.FEATURE_NAMES.size)
+    val identity = HstModelIdentity(
+        algorithm = ALGORITHM,
+        modelVersion = MODEL_VERSION,
+        algorithmImplementationVersion =
+            StreamingHalfSpaceTrees.ALGORITHM_IMPLEMENTATION_VERSION,
+        featureSchemaVersion = HstFeatureProjector.FEATURE_SCHEMA_VERSION,
+        featureNames = HstFeatureProjector.FEATURE_NAMES,
+        projectionVersion = HstFeatureProjector.PROJECTION_VERSION,
+        amountReferenceMyr = normalizeFiniteDecimal(properties.hst.amountReferenceMyr),
+        zoneId = properties.normalizedZoneId,
+        treeConfiguration = configuration
+    )
     private val algorithm = StreamingHalfSpaceTrees(configuration)
 
-    fun initialState(): HalfSpaceTreeState = algorithm.initialState()
+    fun initialState(): HalfSpaceTreeState = algorithm.initialState().copy(identity = identity)
 
-    fun isCompatible(model: OnlineAnomalyModel): Boolean =
-        model.algorithm == ALGORITHM &&
+    fun isCompatible(model: OnlineAnomalyModel): Boolean {
+        val state = model.hst ?: return false
+        return model.algorithm == ALGORITHM &&
             model.modelVersion == MODEL_VERSION &&
-            model.hst?.configuration == configuration
+            state.identity == identity &&
+            state.configuration == configuration &&
+            model.observationCount == state.samplesSeen &&
+            state.hasValidInvariants()
+    }
 
     fun observe(
         modelFeatures: HstFeatureVector,
@@ -94,7 +111,12 @@ class HstAnomalyScorer(
 
     companion object {
         const val ALGORITHM = "STREAMING_HALF_SPACE_TREES"
-        const val MODEL_VERSION = 1
+        const val MODEL_VERSION = 2
         private const val SCORE_SCALE = 6
+
+        private fun normalizeFiniteDecimal(value: Double): String {
+            require(value.isFinite()) { "Model identity values must be finite" }
+            return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+        }
     }
 }

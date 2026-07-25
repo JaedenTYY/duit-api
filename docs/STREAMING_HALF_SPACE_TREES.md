@@ -90,8 +90,9 @@ The exact trained processing order is:
 6. If and only if `latestSamples == window-size`, replace every reference mass
    map with the corresponding latest map and clear latest masses.
 7. Update auxiliary feature statistics.
-8. Persist model state and, when required, the alert in the row-locking
-   transaction.
+8. Persist model state and, when required, the alert.
+9. Persist the transaction's processing result, including non-alerting and
+   cold-start decisions, in the same row-locking transaction.
 
 The current transaction cannot influence its own score. At a rotation boundary,
 its score still uses the previous reference window; its mass participates only
@@ -127,11 +128,14 @@ from the ensemble.
 
 ## State and persistence
 
-`anomaly_models.state` remains one JSONB document per user. Version 1 stores:
+`anomaly_models.state` remains one JSONB document per user. Version 2 stores:
 
 - `algorithm = STREAMING_HALF_SPACE_TREES`;
-- `modelVersion = 1`;
-- the algorithm configuration snapshot;
+- `modelVersion = 2`;
+- an explicit identity containing the algorithm and model version,
+  deterministic tree implementation version, feature schema version, exact
+  ordered feature names, projection-formula version, normalized
+  `amount-reference-myr`, canonical `zone-id`, and complete tree configuration;
 - samples seen, reference/latest counters, and rotation count;
 - one sparse reference map and one sparse latest map per tree;
 - bounded auxiliary statistics used by projection and explanations;
@@ -157,6 +161,39 @@ categories at most 100 keys, merchants at most 1,000 keys, and dismissal
 signatures at most 500 keys. When a count map exceeds its bound, its
 lowest-frequency deterministic entry is discarded.
 
+Before a state is accepted, Duit validates its tree count, counters, sample
+accounting, node-ID bounds, strictly positive sparse masses, root masses, and
+per-window mass limits. A malformed but deserializable state is incompatible.
+If even its JSON/configuration cannot be constructed safely, it is treated as
+an empty legacy marker. In both cases Duit rebuilds from history; it does not
+guess at repairs to arbitrary mass data.
+
+### Durable transaction idempotency
+
+Flyway migration `V11__create_anomaly_transaction_scores.sql` adds
+`anomaly_transaction_scores`. Its primary key is `transaction_id`, and every
+row records the user, algorithm/model version, normalized and raw scores,
+threshold, cold-start and anomaly decisions, explanation features and text,
+optional owner-matched alert ID, and processing time. A result exists for every
+processed transaction—not only alerts.
+
+Inside one reactive database transaction, processing now:
+
+1. initializes and locks the user's model row with `FOR UPDATE`;
+2. checks `anomaly_transaction_scores` by both transaction and user;
+3. returns that original score and alert immediately on a retry, without
+   projection, scoring, mass/statistic updates, or model persistence;
+4. otherwise rebuilds if required, projects and scores the current transaction,
+   then updates HST and auxiliary state once;
+5. saves the model, optional alert, and mandatory result row atomically.
+
+The post-lock check serializes concurrent duplicate requests for a user. If any
+write fails, the reactive transaction rolls back the model, alert, and result
+together. The owner-scoped alert foreign key prevents a result from referring
+to another user's alert. There is deliberately no foreign key from
+`transaction_id` alone to the TimescaleDB hypertable because its production
+primary key is the composite `(id, occurred_at)`.
+
 ## Legacy rebuilding and bootstrap
 
 Legacy JSON remains deserializable because all HST fields are optional at the
@@ -165,7 +202,16 @@ outer model boundary and unknown fields are ignored. A model is rebuilt when:
 - the algorithm marker is absent or different;
 - the model version is absent or different;
 - HST state is absent;
-- its persisted configuration differs from the active configuration.
+- its complete persisted identity differs from the active identity;
+- state-integrity validation fails.
+
+Rebuild-triggering identity changes include tree count, maximum depth, window
+size, size limit, seed, feature count, feature order, feature-schema or
+projection version, implementation version, amount reference, and zone ID.
+Changing only the alert threshold or bootstrap limit does not invalidate tree
+masses. Previously persisted heuristic states and HST model version 1 therefore
+both rebuild rather than being mistaken for version 2 merely because they used
+11 features.
 
 Rebuilding fetches up to `bootstrap-limit` historical transactions, selecting
 the most recent bounded history and replaying it in `occurred_at ASC, id ASC`
@@ -178,11 +224,8 @@ order. For each historical transaction, Duit:
 If fewer than `window-size` records exist, the partially learned model is
 persisted and continues learning after restart. Dismissal counts are retained,
 but legacy weighted statistics are never interpreted as trained HST masses.
-The lock, rebuild, live score/update, state save, and alert insert remain inside
-the existing reactive transaction.
-
-No database schema migration is necessary; the existing JSONB column and alert
-uniqueness constraint support the new state.
+The lock, duplicate check, rebuild, live score/update, state save, alert insert,
+and processing-result insert remain inside the existing reactive transaction.
 
 ## Configuration
 
@@ -199,16 +242,17 @@ uniqueness constraint support the new state.
 | `app.anomaly.hst.bootstrap-limit` | `500` | Enough for learning plus several adaptation windows without scanning all history |
 
 Binding rejects tree counts below 1, depth outside 1–30, windows below 2,
-negative or over-window size limits, thresholds outside `[0,1]`, non-positive
+size limits outside the strict range `0 <= size-limit < window-size`,
+thresholds outside `[0,1]`, non-positive
 amount references, and bootstrap limits smaller than the learning window.
 Upper bounds on trees, depth, and window size protect the production VM. The
 combined worst-case visited-path budget
 `tree-count × window-size × (max-depth + 1)` may not exceed 250,000 entries per
 window.
 
-Changing any structure-affecting HST property intentionally triggers a
-historical rebuild rather than applying incompatible masses to a different
-ensemble.
+Changing any model-identity property intentionally triggers a historical
+rebuild rather than applying incompatible masses to different tree or
+projection semantics. Threshold and bootstrap-limit changes do not rebuild.
 
 ## Feedback
 
@@ -258,9 +302,24 @@ transaction datasets; anomaly labels or a defensible proxy; per-user and
 cross-user slices; threshold selection on a separate validation set; drift
 analysis; cold-start analysis; and review of user-confirmed/dismissed outcomes.
 
+Database verification is separate from pure unit tests:
+
+```bash
+./gradlew databaseIntegrationTest
+```
+
+The tagged suite starts the production-compatible TimescaleDB/pgvector image,
+runs the real `classpath:db/migration` Flyway chain, and exercises JSONB,
+owner-scoped result reads, row locking, concurrent duplicate processing, alert
+uniqueness, and transactional rollback. It is not silently disabled when
+Docker is unavailable: the dedicated task fails, and CI runs it explicitly.
+
 ## Known limitations
 
-- The threshold is not calibrated on real Duit users.
+- The threshold is validated only as a finite value in `[0,1]`; its default is
+  not calibrated or validated on real Duit users. Changing it affects new
+  decisions without rebuilding masses, while durable retry results retain the
+  threshold and decision originally used.
 - Rare legitimate purchases may trigger alerts, while coordinated or gradual
   changes can become part of a later reference window.
 - HST is most effective when anomalies are rare, matching the paper's one-class

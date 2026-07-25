@@ -1,121 +1,134 @@
 package com.duit.anomaly
 
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import io.r2dbc.spi.ConnectionFactories
+import com.duit.transaction.Transaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.reactor.awaitSingle
+import kotlinx.coroutines.reactor.awaitSingleOrNull
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
-import reactor.test.StepVerifier
 import java.math.BigDecimal
 import java.sql.SQLException
-import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 
-@Testcontainers(disabledWithoutDocker = true)
+@Tag("database-integration")
+@Testcontainers
+@ActiveProfiles("test")
+@SpringBootTest(
+    properties = [
+        "spring.flyway.enabled=true",
+        "app.mock-ai=true",
+        "app.anomaly.hst.tree-count=3",
+        "app.anomaly.hst.max-depth=4",
+        "app.anomaly.hst.window-size=4",
+        "app.anomaly.hst.size-limit=1",
+        "app.anomaly.hst.threshold=0.10",
+        "app.anomaly.hst.random-seed=42",
+        "app.anomaly.hst.bootstrap-limit=8"
+    ]
+)
 class AnomalyPersistenceIntegrationTest {
-    private val objectMapper = jacksonObjectMapper().findAndRegisterModules()
-    private val databaseClient by lazy {
-        DatabaseClient.create(
-            ConnectionFactories.get(
-                "r2dbc:postgresql://${postgres.host}:${postgres.getMappedPort(5432)}/" +
-                    "${postgres.databaseName}?user=${postgres.username}&password=${postgres.password}"
+    @Autowired
+    private lateinit var service: AnomalyDetectionService
+
+    @Autowired
+    private lateinit var modelRepository: AnomalyModelRepository
+
+    @Autowired
+    private lateinit var resultRepository: AnomalyProcessingResultRepository
+
+    @Autowired
+    private lateinit var databaseClient: DatabaseClient
+
+    @Test
+    fun `fresh database applies the real Flyway chain including processing results`() = runBlocking {
+        val migrationSucceeded = databaseClient.sql(
+            """
+            SELECT success
+            FROM flyway_schema_history
+            WHERE version = '11'
+            """.trimIndent()
+        )
+            .map { row, _ ->
+                requireNotNull(row.get("success", java.lang.Boolean::class.java)).booleanValue()
+            }
+            .one()
+            .awaitSingle()
+        val columns = databaseClient.sql(
+            """
+            SELECT column_name
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'anomaly_transaction_scores'
+            """.trimIndent()
+        )
+            .map { row, _ -> requireNotNull(row.get("column_name", String::class.java)) }
+            .all()
+            .collectList()
+            .awaitSingle()
+
+        assertTrue(migrationSucceeded)
+        assertTrue(
+            columns.containsAll(
+                listOf(
+                    "transaction_id",
+                    "user_id",
+                    "model_version",
+                    "anomaly_score",
+                    "cold_start",
+                    "alert_id"
+                )
             )
         )
     }
 
-    @BeforeEach
-    fun resetSchema() {
-        postgres.createConnection("").use { connection ->
-            connection.createStatement().use { statement ->
-                statement.execute("DROP TABLE IF EXISTS anomaly_alerts")
-                statement.execute("DROP TABLE IF EXISTS anomaly_models")
-                statement.execute(
-                    """
-                    CREATE TABLE anomaly_models (
-                        user_id UUID PRIMARY KEY,
-                        state JSONB NOT NULL,
-                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                    )
-                    """.trimIndent()
-                )
-                statement.execute(
-                    """
-                    CREATE TABLE anomaly_alerts (
-                        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                        user_id UUID NOT NULL,
-                        transaction_id UUID NOT NULL UNIQUE,
-                        anomaly_score NUMERIC(8,6) NOT NULL,
-                        threshold NUMERIC(8,6) NOT NULL,
-                        features JSONB NOT NULL,
-                        title VARCHAR(160) NOT NULL,
-                        explanation TEXT NOT NULL,
-                        status VARCHAR(20) NOT NULL DEFAULT 'pending',
-                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-                    )
-                    """.trimIndent()
-                )
-            }
-        }
+    @Test
+    fun `real repositories round trip versioned JSONB and enforce result ownership`() = runBlocking {
+        val ownerId = insertUser()
+        val otherUserId = insertUser()
+        val transaction = transaction(ownerId, "20.0000", "2026-07-01T04:00:00Z")
+        insertTransaction(transaction)
+
+        val first = service.processTransaction(transaction)
+        val restored = modelRepository.initializeAndLock(ownerId).awaitSingle()
+        val ownedResult = resultRepository.findByTransactionIdAndUserId(
+            transaction.id!!,
+            ownerId
+        ).awaitSingle()
+        val crossUserResult = resultRepository.findByTransactionIdAndUserId(
+            transaction.id!!,
+            otherUserId
+        ).awaitSingleOrNull()
+
+        assertTrue(first.scoring.coldStart)
+        assertEquals(HstAnomalyScorer.MODEL_VERSION, restored.modelVersion)
+        assertNotNull(restored.hst!!.identity)
+        assertEquals(first.scoring, ownedResult.scoring)
+        assertNull(crossUserResult)
     }
 
     @Test
-    fun `JSONB state round trip preserves sparse HST state`() {
-        val repository = AnomalyModelRepository(databaseClient, objectMapper)
-        val userId = UUID.randomUUID()
-        val algorithm = StreamingHalfSpaceTrees(configuration())
-        var state = algorithm.initialState()
-        repeat(configuration().windowSize) {
-            state = algorithm.observe(state, vector(0.2)).state
-        }
-        val expected = OnlineAnomalyModel(
-            algorithm = HstAnomalyScorer.ALGORITHM,
-            modelVersion = HstAnomalyScorer.MODEL_VERSION,
-            hst = state,
-            observationCount = configuration().windowSize.toLong()
-        )
-
-        StepVerifier.create(
-            repository.initializeAndLock(userId)
-                .then(repository.save(userId, expected))
-                .then(repository.initializeAndLock(userId))
-        )
-            .assertNext { actual -> assertEquals(expected, actual) }
-            .verifyComplete()
-    }
-
-    @Test
-    fun `legacy JSONB is readable and remains marked incompatible`() {
-        val userId = UUID.randomUUID()
-        StepVerifier.create(
-            databaseClient.sql(
-                """
-                INSERT INTO anomaly_models (user_id, state)
-                VALUES (:userId, CAST(:state AS JSONB))
-                """.trimIndent()
-            )
-                .bind("userId", userId)
-                .bind("state", """{"observationCount":12,"merchantCounts":{"legacy":3}}""")
-                .fetch()
-                .rowsUpdated()
-                .then(AnomalyModelRepository(databaseClient, objectMapper).initializeAndLock(userId))
-        )
-            .assertNext { model ->
-                assertEquals(12, model.observationCount)
-                assertFalse(HstAnomalyScorer(properties()).isCompatible(model))
-            }
-            .verifyComplete()
-    }
-
-    @Test
-    fun `FOR UPDATE lock prevents a concurrent writer from taking the same model row`() {
-        val userId = UUID.randomUUID()
+    fun `FOR UPDATE lock prevents a concurrent writer from taking the model row`() {
+        val userId = runBlocking { insertUser() }
         postgres.createConnection("").use { setup ->
             setup.prepareStatement(
                 "INSERT INTO anomaly_models (user_id, state) VALUES (?, '{}'::jsonb)"
@@ -152,47 +165,180 @@ class AnomalyPersistenceIntegrationTest {
     }
 
     @Test
-    fun `alert transaction uniqueness returns original alert on duplicate save`() {
-        val repository = AnomalyAlertRepository(databaseClient, objectMapper)
-        val userId = UUID.randomUUID()
-        val transactionId = UUID.randomUUID()
-        val result = AnomalyScoringResult(
-            score = BigDecimal("0.990000"),
-            threshold = BigDecimal("0.980000"),
-            rawHstMassDepthScore = 5.0,
-            title = "Unusual transaction",
-            explanation = "Synthetic integration fixture",
-            features = AnomalyFeatureVector(),
-            isAnomaly = true,
-            coldStart = false
+    fun `concurrent duplicate uses one model update and one persisted result`() = runBlocking {
+        val userId = insertUser()
+        insertNormalHistory(userId)
+        val transaction = transaction(userId, "9999.0000", "2026-07-09T19:00:00Z")
+        insertTransaction(transaction)
+
+        val results = coroutineScope {
+            listOf(
+                async(Dispatchers.Default) { service.processTransaction(transaction) },
+                async(Dispatchers.Default) { service.processTransaction(transaction) }
+            ).awaitAll()
+        }
+        val model = modelRepository.initializeAndLock(userId).awaitSingle()
+        val scoreCount = count(
+            "SELECT COUNT(*) FROM anomaly_transaction_scores WHERE transaction_id = :id",
+            transaction.id!!
+        )
+        val alertCount = count(
+            "SELECT COUNT(*) FROM anomaly_alerts WHERE transaction_id = :id",
+            transaction.id!!
         )
 
-        StepVerifier.create(
-            repository.save(userId, transactionId, result)
-                .flatMap { first ->
-                    repository.save(userId, transactionId, result).map { second -> first to second }
-                }
-                .timeout(Duration.ofSeconds(5))
-        )
-            .assertNext { (first, second) -> assertEquals(first.id, second.id) }
-            .verifyComplete()
+        assertEquals(results[0].scoring, results[1].scoring)
+        assertNotNull(results[0].alert)
+        assertEquals(results[0].alert!!.id, results[1].alert!!.id)
+        assertEquals(5, model.observationCount)
+        assertEquals(5, model.hst!!.samplesSeen)
+        assertEquals(1, scoreCount)
+        assertEquals(1, alertCount)
     }
 
-    private fun properties() = AnomalyProperties(
-        hst = HstProperties(
-            treeCount = 3,
-            maxDepth = 4,
-            windowSize = 4,
-            sizeLimit = 1,
-            bootstrapLimit = 4
+    @Test
+    fun `result persistence failure rolls back model and alert atomically`() = runBlocking {
+        val userId = insertUser()
+        insertNormalHistory(userId)
+        val transaction = transaction(userId, "9999.0000", "2026-07-10T19:00:00Z")
+        insertTransaction(transaction)
+        installFailingResultTrigger()
+
+        try {
+            assertThrows(RuntimeException::class.java) {
+                runBlocking { service.processTransaction(transaction) }
+            }
+
+            assertEquals(0, count("SELECT COUNT(*) FROM anomaly_models WHERE user_id = :id", userId))
+            assertEquals(
+                0,
+                count(
+                    "SELECT COUNT(*) FROM anomaly_alerts WHERE transaction_id = :id",
+                    transaction.id!!
+                )
+            )
+            assertEquals(
+                0,
+                count(
+                    "SELECT COUNT(*) FROM anomaly_transaction_scores WHERE transaction_id = :id",
+                    transaction.id!!
+                )
+            )
+        } finally {
+            removeFailingResultTrigger()
+        }
+    }
+
+    private suspend fun insertNormalHistory(userId: UUID) {
+        repeat(4) { index ->
+            insertTransaction(
+                transaction(
+                    userId,
+                    "20.0000",
+                    "2026-07-0${index + 1}T04:00:00Z"
+                )
+            )
+        }
+    }
+
+    private suspend fun insertUser(): UUID {
+        val userId = UUID.randomUUID()
+        databaseClient.sql(
+            """
+            INSERT INTO users (id, email, password_hash, full_name)
+            VALUES (:id, :email, 'test-hash', 'HST integration user')
+            """.trimIndent()
         )
+            .bind("id", userId)
+            .bind("email", "$userId@example.test")
+            .fetch()
+            .rowsUpdated()
+            .awaitSingle()
+        return userId
+    }
+
+    private suspend fun insertTransaction(transaction: Transaction) {
+        databaseClient.sql(
+            """
+            INSERT INTO transactions (
+                id, user_id, amount, currency, amount_myr, fx_rate,
+                merchant_id, category_id, description, source, occurred_at, created_at
+            )
+            VALUES (
+                :id, :userId, :amount, :currency, :amountMyr, :fxRate,
+                :merchantId, :categoryId, :description, :source, :occurredAt, :createdAt
+            )
+            """.trimIndent()
+        )
+            .bind("id", transaction.id!!)
+            .bind("userId", transaction.userId)
+            .bind("amount", transaction.amount)
+            .bind("currency", transaction.currency)
+            .bind("amountMyr", transaction.amountMyr)
+            .bind("fxRate", transaction.fxRate)
+            .bindNull("merchantId", UUID::class.java)
+            .bindNull("categoryId", UUID::class.java)
+            .bindNull("description", String::class.java)
+            .bind("source", transaction.source)
+            .bind("occurredAt", transaction.occurredAt)
+            .bind("createdAt", transaction.createdAt)
+            .fetch()
+            .rowsUpdated()
+            .awaitSingle()
+    }
+
+    private suspend fun count(sql: String, id: UUID): Long =
+        databaseClient.sql(sql)
+            .bind("id", id)
+            .map { row, _ -> requireNotNull(row.get(0, java.lang.Long::class.java)).toLong() }
+            .one()
+            .awaitSingle()
+
+    private suspend fun installFailingResultTrigger() {
+        databaseClient.sql(
+            """
+            CREATE OR REPLACE FUNCTION fail_anomaly_result_insert()
+            RETURNS trigger
+            LANGUAGE plpgsql
+            AS 'BEGIN RAISE EXCEPTION ''forced anomaly result persistence failure''; END'
+            """.trimIndent()
+        ).fetch().rowsUpdated().awaitSingle()
+        databaseClient.sql(
+            """
+            CREATE TRIGGER fail_anomaly_result_insert_trigger
+            BEFORE INSERT ON anomaly_transaction_scores
+            FOR EACH ROW EXECUTE FUNCTION fail_anomaly_result_insert()
+            """.trimIndent()
+        ).fetch().rowsUpdated().awaitSingle()
+    }
+
+    private suspend fun removeFailingResultTrigger() {
+        databaseClient.sql(
+            "DROP TRIGGER IF EXISTS fail_anomaly_result_insert_trigger ON anomaly_transaction_scores"
+        ).fetch().rowsUpdated().awaitSingle()
+        databaseClient.sql(
+            "DROP FUNCTION IF EXISTS fail_anomaly_result_insert()"
+        ).fetch().rowsUpdated().awaitSingle()
+    }
+
+    private fun transaction(
+        userId: UUID,
+        amount: String,
+        occurredAt: String
+    ) = Transaction(
+        id = UUID.randomUUID(),
+        userId = userId,
+        amount = amount.toBigDecimal(),
+        currency = "MYR",
+        amountMyr = amount.toBigDecimal(),
+        fxRate = BigDecimal.ONE,
+        merchantId = null,
+        categoryId = null,
+        description = null,
+        source = "manual",
+        occurredAt = Instant.parse(occurredAt),
+        createdAt = Instant.parse(occurredAt).plusSeconds(1)
     )
-
-    private fun configuration() =
-        properties().hst.algorithmConfiguration(HstFeatureProjector.FEATURE_NAMES.size)
-
-    private fun vector(value: Double) =
-        HstFeatureVector(List(HstFeatureProjector.FEATURE_NAMES.size) { value })
 
     companion object {
         @Container
@@ -204,6 +350,20 @@ class AnomalyPersistenceIntegrationTest {
             withDatabaseName("duit_hst_test")
             withUsername("duit")
             withPassword("duit_test")
+        }
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun databaseProperties(registry: DynamicPropertyRegistry) {
+            registry.add("spring.r2dbc.url") {
+                "r2dbc:postgresql://${postgres.host}:${postgres.getMappedPort(5432)}/" +
+                    postgres.databaseName
+            }
+            registry.add("spring.r2dbc.username", postgres::getUsername)
+            registry.add("spring.r2dbc.password", postgres::getPassword)
+            registry.add("spring.flyway.url", postgres::getJdbcUrl)
+            registry.add("spring.flyway.user", postgres::getUsername)
+            registry.add("spring.flyway.password", postgres::getPassword)
         }
     }
 }

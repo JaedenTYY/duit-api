@@ -55,6 +55,9 @@ class HstFeatureProjector(
     }
 
     companion object {
+        const val FEATURE_SCHEMA_VERSION = 1
+        const val PROJECTION_VERSION = 1
+
         val FEATURE_NAMES = listOf(
             "amount_log_myr",
             "amount_deviation",
