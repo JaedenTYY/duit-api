@@ -4,6 +4,9 @@ import com.duit.auth.JwtService
 import kotlinx.coroutines.reactor.mono
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.core.env.Environment
+import org.springframework.core.env.Profiles
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.security.authentication.ReactiveAuthenticationManager
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
@@ -22,7 +25,14 @@ import reactor.core.publisher.Mono
 
 @Configuration
 @EnableWebFluxSecurity
-class SecurityConfig(private val jwtService: JwtService) {
+class SecurityConfig(
+    private val jwtService: JwtService,
+    @Value("\${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}")
+    corsAllowedOrigins: String,
+    environment: Environment
+) {
+    private val allowedCorsOrigins = parseAllowedOrigins(corsAllowedOrigins)
+    private val demoEnabled = environment.acceptsProfiles(Profiles.of("dev", "demo"))
 
     @Bean
     fun securityWebFilterChain(http: ServerHttpSecurity): SecurityWebFilterChain {
@@ -45,8 +55,11 @@ class SecurityConfig(private val jwtService: JwtService) {
                         "/webjars/**"
                     ).permitAll()
                     .pathMatchers("/api/ping").permitAll()
-                    .pathMatchers("/api/demo/**").permitAll()
-                    .pathMatchers("/actuator/health", "/actuator/info").permitAll()
+                if (demoEnabled) {
+                    exchanges.pathMatchers("/api/demo/**").permitAll()
+                }
+                exchanges
+                    .pathMatchers("/actuator/health").permitAll()
                     .anyExchange().authenticated()
             }
             .exceptionHandling { ex ->
@@ -102,13 +115,36 @@ class SecurityConfig(private val jwtService: JwtService) {
     @Bean
     fun corsConfigurationSource(): CorsConfigurationSource {
         val config = CorsConfiguration().apply {
-            allowedOrigins = listOf("http://localhost:3000", "http://localhost:5173")
+            allowedOrigins = allowedCorsOrigins
             allowedMethods = listOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-            allowedHeaders = listOf("*")
+            allowedHeaders = listOf("Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With")
             allowCredentials = true
+            maxAge = 3600
         }
         val source = UrlBasedCorsConfigurationSource()
         source.registerCorsConfiguration("/**", config)
         return source
+    }
+
+    companion object {
+        private val LOCAL_CORS_ORIGINS = listOf(
+            "http://localhost:3000",
+            "http://localhost:5173"
+        )
+
+        internal fun parseAllowedOrigins(rawOrigins: String): List<String> {
+            val origins = rawOrigins
+                .split(",")
+                .map(String::trim)
+                .filter(String::isNotBlank)
+                .distinct()
+                .ifEmpty { LOCAL_CORS_ORIGINS }
+
+            require("*" !in origins) {
+                "CORS_ALLOWED_ORIGINS must contain exact origins; wildcard origins are not allowed"
+            }
+
+            return origins
+        }
     }
 }

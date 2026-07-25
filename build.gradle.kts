@@ -85,3 +85,29 @@ tasks.withType<KotlinCompile> {
 tasks.withType<Test> {
     useJUnitPlatform()
 }
+
+tasks.named<Test>("test") {
+    useJUnitPlatform {
+        excludeTags("database-integration")
+    }
+}
+
+tasks.register<Test>("databaseIntegrationTest") {
+    group = "verification"
+    description = "Runs PostgreSQL integration tests against the real Flyway schema"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("database-integration")
+    }
+    shouldRunAfter(tasks.named("test"))
+}
+
+tasks.register<JavaExec>("evaluateHst") {
+    group = "verification"
+    description = "Runs the deterministic Streaming Half-Space Trees engineering evaluation"
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.duit.anomaly.HstSyntheticEvaluationKt")
+    args(layout.buildDirectory.file("reports/hst/evaluation.txt").get().asFile.absolutePath)
+}

@@ -8,6 +8,7 @@ import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.stereotype.Repository
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
+import org.slf4j.LoggerFactory
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -41,10 +42,7 @@ class AnomalyModelRepository(
                 )
                     .bind("userId", userId)
                     .map { row, _ ->
-                        objectMapper.readValue(
-                            requireNotNull(row.get("state", String::class.java)),
-                            OnlineAnomalyModel::class.java
-                        )
+                        deserializeState(requireNotNull(row.get("state", String::class.java)))
                     }
                     .one()
             )
@@ -63,6 +61,21 @@ class AnomalyModelRepository(
             .fetch()
             .rowsUpdated()
             .then()
+
+    internal fun deserializeState(state: String): OnlineAnomalyModel =
+        try {
+            objectMapper.readValue(state, OnlineAnomalyModel::class.java)
+        } catch (exception: Exception) {
+            logger.warn(
+                "Stored anomaly model could not be deserialized and will be rebuilt from history",
+                exception
+            )
+            OnlineAnomalyModel()
+        }
+
+    companion object {
+        private val logger = LoggerFactory.getLogger(AnomalyModelRepository::class.java)
+    }
 }
 
 @Repository
@@ -122,7 +135,7 @@ class AnomalyAlertRepository(
             .bind("explanation", result.explanation)
             .map(::mapAlert)
             .one()
-            .switchIfEmpty(findByTransactionId(transactionId))
+            .switchIfEmpty(findByTransactionIdAndUserId(transactionId, userId))
 
     fun findByUserId(userId: UUID): Flux<AnomalyAlert> =
         databaseClient.sql(
@@ -184,16 +197,20 @@ class AnomalyAlertRepository(
             .map(::mapAlert)
             .one()
 
-    private fun findByTransactionId(transactionId: UUID): Mono<AnomalyAlert> =
+    private fun findByTransactionIdAndUserId(
+        transactionId: UUID,
+        userId: UUID
+    ): Mono<AnomalyAlert> =
         databaseClient.sql(
             """
             SELECT id, user_id, transaction_id, anomaly_score, threshold,
                    features::text AS features, title, explanation, status, created_at
             FROM anomaly_alerts
-            WHERE transaction_id = :transactionId
+            WHERE transaction_id = :transactionId AND user_id = :userId
             """.trimIndent()
         )
             .bind("transactionId", transactionId)
+            .bind("userId", userId)
             .map(::mapAlert)
             .one()
 
@@ -219,13 +236,114 @@ class AnomalyAlertRepository(
 }
 
 @Repository
+class AnomalyProcessingResultRepository(
+    private val databaseClient: DatabaseClient,
+    private val objectMapper: ObjectMapper
+) {
+    fun findByTransactionIdAndUserId(
+        transactionId: UUID,
+        userId: UUID
+    ): Mono<StoredAnomalyProcessingResult> =
+        databaseClient.sql(
+            """
+            SELECT transaction_id, user_id, algorithm, model_version, anomaly_score,
+                   threshold, raw_hst_mass_depth_score, cold_start, is_anomaly,
+                   features::text AS features, title, explanation, alert_id, processed_at
+            FROM anomaly_transaction_scores
+            WHERE transaction_id = :transactionId AND user_id = :userId
+            """.trimIndent()
+        )
+            .bind("transactionId", transactionId)
+            .bind("userId", userId)
+            .map(::mapResult)
+            .one()
+
+    fun save(
+        transactionId: UUID,
+        userId: UUID,
+        scoring: AnomalyScoringResult,
+        alertId: UUID?
+    ): Mono<Void> {
+        var spec = databaseClient.sql(
+            """
+            INSERT INTO anomaly_transaction_scores (
+                transaction_id, user_id, algorithm, model_version, anomaly_score,
+                threshold, raw_hst_mass_depth_score, cold_start, is_anomaly,
+                features, title, explanation, alert_id
+            )
+            VALUES (
+                :transactionId, :userId, :algorithm, :modelVersion, :score,
+                :threshold, :rawScore, :coldStart, :isAnomaly,
+                CAST(:features AS JSONB), :title, :explanation, :alertId
+            )
+            """.trimIndent()
+        )
+            .bind("transactionId", transactionId)
+            .bind("userId", userId)
+            .bind("algorithm", HstAnomalyScorer.ALGORITHM)
+            .bind("modelVersion", HstAnomalyScorer.MODEL_VERSION)
+            .bind("score", scoring.score)
+            .bind("threshold", scoring.threshold)
+            .bind("coldStart", scoring.coldStart)
+            .bind("isAnomaly", scoring.isAnomaly)
+            .bind("features", objectMapper.writeValueAsString(scoring.features))
+            .bind("title", scoring.title)
+            .bind("explanation", scoring.explanation)
+        spec = scoring.rawHstMassDepthScore?.let { spec.bind("rawScore", it) }
+            ?: spec.bindNull("rawScore", java.lang.Double::class.java)
+        spec = alertId?.let { spec.bind("alertId", it) }
+            ?: spec.bindNull("alertId", UUID::class.java)
+        return spec.fetch()
+            .rowsUpdated()
+            .flatMap { rows ->
+                if (rows == 1L) {
+                    Mono.empty()
+                } else {
+                    Mono.error(
+                        IllegalStateException(
+                            "Expected one anomaly processing result row, updated $rows"
+                        )
+                    )
+                }
+            }
+    }
+
+    private fun mapResult(row: Row, metadata: RowMetadata): StoredAnomalyProcessingResult {
+        @Suppress("UNUSED_VARIABLE")
+        val ignored = metadata
+        return StoredAnomalyProcessingResult(
+            transactionId = requireNotNull(row.get("transaction_id", UUID::class.java)),
+            userId = requireNotNull(row.get("user_id", UUID::class.java)),
+            scoring = AnomalyScoringResult(
+                score = requireNotNull(row.get("anomaly_score", BigDecimal::class.java)),
+                threshold = requireNotNull(row.get("threshold", BigDecimal::class.java)),
+                rawHstMassDepthScore =
+                    row.get("raw_hst_mass_depth_score", java.lang.Double::class.java)?.toDouble(),
+                title = requireNotNull(row.get("title", String::class.java)),
+                explanation = requireNotNull(row.get("explanation", String::class.java)),
+                features = objectMapper.readValue(
+                    requireNotNull(row.get("features", String::class.java)),
+                    AnomalyFeatureVector::class.java
+                ),
+                isAnomaly =
+                    requireNotNull(row.get("is_anomaly", java.lang.Boolean::class.java)).booleanValue(),
+                coldStart =
+                    requireNotNull(row.get("cold_start", java.lang.Boolean::class.java)).booleanValue()
+            ),
+            alertId = row.get("alert_id", UUID::class.java),
+            processedAt = requireNotNull(row.get("processed_at", Instant::class.java))
+        )
+    }
+}
+
+@Repository
 class AnomalyTransactionHistoryRepository(
     private val databaseClient: DatabaseClient
 ) {
     fun findBootstrapHistory(
         userId: UUID,
         currentTransactionId: UUID,
-        limit: Int = 200
+        limit: Int
     ): Flux<Transaction> =
         databaseClient.sql(
             """

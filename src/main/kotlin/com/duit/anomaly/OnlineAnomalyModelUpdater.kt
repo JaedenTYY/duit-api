@@ -19,10 +19,12 @@ class OnlineAnomalyModelUpdater(
         val merchantKey = transaction.merchantId?.toString() ?: "unknown"
         val localDateTime = transaction.occurredAt.atZone(zone)
         val categoryStatistics = model.categoryStatistics.toMutableMap()
-        categoryStatistics[categoryKey] = updateStatistics(
-            categoryStatistics[categoryKey] ?: RunningStatistics(),
-            transaction.amountMyr
-        )
+        if (categoryKey in categoryStatistics || categoryStatistics.size < MAX_CATEGORY_KEYS) {
+            categoryStatistics[categoryKey] = updateStatistics(
+                categoryStatistics[categoryKey] ?: RunningStatistics(),
+                transaction.amountMyr
+            )
+        }
         val recentCutoff = transaction.occurredAt.minus(Duration.ofHours(24))
         val recentSpend = (
             model.recentSpend.filter {
@@ -34,8 +36,8 @@ class OnlineAnomalyModelUpdater(
             observationCount = model.observationCount + 1,
             amountStatistics = updateStatistics(model.amountStatistics, transaction.amountMyr),
             categoryStatistics = categoryStatistics,
-            categoryCounts = increment(model.categoryCounts, categoryKey),
-            merchantCounts = increment(model.merchantCounts, merchantKey),
+            categoryCounts = incrementBounded(model.categoryCounts, categoryKey, MAX_CATEGORY_KEYS),
+            merchantCounts = incrementBounded(model.merchantCounts, merchantKey, MAX_MERCHANT_KEYS),
             hourCounts = increment(model.hourCounts, localDateTime.hour),
             dayOfWeekCounts = increment(model.dayOfWeekCounts, localDateTime.dayOfWeek.value),
             recentSpend = recentSpend,
@@ -47,7 +49,13 @@ class OnlineAnomalyModelUpdater(
     }
 
     fun recordDismissal(model: OnlineAnomalyModel, signature: String): OnlineAnomalyModel =
-        model.copy(dismissedSignatures = increment(model.dismissedSignatures, signature))
+        model.copy(
+            dismissedSignatures = incrementBounded(
+                model.dismissedSignatures,
+                signature,
+                MAX_FEEDBACK_SIGNATURES
+            )
+        )
 
     private fun updateStatistics(statistics: RunningStatistics, value: BigDecimal): RunningStatistics {
         val nextCount = statistics.count + 1
@@ -69,4 +77,26 @@ class OnlineAnomalyModelUpdater(
 
     private fun <K> increment(counts: Map<K, Long>, key: K): Map<K, Long> =
         counts.toMutableMap().apply { this[key] = (this[key] ?: 0L) + 1L }
+
+    private fun <K> incrementBounded(
+        counts: Map<K, Long>,
+        key: K,
+        maximumKeys: Int
+    ): Map<K, Long> {
+        val updated = counts.toMutableMap()
+        updated[key] = (updated[key] ?: 0L) + 1L
+        while (updated.size > maximumKeys) {
+            val leastUseful = updated.entries.minWith(
+                compareBy<Map.Entry<K, Long>> { it.value }.thenBy { it.key.toString() }
+            )
+            updated.remove(leastUseful.key)
+        }
+        return updated
+    }
+
+    companion object {
+        private const val MAX_CATEGORY_KEYS = 100
+        private const val MAX_MERCHANT_KEYS = 1_000
+        private const val MAX_FEEDBACK_SIGNATURES = 500
+    }
 }

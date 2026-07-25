@@ -69,9 +69,17 @@ gemini:
 app:
   mock-ai: ${APP_MOCK_AI:false}
   anomaly:
-    threshold: ${APP_ANOMALY_THRESHOLD:0.65}
-    min-observations: ${APP_ANOMALY_MIN_OBSERVATIONS:20}
+    algorithm: ${APP_ANOMALY_ALGORITHM:streaming-half-space-trees}
     zone-id: ${APP_ANOMALY_ZONE_ID:Asia/Kuala_Lumpur}
+    hst:
+      tree-count: ${APP_ANOMALY_HST_TREE_COUNT:15}
+      max-depth: ${APP_ANOMALY_HST_MAX_DEPTH:12}
+      window-size: ${APP_ANOMALY_HST_WINDOW_SIZE:100}
+      size-limit: ${APP_ANOMALY_HST_SIZE_LIMIT:10}
+      threshold: ${APP_ANOMALY_HST_THRESHOLD:0.95}
+      random-seed: ${APP_ANOMALY_HST_RANDOM_SEED:1904202011}
+      amount-reference-myr: ${APP_ANOMALY_HST_AMOUNT_REFERENCE_MYR:10000}
+      bootstrap-limit: ${APP_ANOMALY_HST_BOOTSTRAP_LIMIT:500}
 
 springdoc:
   swagger-ui:

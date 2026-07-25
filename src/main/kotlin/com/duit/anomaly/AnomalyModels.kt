@@ -16,7 +16,11 @@ data class RecentSpend(
     val occurredAt: Instant
 )
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 data class OnlineAnomalyModel(
+    val algorithm: String? = null,
+    val modelVersion: Int? = null,
+    val hst: HalfSpaceTreeState? = null,
     val observationCount: Long = 0,
     val amountStatistics: RunningStatistics = RunningStatistics(),
     val categoryStatistics: Map<String, RunningStatistics> = emptyMap(),
@@ -65,6 +69,7 @@ data class AnomalyFeatureVector(
 data class AnomalyScoringResult(
     val score: BigDecimal,
     val threshold: BigDecimal,
+    val rawHstMassDepthScore: Double?,
     val title: String,
     val explanation: String,
     val features: AnomalyFeatureVector,
@@ -132,4 +137,12 @@ fun AnomalyAlert.toResponse() = AnomalyAlertResponse(
 data class AnomalyProcessingResult(
     val scoring: AnomalyScoringResult,
     val alert: AnomalyAlert?
+)
+
+data class StoredAnomalyProcessingResult(
+    val transactionId: UUID,
+    val userId: UUID,
+    val scoring: AnomalyScoringResult,
+    val alertId: UUID?,
+    val processedAt: Instant
 )

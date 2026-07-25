@@ -1,0 +1,154 @@
+name: duit-production
+
+services:
+  api:
+    image: duit-api:production
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: ${PRODUCTION_ENV_FILE:-.env.production}
+        required: true
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DATABASE_USER: ${DATABASE_USER:?DATABASE_USER is required}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
+      DATABASE_URL: r2dbc:postgresql://postgres:5432/duit
+      JDBC_DATABASE_URL: jdbc:postgresql://postgres:5432/duit
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_EXPIRY: ${JWT_EXPIRY:-86400}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS is required}
+      OCR_SERVICE_URL: ${OCR_SERVICE_URL:-http://ocr:8082}
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/google-service-account.json
+      APP_ASSETS_UPLOAD_DIR: /app/uploads/assets
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - type: bind
+        source: ${GOOGLE_CREDENTIALS_HOST_PATH:-./secrets/README.md}
+        target: /run/secrets/google-service-account.json
+        read_only: true
+      - type: volume
+        source: api_assets
+        target: /app/uploads/assets
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://127.0.0.1:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 5
+    stop_grace_period: 45s
+    mem_limit: 1408m
+    cpus: 1.25
+    networks:
+      - duit-private
+
+  postgres:
+    image: timescale/timescaledb-ha:pg16.13-ts2.26.4
+    platform: linux/amd64
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: duit
+      POSTGRES_USER: ${DATABASE_USER:?DATABASE_USER is required}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?DATABASE_PASSWORD is required}
+    volumes:
+      - type: volume
+        source: postgres_data
+        target: /home/postgres/pgdata/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+    shm_size: 256mb
+    mem_limit: 1408m
+    cpus: 1.0
+    networks:
+      - duit-private
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    restart: unless-stopped
+    volumes:
+      - type: volume
+        source: redis_data
+        target: /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 10
+    mem_limit: 192m
+    cpus: 0.25
+    networks:
+      - duit-private
+
+  caddy:
+    image: caddy:2.10-alpine
+    profiles: ["edge"]
+    restart: unless-stopped
+    environment:
+      API_DOMAIN: ${API_DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - type: bind
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+      - type: volume
+        source: caddy_data
+        target: /data
+      - type: volume
+        source: caddy_config
+        target: /config
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 0.25
+    networks:
+      - duit-private
+
+  ocr:
+    build:
+      context: ./services/ocr
+      dockerfile: Dockerfile
+    profiles: ["ocr"]
+    restart: unless-stopped
+    environment:
+      OCR_ENGINE: tesseract
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8082/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    mem_limit: 512m
+    cpus: 0.5
+    networks:
+      - duit-private
+
+volumes:
+  api_assets:
+  postgres_data:
+  redis_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  duit-private:
+    driver: bridge

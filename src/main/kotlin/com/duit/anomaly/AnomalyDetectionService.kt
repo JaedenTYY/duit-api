@@ -11,10 +11,13 @@ import java.util.UUID
 class AnomalyDetectionService(
     private val modelRepository: AnomalyModelRepository,
     private val alertRepository: AnomalyAlertRepository,
+    private val processingResultRepository: AnomalyProcessingResultRepository,
     private val historyRepository: AnomalyTransactionHistoryRepository,
     private val featureExtractor: TransactionFeatureExtractor,
-    private val scorer: HstInspiredAnomalyScorer,
-    private val modelUpdater: OnlineAnomalyModelUpdater
+    private val featureProjector: HstFeatureProjector,
+    private val scorer: HstAnomalyScorer,
+    private val modelUpdater: OnlineAnomalyModelUpdater,
+    private val properties: AnomalyProperties
 ) {
     @Transactional
     suspend fun processTransaction(transaction: Transaction): AnomalyProcessingResult {
@@ -22,29 +25,85 @@ class AnomalyDetectionService(
             ?: throw IllegalArgumentException("Transaction must be persisted before anomaly scoring")
 
         val storedModel = modelRepository.initializeAndLock(transaction.userId).awaitSingle()
-        val model = if (storedModel.observationCount == 0L) {
-            historyRepository.findBootstrapHistory(transaction.userId, transactionId)
-                .reduce(storedModel) { currentModel, historicalTransaction ->
-                    modelUpdater.update(currentModel, historicalTransaction)
-                }
-                .awaitSingle()
-        } else {
-            storedModel
+        val alreadyProcessed = processingResultRepository.findByTransactionIdAndUserId(
+            transactionId,
+            transaction.userId
+        ).awaitSingleOrNull()
+        if (alreadyProcessed != null) {
+            val existingAlert = alreadyProcessed.alertId?.let { alertId ->
+                alertRepository.findByIdAndUserId(alertId, transaction.userId).awaitSingle()
+            }
+            return AnomalyProcessingResult(alreadyProcessed.scoring, existingAlert)
         }
+
+        val model = rebuildIfRequired(storedModel, transaction.userId, transactionId)
 
         val context = alertRepository.transactionContext(transaction.merchantId, transaction.categoryId).awaitSingle()
         val features = featureExtractor.extract(transaction, context, model)
-        val scoring = scorer.score(features, model)
-        val updatedModel = modelUpdater.update(model, transaction)
+        val modelFeatures = featureProjector.project(transaction, features)
+        val scoringOutcome = scorer.observe(modelFeatures, features, requireNotNull(model.hst))
+        val updatedModel = modelUpdater.update(
+            model.copy(hst = scoringOutcome.state),
+            transaction
+        )
 
         modelRepository.save(transaction.userId, updatedModel).awaitSingleOrNull()
 
-        return if (scoring.isAnomaly) {
-            val alert = alertRepository.save(transaction.userId, transactionId, scoring).awaitSingle()
-            AnomalyProcessingResult(scoring, alert)
+        val alert = if (scoringOutcome.scoring.isAnomaly) {
+            alertRepository.save(
+                transaction.userId,
+                transactionId,
+                scoringOutcome.scoring
+            ).awaitSingle()
         } else {
-            AnomalyProcessingResult(scoring, null)
+            null
         }
+        processingResultRepository.save(
+            transactionId = transactionId,
+            userId = transaction.userId,
+            scoring = scoringOutcome.scoring,
+            alertId = alert?.id
+        ).awaitSingleOrNull()
+        return AnomalyProcessingResult(scoringOutcome.scoring, alert)
+    }
+
+    private suspend fun rebuildIfRequired(
+        storedModel: OnlineAnomalyModel,
+        userId: UUID,
+        currentTransactionId: UUID
+    ): OnlineAnomalyModel {
+        if (scorer.isCompatible(storedModel)) return storedModel
+
+        var rebuilt = OnlineAnomalyModel(
+            algorithm = HstAnomalyScorer.ALGORITHM,
+            modelVersion = HstAnomalyScorer.MODEL_VERSION,
+            hst = scorer.initialState(),
+            dismissedSignatures = storedModel.dismissedSignatures
+        )
+        val history = historyRepository.findBootstrapHistory(
+            userId,
+            currentTransactionId,
+            properties.hst.bootstrapLimit
+        ).collectList().awaitSingle()
+
+        history.forEach { historicalTransaction ->
+            val explanationFeatures = featureExtractor.extract(
+                historicalTransaction,
+                TransactionContext("Historical merchant", "Historical category"),
+                rebuilt
+            )
+            val modelFeatures = featureProjector.project(historicalTransaction, explanationFeatures)
+            val outcome = scorer.observe(
+                modelFeatures,
+                explanationFeatures,
+                requireNotNull(rebuilt.hst)
+            )
+            rebuilt = modelUpdater.update(
+                rebuilt.copy(hst = outcome.state),
+                historicalTransaction
+            )
+        }
+        return rebuilt
     }
 
     suspend fun list(userId: UUID): List<AnomalyAlertResponse> =

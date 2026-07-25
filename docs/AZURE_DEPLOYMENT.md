@@ -1,0 +1,476 @@
+# Azure production deployment
+
+This runbook deploys `duit-api` to one Ubuntu 24.04 x64 VM with Docker
+Compose, and deploys `duit-web` separately to Azure Static Web Apps. It does
+not provision Azure resources.
+
+## Target architecture and security boundary
+
+- VM: Ubuntu Server 24.04 LTS x64, `Standard_B2als_v2` (2 vCPU, 4 GiB RAM),
+  30 GiB Standard SSD.
+- Azure NSG inbound rules: TCP 22 from an administrator source range, and TCP
+  80/443 from the internet. Deny other unsolicited inbound traffic.
+- Caddy is the only internet-facing container and terminates HTTPS.
+- The API is additionally bound to `127.0.0.1:8080` for VM health checks and
+  SSH tunnels. It is not reachable through the VM's public interface.
+- PostgreSQL, Redis, and optional OCR have no host port mappings. They
+  communicate over the `duit-private` Docker bridge.
+- PostgreSQL data, Redis AOF data, uploaded profile assets, and Caddy
+  certificate state use named volumes.
+
+Never add NSG or host-firewall rules for 8080, 5432, 6379, 8082, or 8083.
+Docker-published ports can bypass some host firewall arrangements, so the
+Compose file intentionally publishes none of those ports publicly.
+
+## 1. Create and secure the VM
+
+Create the VM with SSH public-key authentication. Do not enable password SSH
+authentication. Configure inbound NSG rules:
+
+| Priority | Source | Protocol | Destination port | Action |
+| --- | --- | --- | --- | --- |
+| 100 | Your administrator IP/CIDR | TCP | 22 | Allow |
+| 110 | Internet | TCP | 80 | Allow |
+| 120 | Internet | TCP | 443 | Allow |
+| Default | Any | Any | Any | Deny |
+
+Use distinct rules for 80 and 443 if your Azure UI does not accept a
+comma-separated destination list. Ports 80 and 443 are needed for normal HTTPS
+traffic and Caddy's ACME certificate flow.
+
+Connect:
+
+```bash
+ssh azureuser@VM_PUBLIC_IP
+```
+
+## 2. Install Docker Engine and Compose
+
+Use Docker's official Ubuntu repository, not the older Ubuntu `docker.io`
+package:
+
+```bash
+sudo apt update
+sudo apt install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+  -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+```
+
+Create `/etc/apt/sources.list.d/docker.sources`:
+
+```text
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: noble
+Components: stable
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/docker.asc
+```
+
+Then install and verify:
+
+```bash
+sudo apt update
+sudo apt install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+sudo systemctl enable --now docker
+sudo usermod -aG docker azureuser
+exit
+```
+
+Reconnect so the group change takes effect:
+
+```bash
+ssh azureuser@VM_PUBLIC_IP
+docker version
+docker compose version
+```
+
+Membership in the `docker` group is effectively root-level access. Grant it
+only to trusted administrators.
+
+## 3. Clone the private API repository with a deploy key
+
+Generate a repository-specific, passphrase-protected deploy key on the VM:
+
+```bash
+install -d -m 700 ~/.ssh
+ssh-keygen -t ed25519 -f ~/.ssh/duit_api_deploy -C "duit-api production deploy key"
+chmod 600 ~/.ssh/duit_api_deploy
+chmod 644 ~/.ssh/duit_api_deploy.pub
+```
+
+Add the contents of `~/.ssh/duit_api_deploy.pub` as a read-only deploy key in
+the private `duit-api` repository. Configure an SSH host alias:
+
+```text
+Host github-duit-api
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/duit_api_deploy
+    IdentitiesOnly yes
+```
+
+Set safe permissions and test authentication:
+
+```bash
+chmod 600 ~/.ssh/config
+ssh -T github-duit-api
+git clone git@github-duit-api:GITHUB_OWNER/duit-api.git
+cd duit-api
+git switch deploy-azure-production
+```
+
+Verify GitHub's published SSH host-key fingerprints before accepting a new
+host key. A read-only deploy key is sufficient for pull-based VM deployment.
+
+## 4. Create production configuration and secrets
+
+Create the private environment file:
+
+```bash
+cp .env.production.example .env.production
+chmod 600 .env.production
+```
+
+Generate independent secrets. These commands print values to your terminal;
+paste each into the appropriate line in `.env.production` and do not save them
+in shell history or Git:
+
+```bash
+openssl rand -base64 48
+openssl rand -base64 32
+openssl rand -base64 32
+```
+
+Use the first value for `JWT_SECRET`, the second for `DATABASE_PASSWORD`, and
+the third for `GMAIL_TOKEN_ENCRYPTION_KEY` only if Gmail OAuth is enabled.
+The JWT secret must contain at least 32 random bytes. Do not reuse any of these
+values across purposes.
+
+Set at minimum:
+
+```dotenv
+DATABASE_USER=duit
+DATABASE_PASSWORD=GENERATED_DATABASE_PASSWORD
+JWT_SECRET=GENERATED_JWT_SECRET
+JWT_EXPIRY=86400
+CORS_ALLOWED_ORIGINS=https://YOUR_APP.azurestaticapps.net
+OCR_PROVIDER=google-vision
+AI_PROVIDER=gemini
+APP_MOCK_AI=false
+```
+
+Populate only the API keys for providers you actually enable. Keep
+`GMAIL_PROVIDER=mock` unless Gmail OAuth is configured. If enabled, set the
+client ID, client secret, exact API callback URL, frontend URL, and a separate
+token-encryption key.
+
+### Google service account
+
+From your trusted local workstation, upload the service-account file directly
+to the ignored runtime path:
+
+```bash
+scp /secure/local/path/google-service-account.json \
+  azureuser@VM_PUBLIC_IP:~/duit-api/secrets/google-service-account.json
+```
+
+On the VM:
+
+```bash
+sudo chown 10001:10001 ~/duit-api/secrets/google-service-account.json
+sudo chmod 600 ~/duit-api/secrets/google-service-account.json
+git -C ~/duit-api status --short --ignored secrets/
+```
+
+The file is mounted read-only at
+`/run/secrets/google-service-account.json`. Never rename it to a tracked
+location, print it in logs, or commit it. UID/GID `10001` is the non-root
+identity built into the API image; ownership lets that process read a
+mode-`600` file without making the credential readable to other VM users.
+
+## 5. Start the internal stack before DNS is ready
+
+Leave `API_DOMAIN` and `ACME_EMAIL` blank initially. Validate the resolved
+Compose model without printing it, because rendered Compose output contains
+secret values:
+
+```bash
+cd ~/duit-api
+docker compose --env-file .env.production -f docker-compose.prod.yml config --quiet
+docker compose --env-file .env.production -f docker-compose.prod.yml build api
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  up -d postgres redis api
+docker compose --env-file .env.production -f docker-compose.prod.yml ps
+```
+
+Test from the VM loopback interface:
+
+```bash
+curl --fail http://127.0.0.1:8080/actuator/health
+```
+
+Expected production output is a minimal `UP` status without component details.
+Do not add an NSG rule for port 8080.
+
+For temporary testing from your workstation, use an SSH tunnel:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 azureuser@VM_PUBLIC_IP
+```
+
+Then, in a second local terminal:
+
+```bash
+curl --fail http://127.0.0.1:8080/actuator/health
+```
+
+The tunnel is temporary and authenticated through SSH; it does not expose 8080
+to the internet.
+
+## 6. Configure DNS and start Caddy
+
+Create an `A` record for the chosen API hostname pointing to the VM's static
+public IPv4 address. Set the exact values in `.env.production`:
+
+```dotenv
+API_DOMAIN=api.example.com
+ACME_EMAIL=operations@example.com
+```
+
+Do not include `https://` or a path in `API_DOMAIN`. Confirm public DNS from a
+separate machine:
+
+```bash
+dig +short "$API_DOMAIN"
+```
+
+After the record resolves to the VM and NSG ports 80/443 are open:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile edge up -d caddy
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile edge ps
+curl --fail "https://${API_DOMAIN}/actuator/health"
+```
+
+Caddy automatically obtains and renews certificates and stores them in named
+volumes. The upstream connection is private HTTP to `api:8080`; clients only
+receive public HTTPS.
+
+## 7. Optional OCR sidecar
+
+Google Vision runs through the Java SDK and does not require the Python OCR
+container. Only if intentionally using Tesseract:
+
+```dotenv
+OCR_PROVIDER=sidecar
+OCR_SERVICE_URL=http://ocr:8082
+GOOGLE_CREDENTIALS_HOST_PATH=./secrets/README.md
+```
+
+Then start the `ocr` profile:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile ocr --profile edge up -d
+```
+
+The OCR service remains private because it has no `ports` mapping.
+
+## 8. Azure Static Web Apps frontend
+
+Build `duit-web` with the final HTTPS API origin:
+
+```bash
+VITE_API_BASE_URL="https://${API_DOMAIN}" npm ci
+VITE_API_BASE_URL="https://${API_DOMAIN}" npm run type-check
+VITE_API_BASE_URL="https://${API_DOMAIN}" npm run build
+```
+
+In the Azure Static Web Apps build workflow, provide the same public build-time
+value:
+
+```yaml
+env:
+  VITE_API_BASE_URL: https://${{ vars.API_DOMAIN }}
+```
+
+Alternatively, set `VITE_API_BASE_URL=https://api.example.com` directly in the
+build environment. It is public browser configuration, not a secret. The
+frontend production build rejects HTTP API URLs.
+
+The Vite build copies `staticwebapp.config.json` to the artifact root so Vue
+Router paths such as `/login`, `/transactions`, `/insights`,
+`/split-bill/:id`, and `/guest/bills/:shareToken` fall back to `index.html`
+without rewriting real static assets.
+
+Set backend `CORS_ALLOWED_ORIGINS` to the exact comma-separated Azure Static
+Web Apps origin and every intentional custom frontend domain:
+
+```dotenv
+CORS_ALLOWED_ORIGINS=https://YOUR_APP.azurestaticapps.net,https://app.example.com
+FRONTEND_URL=https://YOUR_APP.azurestaticapps.net
+GMAIL_FRONTEND_URL=https://YOUR_APP.azurestaticapps.net/gmail
+```
+
+Do not use wildcard CORS origins, especially with credentialed requests.
+Restart the API after changing CORS configuration.
+
+## 9. Routine operations
+
+Use the safe deployment script for normal updates:
+
+```bash
+cd ~/duit-api
+git fetch origin
+git switch deploy-azure-production
+git pull --ff-only origin deploy-azure-production
+./scripts/deploy-production.sh
+```
+
+The script validates Compose, pulls third-party images, rebuilds the API, starts
+the applicable profiles, shows status, and waits for loopback health without
+printing resolved environment values.
+
+View status and logs:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile edge ps
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile edge logs --tail 200 api
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile edge logs --tail 200 caddy
+```
+
+Follow logs only while actively diagnosing:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile edge logs --follow api
+```
+
+Restart without deleting containers or volumes:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile edge restart api caddy
+```
+
+## 10. Backups and restore
+
+Create a timestamped, compressed custom-format dump outside the database
+container:
+
+```bash
+cd ~/duit-api
+BACKUP_DIR=~/duit-backups ./scripts/backup-postgres.sh
+ls -lh ~/duit-backups
+```
+
+The script never deletes older backups. Copy backups to encrypted off-VM
+storage and define a reviewed retention process; a backup stored only on the
+same 30 GiB disk is not disaster recovery.
+
+Before a restore, take a fresh backup. A restore is destructive and must match
+the application/migration version. Stop API writes, then restore:
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml stop api
+docker compose --env-file .env.production -f docker-compose.prod.yml exec -T postgres \
+  sh -c 'exec pg_restore --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --clean --if-exists --no-owner' \
+  < ~/duit-backups/duit-YYYYMMDDTHHMMSSZ.dump
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d api
+curl --fail http://127.0.0.1:8080/actuator/health
+```
+
+Review `pg_restore` output. Do not ignore extension, schema, or ownership
+errors.
+
+## 11. Rollback
+
+Record the currently deployed commit before every update:
+
+```bash
+git rev-parse HEAD
+```
+
+For an application-only rollback:
+
+```bash
+git switch --detach PREVIOUS_COMMIT_SHA
+./scripts/deploy-production.sh
+```
+
+Return to the deployment branch later:
+
+```bash
+git switch deploy-azure-production
+```
+
+Flyway migrations are forward-only. If the newer release ran an incompatible
+database migration, rolling back only the image is insufficient: restore the
+pre-deployment database dump together with the matching application commit.
+Never edit Flyway history manually.
+
+## 12. Disk, memory, and log maintenance
+
+Inspect resources regularly:
+
+```bash
+df -h
+free -h
+docker stats --no-stream
+docker system df
+docker volume ls
+```
+
+Configure Docker log rotation in `/etc/docker/daemon.json`:
+
+```json
+{
+  "log-driver": "json-file",
+  "log-opts": {
+    "max-size": "10m",
+    "max-file": "3"
+  }
+}
+```
+
+Apply it during a maintenance window:
+
+```bash
+sudo systemctl restart docker
+```
+
+The setting applies to newly created containers; redeploy the stack afterward.
+Remove only unused images after reviewing disk usage:
+
+```bash
+docker image prune -f
+```
+
+Never run `docker system prune --volumes` on this VM. It can remove persistent
+data. Monitor backup growth separately and move retained backups off the OS
+disk.
+
+## 13. Final verification checklist
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile edge config --quiet
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile edge ps
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  --profile edge port api 8080
+curl --fail http://127.0.0.1:8080/actuator/health
+curl --fail "https://${API_DOMAIN}/actuator/health"
+```
+
+`port api 8080` must report `127.0.0.1:8080`. PostgreSQL, Redis, and OCR must
+show no published ports. Caddy must be the only service bound to public
+interfaces, on 80 and 443.

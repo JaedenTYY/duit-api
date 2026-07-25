@@ -1,0 +1,36 @@
+server:
+  forward-headers-strategy: framework
+  shutdown: graceful
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  flyway:
+    enabled: true
+
+springdoc:
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+
+app:
+  mock-ai: ${APP_MOCK_AI:false}
+
+logging:
+  level:
+    root: WARN
+    com.duit: INFO
+    com.duit.auth.AuthController: WARN
+    org.springframework.web: WARN

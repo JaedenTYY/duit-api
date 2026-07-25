@@ -1,5 +1,8 @@
 # Duit API
 
+Production deployment to an Azure Ubuntu VM is documented in
+[`docs/AZURE_DEPLOYMENT.md`](docs/AZURE_DEPLOYMENT.md).
+
 `duit-api` is the Kotlin Spring Boot WebFlux backend for Duit, an AI-assisted
 personal finance application for Southeast Asian users. It owns authentication,
 financial data persistence, receipt extraction, statement import, anomaly
@@ -106,7 +109,7 @@ sequenceDiagram
 | `receipt` | Receipt upload, OCR, AI extraction, and receipt item storage |
 | `statement` | Bank statement import and parsing |
 | `merchant` | Merchant matching, embeddings, and categorization |
-| `anomaly` | Transaction anomaly scoring and model state |
+| `anomaly` | Per-user Streaming Half-Space Trees scoring, explanations, alerts, and sparse model state |
 | `insight` | Weekly insight generation and AI narrative providers |
 | `bill` | Bill creation, item sharing, payment QR profile display |
 | `gmail` | Gmail e-receipt ingestion support |
@@ -168,6 +171,20 @@ foreign key to the `transactions` hypertable. TimescaleDB has stricter
 constraints for foreign keys involving hypertables, and the application layer
 should validate associations instead of introducing a migration that fails CI or
 deployment.
+
+## Streaming anomaly detection
+
+Production anomaly scoring uses an independently implemented ensemble of
+Streaming Half-Space Trees based on Tan, Ting, and Liu (IJCAI 2011). Trees are
+fixed and data-independent; per-user JSONB stores sparse reference/latest node
+masses rather than a complete tree graph. The first complete window is a
+cold-start learning period, and every later transaction is scored before its
+mass updates the model.
+
+The API-visible value is a bounded anomaly score, not a fraud probability.
+Implementation details, feature ordering, configuration, legacy rebuilding,
+limitations, and the deterministic evaluation command are documented in
+[`docs/STREAMING_HALF_SPACE_TREES.md`](docs/STREAMING_HALF_SPACE_TREES.md).
 
 ## Installation
 
