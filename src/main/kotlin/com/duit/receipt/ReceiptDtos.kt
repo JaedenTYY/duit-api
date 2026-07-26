@@ -2,6 +2,7 @@ package com.duit.receipt
 
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Size
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -44,5 +45,7 @@ data class ConfirmExtractionRequest(
     val description: String?,
     @field:NotNull val occurredAt: Instant,
     val fxRate: BigDecimal?,
-    val merchantName: String?
+    @field:Size(max = 255, message = "Merchant name is too long")
+    val merchantName: String?,
+    val rememberMerchantCategory: Boolean = false
 )

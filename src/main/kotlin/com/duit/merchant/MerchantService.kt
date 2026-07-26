@@ -9,33 +9,33 @@ import java.util.UUID
 @Service
 class MerchantService(
     private val merchantRepository: MerchantRepository,
-    private val categorisationService: MerchantCategorisationService,
+    private val canonicalizer: MerchantCanonicalizer,
+    private val globalCategorisationService: GlobalMerchantCategorisationService,
     private val embeddingService: EmbeddingService,
     private val similarityRepository: MerchantSimilarityRepository
 ) {
 
-    fun canonicalise(name: String): String = name.lowercase()
-        .trim()
-        .replace(Regex("[^a-z0-9]"), "")
+    fun canonicalise(name: String): String = canonicalizer.canonicalise(name)
 
     suspend fun findOrCreate(name: String): Merchant {
-        val canonical = canonicalise(name)
+        val validated = canonicalizer.validate(name)
+        val canonical = validated.canonical
         val existing = merchantRepository.findByCanonical(canonical)
         if (existing != null) return existing
 
         return try {
-            val categorisation = categorisationService.categorise(name)
+            val categorisation = globalCategorisationService.categorise(validated.displayName)
             
             val merchant = merchantRepository.save(
                 Merchant(
-                    name = name.trim(),
+                    name = validated.displayName,
                     canonical = canonical,
-                    categoryId = if (categorisation.confidence == ConfidenceLevel.HIGH) categorisation.categoryId else null
+                    categoryId = categorisation.categoryId.takeIf { categorisation.isAutomaticCategory() }
                 )
             )
             
             try {
-                val embedding = embeddingService.getEmbedding(name)
+                val embedding = embeddingService.getEmbedding(validated.displayName)
                 similarityRepository.updateMerchantEmbedding(merchant.id!!, embedding)
             } catch (e: Exception) {
                 // If embedding fails, just continue

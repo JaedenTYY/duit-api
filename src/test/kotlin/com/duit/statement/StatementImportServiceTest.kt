@@ -2,6 +2,7 @@ package com.duit.statement
 
 import com.duit.transaction.TransactionResponse
 import com.duit.transaction.TransactionService
+import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -36,7 +37,9 @@ class StatementImportServiceTest {
                 selected.merchantName,
                 selected.suggestedCategoryId,
                 selected.description,
-                selected.occurredAt
+                selected.occurredAt,
+                false,
+                UserMerchantCategoryPreferenceSource.STATEMENT_REVIEW
             )
         } returns transaction(transactionId, userId, selected)
         every { repository.markImported(selected.id, transactionId) } returns Mono.empty()
@@ -67,7 +70,9 @@ class StatementImportServiceTest {
                 selected.merchantName,
                 selected.suggestedCategoryId,
                 selected.description,
-                selected.occurredAt
+                selected.occurredAt,
+                false,
+                UserMerchantCategoryPreferenceSource.STATEMENT_REVIEW
             )
         }
     }

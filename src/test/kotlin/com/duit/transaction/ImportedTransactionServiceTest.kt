@@ -5,11 +5,13 @@ import com.duit.anomaly.AnomalyProcessingResult
 import com.duit.category.Category
 import com.duit.category.CategoryRepository
 import com.duit.merchant.CategorisationResult
+import com.duit.merchant.CategorisationSource
 import com.duit.merchant.ConfidenceLevel
 import com.duit.merchant.Merchant
-import com.duit.merchant.MerchantCategorisationService
+import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.MerchantRepository
 import com.duit.merchant.MerchantService
+import com.duit.merchant.UserMerchantCategoryPreferenceService
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -25,14 +27,16 @@ class ImportedTransactionServiceTest {
     private val categoryRepository = mockk<CategoryRepository>()
     private val merchantService = mockk<MerchantService>()
     private val merchantRepository = mockk<MerchantRepository>()
-    private val categorisationService = mockk<MerchantCategorisationService>()
+    private val categoryResolutionService = mockk<MerchantCategoryResolutionService>()
+    private val preferenceService = mockk<UserMerchantCategoryPreferenceService>()
     private val anomalyDetectionService = mockk<AnomalyDetectionService>()
     private val service = TransactionService(
         transactionRepository,
         categoryRepository,
         merchantService,
         merchantRepository,
-        categorisationService,
+        categoryResolutionService,
+        preferenceService,
         anomalyDetectionService
     )
 
@@ -44,12 +48,14 @@ class ImportedTransactionServiceTest {
         val categoryId = UUID.randomUUID()
         val merchant = Merchant(merchantId, "ZUS Coffee", "zuscoffee", categoryId)
         val category = Category(categoryId, "Food & Dining", null, null)
-        coEvery { categorisationService.categorise("ZUS Coffee") } returns CategorisationResult(
-            merchantId,
-            "ZUS Coffee",
-            categoryId,
-            0.91,
-            ConfidenceLevel.HIGH
+        coEvery { categoryResolutionService.resolveForMerchant(userId, merchant) } returns CategorisationResult(
+            merchantId = merchantId,
+            merchantName = "ZUS Coffee",
+            categoryId = categoryId,
+            source = CategorisationSource.SEMANTIC_SIMILARITY,
+            personalised = false,
+            similarityScore = 0.91,
+            confidence = ConfidenceLevel.HIGH
         )
         coEvery { merchantService.findOrCreate("ZUS Coffee") } returns merchant
         coEvery { transactionRepository.save(any()) } answers {
@@ -71,10 +77,11 @@ class ImportedTransactionServiceTest {
         assertEquals("import", response.source)
         assertEquals("13.9000", response.amount)
         assertEquals(categoryId, response.categoryId)
-        coVerify(exactly = 1) { categorisationService.categorise("ZUS Coffee") }
+        coVerify(exactly = 1) { categoryResolutionService.resolveForMerchant(userId, merchant) }
         coVerify(exactly = 1) { transactionRepository.save(match { it.source == "import" }) }
         coVerify(exactly = 1) {
             anomalyDetectionService.processTransaction(match { it.id == transactionId })
         }
+        coVerify(exactly = 0) { preferenceService.upsert(any(), any(), any(), any()) }
     }
 }

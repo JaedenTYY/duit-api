@@ -12,6 +12,7 @@ data class Merchant(
     val id: UUID? = null,
     val name: String,
     val canonical: String,
+    /** Global system baseline only; personal choices live in user_merchant_category_preferences. */
     @Column("category_id")
     val categoryId: UUID? = null,
     val embedding: String? = null,

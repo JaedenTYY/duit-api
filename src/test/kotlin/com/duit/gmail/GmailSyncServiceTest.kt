@@ -1,6 +1,6 @@
 package com.duit.gmail
 
-import com.duit.merchant.MerchantCategorisationService
+import com.duit.merchant.MerchantCategoryResolutionService
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -15,12 +15,12 @@ class GmailSyncServiceTest {
     private val repository = mockk<GmailRepository>()
     private val providerService = mockk<GmailMessageProviderService>()
     private val parsingService = mockk<EmailReceiptParsingService>()
-    private val categorisationService = mockk<MerchantCategorisationService>()
+    private val categoryResolutionService = mockk<MerchantCategoryResolutionService>()
     private val service = GmailSyncService(
         repository,
         providerService,
         parsingService,
-        categorisationService
+        categoryResolutionService
     )
 
     @Test

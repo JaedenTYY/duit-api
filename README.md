@@ -108,7 +108,7 @@ sequenceDiagram
 | `category` | Category lookup and defaults |
 | `receipt` | Receipt upload, OCR, AI extraction, and receipt item storage |
 | `statement` | Bank statement import and parsing |
-| `merchant` | Merchant matching, embeddings, and categorization |
+| `merchant` | Global merchant baselines, semantic matching, and owner-scoped category preferences |
 | `anomaly` | Per-user Streaming Half-Space Trees scoring, explanations, alerts, and sparse model state |
 | `insight` | Weekly insight generation and AI narrative providers |
 | `bill` | Bill creation, item sharing, payment QR profile display |

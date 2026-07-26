@@ -26,24 +26,29 @@ data class CreateTransactionRequest(
 
     val fxRate: BigDecimal?,
 
-    val merchantName: String?
+    @field:Size(max = 255, message = "Merchant name is too long")
+    val merchantName: String?,
+
+    val rememberMerchantCategory: Boolean = false
 )
 
 data class UpdateTransactionRequest(
     @field:DecimalMin("0.0001", message = "Amount must be positive")
-    val amount: BigDecimal?,
+    val amount: BigDecimal? = null,
 
     @field:Pattern(regexp = "^(MYR|SGD|IDR|USD|THB)$", message = "Unsupported currency")
-    val currency: String?,
+    val currency: String? = null,
 
-    val categoryId: UUID?,
+    val categoryId: UUID? = null,
 
     @field:Size(max = 500, message = "Description is too long")
-    val description: String?,
+    val description: String? = null,
 
-    val occurredAt: Instant?,
+    val occurredAt: Instant? = null,
 
-    val fxRate: BigDecimal?
+    val fxRate: BigDecimal? = null,
+
+    val rememberMerchantCategory: Boolean = false
 )
 
 // ── Response DTOs ───────────────────────────────────────────────────────────

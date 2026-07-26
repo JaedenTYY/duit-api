@@ -1,6 +1,7 @@
 package com.duit.gmail
 
-import com.duit.merchant.MerchantCategorisationService
+import com.duit.merchant.MerchantCategoryResolutionService
+import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import com.duit.transaction.TransactionService
 import kotlinx.coroutines.reactor.mono
 import org.springframework.stereotype.Service
@@ -120,7 +121,7 @@ class GmailSyncService(
     private val repository: GmailRepository,
     private val messageProviderService: GmailMessageProviderService,
     private val parsingService: EmailReceiptParsingService,
-    private val categorisationService: MerchantCategorisationService
+    private val categoryResolutionService: MerchantCategoryResolutionService
 ) {
     fun sync(userId: UUID): Mono<GmailSyncResponse> =
         repository.findConnection(userId)
@@ -135,14 +136,14 @@ class GmailSyncService(
                         } else {
                             parsingService.parse(message)
                                 .flatMap { parsed ->
-                                    mono { categorisationService.categorise(parsed.merchantName) }
+                                    mono { categoryResolutionService.resolveByMerchantName(userId, parsed.merchantName) }
                                         .flatMap { categorisation ->
                                             repository.insertExtraction(
                                                 userId,
                                                 message,
                                                 parsed,
                                                 categorisation.categoryId,
-                                                categorisation.confidence.name
+                                                categorisation.confidence?.name
                                             )
                                         }
                                 }
@@ -210,7 +211,9 @@ class GmailExtractionService(
                                 merchantName = extraction.merchantName,
                                 categoryId = categoryId,
                                 description = "${extraction.sender}: ${extraction.subject}".take(500),
-                                occurredAt = extraction.occurredAt
+                                occurredAt = extraction.occurredAt,
+                                rememberMerchantCategory = request.rememberMerchantCategory,
+                                preferenceSource = UserMerchantCategoryPreferenceSource.GMAIL_REVIEW
                             )
                         }.flatMap { transaction ->
                             repository.markConfirmed(extraction.id, transaction.id)

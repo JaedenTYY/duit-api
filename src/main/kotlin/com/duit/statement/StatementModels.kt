@@ -81,7 +81,8 @@ data class ConfirmStatementRequest(
 
 data class ConfirmStatementRow(
     val rowId: UUID,
-    val categoryId: UUID? = null
+    val categoryId: UUID? = null,
+    val rememberMerchantCategory: Boolean = false
 )
 
 data class StatementImportResponse(
