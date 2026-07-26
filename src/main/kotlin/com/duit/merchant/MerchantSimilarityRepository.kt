@@ -41,7 +41,7 @@ class MerchantSimilarityRepository(
                     id = row.get("id", UUID::class.java)!!,
                     name = row.get("name", String::class.java)!!,
                     categoryId = requireNotNull(row.get("category_id", UUID::class.java)),
-                    similarity = row.get("similarity", Double::class.java) ?: 0.0
+                    similarity = row.get("similarity", java.lang.Double::class.java)?.toDouble() ?: 0.0
                 )
             }
             .awaitOneOrNull()
