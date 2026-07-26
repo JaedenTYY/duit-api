@@ -41,6 +41,8 @@ and a global `category_id`. When an existing uncategorised merchant needs
 semantic fallback, that exact merchant ID is also excluded with a bound query
 parameter so it cannot match itself instead of the next usable candidate.
 User preferences and user transactions are not inputs to this global query.
+The filtered candidate set is ordered with exact cosine similarity rather than
+an approximate IVFFlat probe so exclusion cannot hide a valid next-nearest row.
 
 The categorisation API reports provenance as `USER_PREFERENCE`,
 `SYSTEM_MERCHANT`, `SEMANTIC_SIMILARITY`, or `NONE`. Similarity is returned only

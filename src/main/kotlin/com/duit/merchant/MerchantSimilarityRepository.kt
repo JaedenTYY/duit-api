@@ -25,7 +25,10 @@ class MerchantSimilarityRepository(
             WHERE embedding IS NOT NULL
               AND category_id IS NOT NULL
               $exclusionClause
-            ORDER BY embedding <=> :vector::vector
+            -- Ordering by the similarity expression deliberately uses pgvector's exact
+            -- scan. IVFFlat applies filters after probing and can otherwise return no
+            -- candidate when the nearest merchant is excluded or uncategorised.
+            ORDER BY 1 - (embedding <=> :vector::vector) DESC, id ASC
             LIMIT 1
         """.trimIndent()
 

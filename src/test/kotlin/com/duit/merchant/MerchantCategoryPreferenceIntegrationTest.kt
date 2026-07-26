@@ -245,6 +245,7 @@ class MerchantCategoryPreferenceIntegrationTest {
         assertTrue(requireNotNull(nearest).similarity > 0.99)
         assertEquals(categorisedFar, excluded?.id)
         assertEquals(transport, excluded?.categoryId)
+        assertEquals(0.0, requireNotNull(excluded).similarity, 1e-12)
     }
 
     private suspend fun insertUser(): UUID {
