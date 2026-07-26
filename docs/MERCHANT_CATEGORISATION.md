@@ -36,6 +36,12 @@ low confidence does not automatically categorise a transaction. Semantic
 confidence is not a probability of correctness; a user preference is not an
 AI prediction.
 
+The vector query considers only global merchants that have both an embedding
+and a global `category_id`. When an existing uncategorised merchant needs
+semantic fallback, that exact merchant ID is also excluded with a bound query
+parameter so it cannot match itself instead of the next usable candidate.
+User preferences and user transactions are not inputs to this global query.
+
 The categorisation API reports provenance as `USER_PREFERENCE`,
 `SYSTEM_MERCHANT`, `SEMANTIC_SIMILARITY`, or `NONE`. Similarity is returned only
 for an actual vector-similarity result. Personal and system results have no
@@ -50,6 +56,10 @@ source (`TRANSACTION_CREATE`, `TRANSACTION_EDIT`, `RECEIPT_REVIEW`,
 `STATEMENT_REVIEW`, `GMAIL_REVIEW`, or `EXPLICIT_API`). Automatic receipt,
 statement, and Gmail extraction can use an existing preference but never create
 or overwrite one without that explicit review flag.
+
+The transaction and receipt review screens currently expose this opt-in.
+Statement and Gmail review keep the backend default of `false` and do not yet
+expose a remember-category checkbox.
 
 Historical transaction categories remain snapshots. A later preference change
 or deletion only affects future resolution. Existing global merchant categories

@@ -62,6 +62,7 @@ enum class ErrorCode {
     ERR_GMAIL_004,
     ERR_MERCHANT_001,
     ERR_MERCHANT_002,
+    ERR_MERCHANT_003,
     ERR_INTERNAL_500
 }
 
@@ -205,6 +206,11 @@ class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
     fun handleMerchantCategoryNotFound(ex: com.duit.merchant.MerchantCategoryNotFoundException) =
         ex.toApiError(ErrorCode.ERR_MERCHANT_002, "Category not found")
+
+    @ExceptionHandler(com.duit.merchant.InvalidMerchantNameException::class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    fun handleInvalidMerchantName(ex: com.duit.merchant.InvalidMerchantNameException) =
+        ex.toApiError(ErrorCode.ERR_MERCHANT_003, "Merchant name is invalid")
 
     @ExceptionHandler(Exception::class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)

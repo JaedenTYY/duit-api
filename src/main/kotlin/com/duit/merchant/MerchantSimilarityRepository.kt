@@ -10,26 +10,37 @@ import java.util.UUID
 class MerchantSimilarityRepository(
     private val databaseClient: DatabaseClient
 ) {
-    suspend fun findNearestMerchant(embedding: List<Float>): MerchantSimilarityResult? {
+    suspend fun findNearestCategorisedMerchant(
+        embedding: List<Float>,
+        excludedMerchantId: UUID? = null
+    ): MerchantSimilarityResult? {
         val vectorString = "[${embedding.joinToString(",")}]"
-        
+
         // Use vector_cosine_ops (<=>) for cosine distance
+        val exclusionClause = if (excludedMerchantId == null) "" else "AND id <> :excludedMerchantId"
         val sql = """
             SELECT id, name, category_id,
                    1 - (embedding <=> :vector::vector) AS similarity
             FROM merchants
             WHERE embedding IS NOT NULL
+              AND category_id IS NOT NULL
+              $exclusionClause
             ORDER BY embedding <=> :vector::vector
             LIMIT 1
         """.trimIndent()
 
-        return databaseClient.sql(sql)
+        val query = databaseClient.sql(sql)
             .bind("vector", vectorString)
+            .let { spec ->
+                if (excludedMerchantId == null) spec else spec.bind("excludedMerchantId", excludedMerchantId)
+            }
+
+        return query
             .map { row, _ ->
                 MerchantSimilarityResult(
                     id = row.get("id", UUID::class.java)!!,
                     name = row.get("name", String::class.java)!!,
-                    categoryId = row.get("category_id", UUID::class.java),
+                    categoryId = requireNotNull(row.get("category_id", UUID::class.java)),
                     similarity = row.get("similarity", Double::class.java) ?: 0.0
                 )
             }
@@ -51,6 +62,6 @@ class MerchantSimilarityRepository(
 data class MerchantSimilarityResult(
     val id: UUID,
     val name: String,
-    val categoryId: UUID?,
+    val categoryId: UUID,
     val similarity: Double
 )

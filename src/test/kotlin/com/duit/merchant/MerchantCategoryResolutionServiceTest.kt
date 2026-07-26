@@ -43,7 +43,7 @@ class MerchantCategoryResolutionServiceTest {
         assertEquals(true, result.personalised)
         assertNull(result.similarityScore)
         assertNull(result.confidence)
-        coVerify(exactly = 0) { globalService.categorise(any()) }
+        coVerify(exactly = 0) { globalService.categorise(any(), any()) }
     }
 
     @Test
@@ -60,7 +60,7 @@ class MerchantCategoryResolutionServiceTest {
         assertEquals(categoryId, result.categoryId)
         assertFalse(result.personalised)
         assertNull(result.similarityScore)
-        coVerify(exactly = 0) { globalService.categorise(any()) }
+        coVerify(exactly = 0) { globalService.categorise(any(), any()) }
     }
 
     @Test
@@ -79,12 +79,13 @@ class MerchantCategoryResolutionServiceTest {
             confidence = ConfidenceLevel.HIGH
         )
         coEvery { preferenceService.find(userId, merchantId) } returns null
-        coEvery { globalService.categorise("New Cafe") } returns semantic
+        coEvery { globalService.categorise("New Cafe", merchantId) } returns semantic
 
         val result = service.resolveForMerchant(userId, merchant)
 
         assertEquals(semantic, result)
         assertEquals(true, result.isAutomaticCategory())
+        coVerify(exactly = 1) { globalService.categorise("New Cafe", merchantId) }
     }
 
     @Test
@@ -110,12 +111,13 @@ class MerchantCategoryResolutionServiceTest {
         val userId = UUID.randomUUID()
         val semantic = CategorisationResult.none("Unknown Merchant")
         coEvery { merchantRepository.findByCanonical("unknownmerchant") } returns null
-        coEvery { globalService.categorise("Unknown Merchant") } returns semantic
+        coEvery { globalService.categorise("Unknown Merchant", null) } returns semantic
 
         val result = service.resolveByMerchantName(userId, " Unknown Merchant ")
 
         assertEquals(semantic, result)
         coVerify(exactly = 1) { merchantRepository.findByCanonical("unknownmerchant") }
+        coVerify(exactly = 1) { globalService.categorise("Unknown Merchant", null) }
     }
 
     private fun preference(userId: UUID, merchantId: UUID, categoryId: UUID) =

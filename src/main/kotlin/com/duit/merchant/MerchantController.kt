@@ -3,7 +3,6 @@ package com.duit.merchant
 import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
 import jakarta.validation.Valid
-import jakarta.validation.constraints.Size
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.validation.annotation.Validated
@@ -37,11 +36,9 @@ class MerchantController(
     @GetMapping("/categorise")
     suspend fun categorise(
         @AuthenticationPrincipal userId: UUID,
-        @RequestParam @Size(min = 1, max = 255, message = "Merchant name must be at most 255 characters") name: String
-    ): ApiResponse<CategorisationResult> {
-        require(name.isNotBlank()) { "Merchant name must not be blank" }
-        return resolutionService.resolveByMerchantName(userId, name).toApiResponse()
-    }
+        @RequestParam name: String
+    ): ApiResponse<CategorisationResult> =
+        resolutionService.resolveByMerchantName(userId, name).toApiResponse()
 
     @PutMapping("/{merchantId}/category-preference")
     suspend fun saveCategoryPreference(

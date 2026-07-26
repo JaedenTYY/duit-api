@@ -45,3 +45,4 @@ fun UserMerchantCategoryPreference.toResponse() = MerchantCategoryPreferenceResp
 
 class MerchantNotFoundException(message: String) : RuntimeException(message)
 class MerchantCategoryNotFoundException(message: String) : RuntimeException(message)
+class InvalidMerchantNameException : RuntimeException()

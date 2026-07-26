@@ -81,7 +81,7 @@ class TransactionService(
         val amountMyr = amount.multiply(fxRate).setScale(moneyScale, roundingMode)
 
         request.categoryId?.let { preferenceService.requireCategory(it) }
-        val merchant = request.merchantName?.takeIf { it.isNotBlank() }?.let { merchantService.findOrCreate(it) }
+        val merchant = request.merchantName?.let { merchantService.findOrCreate(it) }
         val categorisation = merchant?.takeIf { request.categoryId == null }?.let {
             categoryResolutionService.resolveForMerchant(userId, it)
         }

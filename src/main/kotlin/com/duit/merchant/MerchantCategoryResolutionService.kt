@@ -15,7 +15,7 @@ class MerchantCategoryResolutionService(
     private val globalCategorisationService: GlobalMerchantCategorisationService
 ) {
     suspend fun resolveForMerchant(userId: UUID, merchant: Merchant): CategorisationResult {
-        val merchantId = requireNotNull(merchant.id)
+        val merchantId = requireNotNull(merchant.id) { "Persisted merchant must have an ID" }
         val preference = preferenceService.find(userId, merchantId)
         if (preference != null) {
             return CategorisationResult(
@@ -37,19 +37,20 @@ class MerchantCategoryResolutionService(
             )
         }
 
-        return globalCategorisationService.categorise(merchant.name)
+        return globalCategorisationService.categorise(
+            merchantName = merchant.name,
+            excludedMerchantId = merchantId
+        )
     }
 
     suspend fun resolveByMerchantName(userId: UUID, merchantName: String): CategorisationResult {
-        val canonical = canonicalizer.canonicalise(merchantName)
-        if (canonical.isBlank()) {
-            return CategorisationResult.none(merchantName)
-        }
+        val validated = canonicalizer.validate(merchantName)
+        val canonical = validated.canonical
         val existing = merchantRepository.findByCanonical(canonical)
         return if (existing != null) {
             resolveForMerchant(userId, existing)
         } else {
-            globalCategorisationService.categorise(merchantName.trim())
+            globalCategorisationService.categorise(validated.displayName)
         }
     }
 }

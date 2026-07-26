@@ -51,6 +51,9 @@ class MerchantCategoryPreferenceIntegrationTest {
     private lateinit var preferenceRepository: UserMerchantCategoryPreferenceRepository
 
     @Autowired
+    private lateinit var similarityRepository: MerchantSimilarityRepository
+
+    @Autowired
     private lateinit var transactionService: TransactionService
 
     @Autowired
@@ -214,6 +217,36 @@ class MerchantCategoryPreferenceIntegrationTest {
         )
     }
 
+    @Test
+    fun `semantic lookup ignores uncategorised rows and user preferences and supports bound exclusion`() = runBlocking {
+        val userId = insertUser()
+        val food = categoryId("Food & Dining")
+        val transport = categoryId("Transport")
+        val queryEmbedding = vector(1.0f, 0.0f)
+        val uncategorisedExact = insertSemanticMerchant(null, vector(1.0f, 0.0f))
+        val categorisedSecond = insertSemanticMerchant(food, vector(1.0f, 0.01f))
+        val categorisedFar = insertSemanticMerchant(transport, vector(0.0f, 1.0f))
+
+        preferenceRepository.upsert(
+            userId,
+            uncategorisedExact,
+            transport,
+            UserMerchantCategoryPreferenceSource.EXPLICIT_API
+        )
+
+        val nearest = similarityRepository.findNearestCategorisedMerchant(queryEmbedding)
+        val excluded = similarityRepository.findNearestCategorisedMerchant(
+            queryEmbedding,
+            categorisedSecond
+        )
+
+        assertEquals(categorisedSecond, nearest?.id)
+        assertEquals(food, nearest?.categoryId)
+        assertTrue(requireNotNull(nearest).similarity > 0.99)
+        assertEquals(categorisedFar, excluded?.id)
+        assertEquals(transport, excluded?.categoryId)
+    }
+
     private suspend fun insertUser(): UUID {
         val id = UUID.randomUUID()
         databaseClient.sql(
@@ -247,6 +280,32 @@ class MerchantCategoryPreferenceIntegrationTest {
             .awaitSingle()
         return id
     }
+
+    private suspend fun insertSemanticMerchant(categoryId: UUID?, embedding: List<Float>): UUID {
+        val id = UUID.randomUUID()
+        val vectorString = "[${embedding.joinToString(",")}]"
+        databaseClient.sql(
+            """
+            INSERT INTO merchants (id, name, canonical, category_id, embedding)
+            VALUES (:id, :name, :canonical, :categoryId, :embedding::vector)
+            """.trimIndent()
+        )
+            .bind("id", id)
+            .bind("name", "Semantic Merchant $id")
+            .bind("canonical", "semanticmerchant${id.toString().replace("-", "")}")
+            .let { spec ->
+                categoryId?.let { spec.bind("categoryId", it) }
+                    ?: spec.bindNull("categoryId", UUID::class.java)
+            }
+            .bind("embedding", vectorString)
+            .fetch()
+            .rowsUpdated()
+            .awaitSingle()
+        return id
+    }
+
+    private fun vector(first: Float, second: Float): List<Float> =
+        listOf(first, second) + List(382) { 0.0f }
 
     private suspend fun insertTransaction(userId: UUID, merchantId: UUID, categoryId: UUID): Transaction {
         val transaction = Transaction(

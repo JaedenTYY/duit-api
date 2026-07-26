@@ -18,23 +18,24 @@ class MerchantService(
     fun canonicalise(name: String): String = canonicalizer.canonicalise(name)
 
     suspend fun findOrCreate(name: String): Merchant {
-        val canonical = canonicalise(name)
+        val validated = canonicalizer.validate(name)
+        val canonical = validated.canonical
         val existing = merchantRepository.findByCanonical(canonical)
         if (existing != null) return existing
 
         return try {
-            val categorisation = globalCategorisationService.categorise(name)
+            val categorisation = globalCategorisationService.categorise(validated.displayName)
             
             val merchant = merchantRepository.save(
                 Merchant(
-                    name = name.trim(),
+                    name = validated.displayName,
                     canonical = canonical,
                     categoryId = categorisation.categoryId.takeIf { categorisation.isAutomaticCategory() }
                 )
             )
             
             try {
-                val embedding = embeddingService.getEmbedding(name)
+                val embedding = embeddingService.getEmbedding(validated.displayName)
                 similarityRepository.updateMerchantEmbedding(merchant.id!!, embedding)
             } catch (e: Exception) {
                 // If embedding fails, just continue
