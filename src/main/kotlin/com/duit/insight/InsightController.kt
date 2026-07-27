@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
 import java.util.UUID
 
@@ -16,18 +17,27 @@ class InsightController(
     private val weeklyInsightGeneratorService: WeeklyInsightGeneratorService
 ) {
     @GetMapping
-    fun list(@AuthenticationPrincipal userId: UUID): Mono<ApiResponse<List<Insight>>> =
+    fun list(
+        @AuthenticationPrincipal userId: UUID,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<List<Insight>>> =
         weeklyInsightGeneratorService.list(userId)
             .collectList()
-            .map { it.toApiResponse() }
+            .map { it.toApiResponse(exchange) }
 
     @GetMapping("/latest")
-    fun latest(@AuthenticationPrincipal userId: UUID): Mono<ApiResponse<Insight>> =
+    fun latest(
+        @AuthenticationPrincipal userId: UUID,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<Insight>> =
         weeklyInsightGeneratorService.latest(userId)
-            .map { it.toApiResponse() }
+            .map { it.toApiResponse(exchange) }
 
     @PostMapping("/generate")
-    fun generate(@AuthenticationPrincipal userId: UUID): Mono<ApiResponse<Insight>> =
+    fun generate(
+        @AuthenticationPrincipal userId: UUID,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<Insight>> =
         weeklyInsightGeneratorService.generate(userId)
-            .map { it.toApiResponse() }
+            .map { it.toApiResponse(exchange) }
 }

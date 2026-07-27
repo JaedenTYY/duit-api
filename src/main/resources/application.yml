@@ -23,7 +23,8 @@ spring:
 
 jwt:
   secret: ${JWT_SECRET}
-  expiry-seconds: ${JWT_EXPIRY:86400}
+  expiry-seconds: ${JWT_EXPIRY}
+  allowed-clock-skew-seconds: ${JWT_ALLOWED_CLOCK_SKEW_SECONDS:30}
 
 ocr:
   provider: ${OCR_PROVIDER:google-vision}

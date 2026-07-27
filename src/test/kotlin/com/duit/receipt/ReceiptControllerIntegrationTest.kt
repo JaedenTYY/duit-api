@@ -1,6 +1,7 @@
 package com.duit.receipt
 
 import com.duit.auth.JwtService
+import com.duit.auth.ValidatedAccessToken
 import com.duit.category.CategoryRepository
 import com.duit.common.ErrorCode
 import com.duit.merchant.CategorisationResult
@@ -27,6 +28,7 @@ import org.springframework.test.context.TestPropertySource
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.math.BigDecimal
 import java.util.UUID
+import java.time.Instant
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureWebTestClient
@@ -69,8 +71,12 @@ class ReceiptControllerIntegrationTest {
 
     @BeforeEach
     fun setUp() {
-        every { jwtService.validateAndExtractUserId("valid-token") } returns userId
-        every { jwtService.extractJti("valid-token") } returns "receipt-integration-jti"
+        every { jwtService.validateAccessToken("valid-token") } returns ValidatedAccessToken(
+            userId = userId,
+            jti = "receipt-integration-jti",
+            issuedAt = Instant.parse("2026-07-27T00:00:00Z"),
+            expiresAt = Instant.parse("2026-07-28T00:00:00Z")
+        )
         coEvery { jwtService.isTokenBlocked("receipt-integration-jti") } returns false
 
         coEvery { receiptExtractionRepository.save(any()) } answers {

@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.server.ServerWebExchange
 import java.util.UUID
 
 @RestController
@@ -29,29 +30,32 @@ class MerchantController(
     @GetMapping("/search")
     suspend fun search(
         @AuthenticationPrincipal userId: UUID,
-        @RequestParam q: String
+        @RequestParam q: String,
+        exchange: ServerWebExchange
     ): ApiResponse<List<MerchantResponse>> =
-        merchantService.search(q).toApiResponse()
+        merchantService.search(q).toApiResponse(exchange)
 
     @GetMapping("/categorise")
     suspend fun categorise(
         @AuthenticationPrincipal userId: UUID,
-        @RequestParam name: String
+        @RequestParam name: String,
+        exchange: ServerWebExchange
     ): ApiResponse<CategorisationResult> =
-        resolutionService.resolveByMerchantName(userId, name).toApiResponse()
+        resolutionService.resolveByMerchantName(userId, name).toApiResponse(exchange)
 
     @PutMapping("/{merchantId}/category-preference")
     suspend fun saveCategoryPreference(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable merchantId: UUID,
-        @Valid @RequestBody request: UpsertMerchantCategoryPreferenceRequest
+        @Valid @RequestBody request: UpsertMerchantCategoryPreferenceRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<MerchantCategoryPreferenceResponse> =
         preferenceService.upsert(
             userId = userId,
             merchantId = merchantId,
             categoryId = request.categoryId,
             source = UserMerchantCategoryPreferenceSource.EXPLICIT_API
-        ).toResponse().toApiResponse()
+        ).toResponse().toApiResponse(exchange)
 
     @DeleteMapping("/{merchantId}/category-preference")
     @ResponseStatus(HttpStatus.NO_CONTENT)

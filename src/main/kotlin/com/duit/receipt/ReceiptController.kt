@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.*
 import kotlinx.coroutines.reactor.awaitSingle
 import java.util.UUID
 import org.springframework.core.io.buffer.DataBufferUtils
+import org.springframework.web.server.ServerWebExchange
 
 @RestController
 @RequestMapping("/receipt")
@@ -19,7 +20,8 @@ class ReceiptController(private val receiptService: ReceiptService) {
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun uploadReceipt(
         @AuthenticationPrincipal userId: UUID,
-        @RequestPart("file") file: FilePart
+        @RequestPart("file") file: FilePart,
+        exchange: ServerWebExchange
     ): ApiResponse<ReceiptExtractionResponse> {
         val dataBuffer = DataBufferUtils.join(file.content()).awaitSingle()
         val bytes = ByteArray(dataBuffer.readableByteCount())
@@ -27,13 +29,14 @@ class ReceiptController(private val receiptService: ReceiptService) {
         DataBufferUtils.release(dataBuffer)
 
         val contentType = file.headers().contentType?.toString() ?: "image/jpeg"
-        return receiptService.processReceipt(userId, bytes, contentType).toApiResponse()
+        return receiptService.processReceipt(userId, bytes, contentType).toApiResponse(exchange)
     }
 
     @PostMapping("/confirm")
     suspend fun confirmExtraction(
         @AuthenticationPrincipal userId: UUID,
-        @RequestBody request: ConfirmExtractionRequest
+        @RequestBody request: ConfirmExtractionRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<TransactionResponse> =
-        receiptService.confirmExtraction(userId, request).toApiResponse()
+        receiptService.confirmExtraction(userId, request).toApiResponse(exchange)
 }

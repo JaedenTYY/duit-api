@@ -2,6 +2,8 @@
 
 Production deployment to an Azure Ubuntu VM is documented in
 [`docs/AZURE_DEPLOYMENT.md`](docs/AZURE_DEPLOYMENT.md).
+JWT lifecycle, safe error handling, and request correlation are documented in
+[`docs/AUTHENTICATION_AND_REQUEST_CORRELATION.md`](docs/AUTHENTICATION_AND_REQUEST_CORRELATION.md).
 
 `duit-api` is the Kotlin Spring Boot WebFlux backend for Duit, an AI-assisted
 personal finance application for Southeast Asian users. It owns authentication,
@@ -81,7 +83,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant Error as Global Error Handler
 
-    Client->>Security: HTTP request with optional bearer token
+    Client->>Security: HTTP request with optional bearer token and X-Request-ID
     Security->>Controller: Authenticated principal or anonymous route
     Controller->>Service: Validate request DTO and call domain method
     Service->>Repo: Reactive query or write
@@ -89,13 +91,17 @@ sequenceDiagram
     DB-->>Repo: Row stream/result
     Repo-->>Service: Mono/Flux
     Service-->>Controller: Domain DTO
-    Controller-->>Client: ApiResponse success
+    Controller-->>Client: Correlated ApiResponse success
 
     alt Exception
         Controller->>Error: Exception propagated
-        Error-->>Client: ApiResponse error with ErrorCode enum
+        Error-->>Client: Correlated ApiResponse error with ErrorCode enum
     end
 ```
+
+Every handled request has one authoritative UUID request ID. A valid incoming
+`X-Request-ID` is preserved; absent or malformed values are replaced. The same
+ID is returned in the response header, response envelope, and completion log.
 
 ## Domain Modules
 

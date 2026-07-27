@@ -1,0 +1,180 @@
+package com.duit.auth
+
+import io.jsonwebtoken.ExpiredJwtException
+import io.jsonwebtoken.JwtException
+import io.jsonwebtoken.Jwts
+import io.jsonwebtoken.security.Keys
+import io.mockk.mockk
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.Date
+import java.util.UUID
+
+class JwtServiceTest {
+    private val fixedInstant = Instant.parse("2026-07-27T04:05:06Z")
+    private val userId = UUID.fromString("dca1e09e-6e45-4c95-a1fd-5bcaa2430f70")
+    private val signingSecret = "test-signing-material-".padEnd(48, 'x')
+    private val otherSigningSecret = "different-test-material-".padEnd(48, 'y')
+
+    @Test
+    fun `issuance uses one fixed clock value and configured non-default expiry`() {
+        val service = service(expirySeconds = 1_237)
+
+        val issued = service.issueAccessToken(userId)
+        val validated = service.validateAccessToken(issued.token)
+
+        assertEquals(fixedInstant, validated.issuedAt)
+        assertEquals(fixedInstant.plusSeconds(1_237), validated.expiresAt)
+        assertEquals(validated.expiresAt, issued.expiresAt)
+        assertEquals(userId, validated.userId)
+        assertEquals(issued.jti, validated.jti)
+        assertTrue(issued.jti.isNotBlank())
+    }
+
+    @Test
+    fun `invalid UUID subject is rejected`() {
+        val token = signedToken(subject = "not-a-uuid", jti = "valid-jti")
+
+        assertThrows(JwtException::class.java) {
+            service().validateAccessToken(token)
+        }
+    }
+
+    @Test
+    fun `missing JWT ID is rejected`() {
+        val token = signedToken(subject = userId.toString(), jti = null)
+
+        assertThrows(JwtException::class.java) {
+            service().validateAccessToken(token)
+        }
+    }
+
+    @Test
+    fun `missing issued-at claim is rejected`() {
+        val token = Jwts.builder()
+            .subject(userId.toString())
+            .id("missing-issued-at")
+            .expiration(Date.from(fixedInstant.plusSeconds(600)))
+            .signWith(Keys.hmacShaKeyFor(signingSecret.toByteArray()))
+            .compact()
+
+        assertThrows(JwtException::class.java) {
+            service().validateAccessToken(token)
+        }
+    }
+
+    @Test
+    fun `missing expiration claim is rejected`() {
+        val token = Jwts.builder()
+            .subject(userId.toString())
+            .id("missing-expiration")
+            .issuedAt(Date.from(fixedInstant))
+            .signWith(Keys.hmacShaKeyFor(signingSecret.toByteArray()))
+            .compact()
+
+        assertThrows(JwtException::class.java) {
+            service().validateAccessToken(token)
+        }
+    }
+
+    @Test
+    fun `expired token outside configured skew is rejected`() {
+        val token = signedToken(
+            subject = userId.toString(),
+            jti = "expired-token",
+            expiration = fixedInstant.minusSeconds(31)
+        )
+
+        assertThrows(ExpiredJwtException::class.java) {
+            service(allowedClockSkewSeconds = 30).validateAccessToken(token)
+        }
+    }
+
+    @Test
+    fun `invalid signature is rejected`() {
+        val otherKey = Keys.hmacShaKeyFor(otherSigningSecret.toByteArray())
+        val token = Jwts.builder()
+            .subject(userId.toString())
+            .id("different-signature")
+            .issuedAt(Date.from(fixedInstant))
+            .expiration(Date.from(fixedInstant.plusSeconds(600)))
+            .signWith(otherKey)
+            .compact()
+
+        assertThrows(JwtException::class.java) {
+            service().validateAccessToken(token)
+        }
+    }
+
+    @Test
+    fun `configured clock skew accepts only its explicit tolerance`() {
+        val withinSkew = signedToken(
+            subject = userId.toString(),
+            jti = "within-skew",
+            expiration = fixedInstant.minusSeconds(20)
+        )
+
+        val validated = service(allowedClockSkewSeconds = 30).validateAccessToken(withinSkew)
+
+        assertEquals("within-skew", validated.jti)
+        assertTrue(validated.expiresAt.isBefore(fixedInstant))
+    }
+
+    @Test
+    fun `invalid JWT configuration is rejected`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            JwtProperties(secret = signingSecret, expirySeconds = 0)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            JwtProperties(secret = "too-short", expirySeconds = 60)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            JwtProperties(
+                secret = signingSecret,
+                expirySeconds = 60,
+                allowedClockSkewSeconds = -1
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            JwtProperties(
+                secret = signingSecret,
+                expirySeconds = 60,
+                allowedClockSkewSeconds = 301
+            )
+        }
+    }
+
+    private fun service(
+        expirySeconds: Long = 600,
+        allowedClockSkewSeconds: Long = 0
+    ) = JwtService(
+        properties = JwtProperties(
+            secret = signingSecret,
+            expirySeconds = expirySeconds,
+            allowedClockSkewSeconds = allowedClockSkewSeconds
+        ),
+        clock = Clock.fixed(fixedInstant, ZoneOffset.UTC),
+        redisTemplate = mockk<ReactiveStringRedisTemplate>(relaxed = true)
+    )
+
+    private fun signedToken(
+        subject: String,
+        jti: String?,
+        expiration: Instant = fixedInstant.plusSeconds(600)
+    ): String {
+        val builder = Jwts.builder()
+            .subject(subject)
+            .issuedAt(Date.from(fixedInstant))
+            .expiration(Date.from(expiration))
+        if (jti != null) builder.id(jti)
+        return builder
+            .signWith(Keys.hmacShaKeyFor(signingSecret.toByteArray()))
+            .compact()
+    }
+}

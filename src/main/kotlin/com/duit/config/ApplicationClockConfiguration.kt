@@ -1,11 +1,11 @@
-package com.duit.insight
+package com.duit.config
 
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import java.time.Clock
 
 @Configuration
-class InsightConfig {
+class ApplicationClockConfiguration {
     @Bean
-    fun insightClock(): Clock = Clock.systemUTC()
+    fun applicationClock(): Clock = Clock.systemUTC()
 }

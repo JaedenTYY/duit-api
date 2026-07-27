@@ -5,12 +5,14 @@ import com.duit.user.UserRepository
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import java.time.Instant
+import java.time.Clock
+import java.time.Duration
 
 @Service
 class AuthService(
     private val userRepository: UserRepository,
-    private val jwtService: JwtService
+    private val jwtService: JwtService,
+    private val clock: Clock
 ) {
     private val passwordEncoder = BCryptPasswordEncoder(12)
 
@@ -28,13 +30,14 @@ class AuthService(
             )
         )
 
-        val token = jwtService.generateToken(user.id ?: error("User save failed — ID was null after insert"))
-        val expiresAt = Instant.now().plusSeconds(86400)
+        val issuedToken = jwtService.issueAccessToken(
+            user.id ?: error("User save failed — ID was null after insert")
+        )
 
         return AuthResponse(
-            token = token,
+            token = issuedToken.token,
             user = user.toResponse(),
-            expiresAt = expiresAt
+            expiresAt = issuedToken.expiresAt
         )
     }
 
@@ -50,22 +53,21 @@ class AuthService(
             throw InvalidCredentialsException("Invalid email or password")
         }
 
-        val token = jwtService.generateToken(user.id ?: error("User save failed — ID was null after insert"))
-        val expiresAt = Instant.now().plusSeconds(86400)
+        val issuedToken = jwtService.issueAccessToken(
+            user.id ?: error("User save failed — ID was null after insert")
+        )
 
         return AuthResponse(
-            token = token,
+            token = issuedToken.token,
             user = user.toResponse(),
-            expiresAt = expiresAt
+            expiresAt = issuedToken.expiresAt
         )
     }
 
-    suspend fun logout(token: String) {
-        val jti = jwtService.extractJti(token)
-        val expiry = jwtService.extractExpiry(token)
-        val ttlSeconds = expiry.epochSecond - Instant.now().epochSecond
+    suspend fun logout(token: ValidatedAccessToken) {
+        val ttlSeconds = Duration.between(clock.instant(), token.expiresAt).seconds
         if (ttlSeconds > 0) {
-            jwtService.blockToken(jti, ttlSeconds)
+            jwtService.blockToken(token.jti, ttlSeconds)
         }
     }
 

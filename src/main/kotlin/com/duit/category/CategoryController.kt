@@ -5,6 +5,7 @@ import com.duit.common.toApiResponse
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.server.ServerWebExchange
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import java.util.UUID
@@ -14,11 +15,11 @@ import java.util.UUID
 class CategoryController(private val categoryRepository: CategoryRepository) {
 
     @GetMapping
-    suspend fun listCategories(): ApiResponse<List<CategoryResponse>> =
+    suspend fun listCategories(exchange: ServerWebExchange): ApiResponse<List<CategoryResponse>> =
         categoryRepository.findAll()
             .map { it.toResponse() }
             .toList()
-            .toApiResponse()
+            .toApiResponse(exchange)
 }
 
 data class CategoryResponse(
