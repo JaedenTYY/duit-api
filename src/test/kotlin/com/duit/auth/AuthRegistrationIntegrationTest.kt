@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType
 import org.springframework.r2dbc.core.DatabaseClient
@@ -33,7 +32,6 @@ import java.util.UUID
 @Tag("database-integration")
 @Testcontainers
 @ActiveProfiles("test")
-@AutoConfigureWebTestClient(timeout = "90s")
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = [
@@ -67,10 +65,10 @@ class AuthRegistrationIntegrationTest {
         runBlocking {
             val results = coroutineScope {
                 listOf(
-                    async(Dispatchers.Default) {
+                    async(Dispatchers.IO) {
                         register("Concurrent.Person@Example.Test")
                     },
-                    async(Dispatchers.Default) {
+                    async(Dispatchers.IO) {
                         register(" concurrent.person@example.test ")
                     }
                 ).awaitAll()
