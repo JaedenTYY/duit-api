@@ -78,9 +78,13 @@ class JwtService(
             userId = userId,
             jti = jti,
             issuedAt = issuedAt,
-            expiresAt = expiresAt
+            expiresAt = expiresAt,
+            acceptedUntil = acceptanceHorizon(expiresAt)
         )
     }
+
+    private fun acceptanceHorizon(expiresAt: Instant): Instant =
+        expiresAt.plusSeconds(properties.allowedClockSkewSeconds)
 
     suspend fun blockToken(jti: String, ttlSeconds: Long) {
         if (ttlSeconds <= 0) return
@@ -103,5 +107,6 @@ data class ValidatedAccessToken(
     val userId: UUID,
     val jti: String,
     val issuedAt: Instant,
-    val expiresAt: Instant
+    val expiresAt: Instant,
+    val acceptedUntil: Instant
 )

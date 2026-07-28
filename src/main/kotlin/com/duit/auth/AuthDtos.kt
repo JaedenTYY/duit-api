@@ -1,5 +1,6 @@
 package com.duit.auth
 
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
@@ -11,6 +12,7 @@ import java.util.UUID
 data class RegisterRequest(
     @field:Email(message = "Must be a valid email address")
     @field:NotBlank(message = "Email is required")
+    @field:JsonDeserialize(converter = EmailNormalizationConverter::class)
     val email: String,
 
     @field:NotBlank(message = "Password is required")
@@ -25,6 +27,7 @@ data class RegisterRequest(
 data class LoginRequest(
     @field:Email(message = "Must be a valid email address")
     @field:NotBlank(message = "Email is required")
+    @field:JsonDeserialize(converter = EmailNormalizationConverter::class)
     val email: String,
 
     @field:NotBlank(message = "Password is required")

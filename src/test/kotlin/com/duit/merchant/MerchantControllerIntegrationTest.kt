@@ -49,7 +49,8 @@ class MerchantControllerIntegrationTest {
             userId = userId,
             jti = "merchant-validation-jti",
             issuedAt = Instant.parse("2026-07-27T00:00:00Z"),
-            expiresAt = Instant.parse("2026-07-28T00:00:00Z")
+            expiresAt = Instant.parse("2026-07-28T00:00:00Z"),
+            acceptedUntil = Instant.parse("2026-07-28T00:00:30Z")
         )
         coEvery { jwtService.isTokenBlocked("merchant-validation-jti") } returns false
     }

@@ -2,13 +2,27 @@ package com.duit.common
 
 import com.duit.auth.EmailAlreadyExistsException
 import com.duit.auth.InvalidCredentialsException
+import org.springframework.core.io.buffer.DataBufferLimitException
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.validation.FieldError
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.bind.support.WebExchangeBindException
+import org.springframework.web.method.annotation.HandlerMethodValidationException
+import org.springframework.web.reactive.resource.NoResourceFoundException
+import org.springframework.web.reactive.result.method.annotation.ResponseEntityExceptionHandler
+import org.springframework.web.server.MethodNotAllowedException
+import org.springframework.web.server.MissingRequestValueException
+import org.springframework.web.server.NotAcceptableStatusException
 import org.springframework.web.server.ServerWebExchange
+import org.springframework.web.server.ServerWebInputException
+import org.springframework.web.server.UnsupportedMediaTypeStatusException
+import reactor.core.publisher.Mono
 import java.time.Instant
 import java.util.UUID
 
@@ -51,6 +65,10 @@ enum class ErrorCode {
     ERR_VALIDATION_001,
     ERR_BAD_REQUEST_001,
     ERR_NOT_FOUND_404,
+    ERR_METHOD_NOT_ALLOWED_405,
+    ERR_NOT_ACCEPTABLE_406,
+    ERR_PAYLOAD_TOO_LARGE_413,
+    ERR_UNSUPPORTED_MEDIA_415,
     ERR_TX_001,
     ERR_RECEIPT_001,
     ERR_BILL_001,
@@ -76,7 +94,95 @@ enum class ErrorCode {
 }
 
 @RestControllerAdvice
-class GlobalExceptionHandler {
+class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
+
+    override fun handleWebExchangeBindException(
+        ex: WebExchangeBindException,
+        headers: HttpHeaders,
+        status: HttpStatusCode,
+        exchange: ServerWebExchange
+    ): Mono<ResponseEntity<Any>> {
+        val fields = ex.bindingResult.allErrors
+            .filterIsInstance<FieldError>()
+            .associate { it.field to (it.defaultMessage ?: "Invalid value") }
+        return frameworkResponse(
+            ex = ex,
+            headers = headers,
+            status = status,
+            exchange = exchange,
+            mapping = FrameworkError(
+                code = ErrorCode.ERR_VALIDATION_001,
+                message = "Request validation failed",
+                fields = fields
+            )
+        )
+    }
+
+    override fun handleHandlerMethodValidationException(
+        ex: HandlerMethodValidationException,
+        headers: HttpHeaders,
+        status: HttpStatusCode,
+        exchange: ServerWebExchange
+    ): Mono<ResponseEntity<Any>> {
+        val fields = ex.allValidationResults
+            .associate { result ->
+                val parameter = result.methodParameter.parameterName ?: "parameter"
+                val message = result.resolvableErrors.firstOrNull()?.defaultMessage
+                    ?: "Invalid value"
+                parameter to message
+            }
+        return frameworkResponse(
+            ex = ex,
+            headers = headers,
+            status = status,
+            exchange = exchange,
+            mapping = FrameworkError(
+                code = ErrorCode.ERR_VALIDATION_001,
+                message = "Request validation failed",
+                fields = fields
+            )
+        )
+    }
+
+    override fun handleExceptionInternal(
+        ex: Exception,
+        body: Any?,
+        headers: HttpHeaders?,
+        status: HttpStatusCode,
+        exchange: ServerWebExchange
+    ): Mono<ResponseEntity<Any>> {
+        if (exchange.response.isCommitted) {
+            return Mono.error(ex)
+        }
+        val effectiveStatus = if (ex.hasCause<DataBufferLimitException>()) {
+            HttpStatus.PAYLOAD_TOO_LARGE
+        } else {
+            status
+        }
+        return frameworkResponse(
+            ex = ex,
+            headers = headers,
+            status = effectiveStatus,
+            exchange = exchange,
+            mapping = frameworkError(ex, effectiveStatus)
+        )
+    }
+
+    @ExceptionHandler(DataBufferLimitException::class)
+    fun handlePayloadTooLarge(
+        ex: DataBufferLimitException,
+        exchange: ServerWebExchange
+    ): Mono<ResponseEntity<Any>> =
+        frameworkResponse(
+            ex = ex,
+            headers = null,
+            status = HttpStatus.PAYLOAD_TOO_LARGE,
+            exchange = exchange,
+            mapping = FrameworkError(
+                ErrorCode.ERR_PAYLOAD_TOO_LARGE_413,
+                "Request payload is too large"
+            )
+        )
 
     @ExceptionHandler(EmailAlreadyExistsException::class)
     @ResponseStatus(HttpStatus.CONFLICT)
@@ -91,20 +197,6 @@ class GlobalExceptionHandler {
         @Suppress("UNUSED_PARAMETER") ex: InvalidCredentialsException,
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_AUTH_001, "Invalid credentials")
-
-    @ExceptionHandler(WebExchangeBindException::class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    fun handleValidation(ex: WebExchangeBindException, exchange: ServerWebExchange): ApiError {
-        val fields = ex.bindingResult.allErrors
-            .filterIsInstance<FieldError>()
-            .associate { it.field to (it.defaultMessage ?: "Invalid value") }
-        return apiError(
-            exchange = exchange,
-            code = ErrorCode.ERR_VALIDATION_001,
-            message = "Request validation failed",
-            fields = fields
-        )
-    }
 
     @ExceptionHandler(IllegalArgumentException::class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
@@ -294,4 +386,86 @@ class GlobalExceptionHandler {
             )
         )
     }
+
+    private fun frameworkResponse(
+        ex: Exception,
+        headers: HttpHeaders?,
+        status: HttpStatusCode,
+        exchange: ServerWebExchange,
+        mapping: FrameworkError
+    ): Mono<ResponseEntity<Any>> {
+        if (status.is5xxServerError) {
+            exchange.attributes[RequestCorrelation.FAILURE_ATTRIBUTE] = ex
+        }
+        val responseHeaders = HttpHeaders()
+        headers?.let(responseHeaders::putAll)
+        responseHeaders.contentType = MediaType.APPLICATION_JSON
+        return Mono.just(
+            ResponseEntity(
+                apiError(
+                    exchange = exchange,
+                    code = mapping.code,
+                    message = mapping.message,
+                    fields = mapping.fields
+                ),
+                responseHeaders,
+                status
+            )
+        )
+    }
+
+    private fun frameworkError(ex: Exception, status: HttpStatusCode): FrameworkError =
+        when {
+            ex.hasCause<DataBufferLimitException>() || status.value() == 413 ->
+                FrameworkError(
+                    ErrorCode.ERR_PAYLOAD_TOO_LARGE_413,
+                    "Request payload is too large"
+                )
+            ex is MethodNotAllowedException || status.value() == 405 ->
+                FrameworkError(
+                    ErrorCode.ERR_METHOD_NOT_ALLOWED_405,
+                    "HTTP method is not allowed"
+                )
+            ex is NotAcceptableStatusException || status.value() == 406 ->
+                FrameworkError(
+                    ErrorCode.ERR_NOT_ACCEPTABLE_406,
+                    "Requested response format is not available"
+                )
+            ex is UnsupportedMediaTypeStatusException || status.value() == 415 ->
+                FrameworkError(
+                    ErrorCode.ERR_UNSUPPORTED_MEDIA_415,
+                    "Request media type is not supported"
+                )
+            ex is NoResourceFoundException || status.value() == 404 ->
+                FrameworkError(ErrorCode.ERR_NOT_FOUND_404, "Resource not found")
+            ex is MissingRequestValueException ->
+                FrameworkError(
+                    ErrorCode.ERR_BAD_REQUEST_001,
+                    "Required request value is missing"
+                )
+            ex is ServerWebInputException || status.value() == 400 ->
+                FrameworkError(
+                    ErrorCode.ERR_BAD_REQUEST_001,
+                    "Request body or parameter is invalid"
+                )
+            status.is4xxClientError ->
+                FrameworkError(
+                    ErrorCode.ERR_BAD_REQUEST_001,
+                    "Request could not be processed"
+                )
+            else ->
+                FrameworkError(
+                    ErrorCode.ERR_INTERNAL_500,
+                    "An unexpected error occurred"
+                )
+        }
+
+    private inline fun <reified T : Throwable> Throwable.hasCause(): Boolean =
+        generateSequence(this) { it.cause }.any { it is T }
 }
+
+private data class FrameworkError(
+    val code: ErrorCode,
+    val message: String,
+    val fields: Map<String, String>? = null
+)

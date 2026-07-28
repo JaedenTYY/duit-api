@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
@@ -29,13 +30,13 @@ class AuthServiceTest {
     fun `registration returns the exact expiry produced by JWT issuance`() = runBlocking {
         val savedUser = user()
         val issued = issuedToken()
-        coEvery { userRepository.existsByEmail("Person@Example.Test") } returns false
+        coEvery { userRepository.existsByEmail("person@example.test") } returns false
         coEvery { userRepository.save(any()) } returns savedUser
         every { jwtService.issueAccessToken(userId) } returns issued
 
         val response = service.register(
             RegisterRequest(
-                email = "Person@Example.Test",
+                email = " Person@Example.Test ",
                 password = testPassword,
                 fullName = "Test Person"
             )
@@ -43,7 +44,9 @@ class AuthServiceTest {
 
         assertEquals(issued.token, response.token)
         assertEquals(issued.expiresAt, response.expiresAt)
-        coVerify(exactly = 1) { userRepository.save(any()) }
+        coVerify(exactly = 1) {
+            userRepository.save(match { it.email == "person@example.test" })
+        }
     }
 
     @Test
@@ -55,7 +58,7 @@ class AuthServiceTest {
 
         val response = service.login(
             LoginRequest(
-                email = "Person@Example.Test",
+                email = " Person@Example.Test ",
                 password = testPassword
             )
         )
@@ -65,21 +68,69 @@ class AuthServiceTest {
     }
 
     @Test
-    fun `logout blocklist TTL uses the injected clock`() = runBlocking {
-        val validated = validatedToken(expiresAt = now.plusSeconds(600))
-        coEvery { jwtService.blockToken(any(), any()) } returns Unit
-
-        service.logout(validated)
-
-        coVerify(exactly = 1) { jwtService.blockToken(validated.jti, 600) }
-    }
+    fun `logout well before nominal expiry covers the complete acceptance horizon`() =
+        assertLogoutTtl(now, now.plusSeconds(600), now.plusSeconds(630), 630)
 
     @Test
-    fun `logout does not write non-positive TTL to Redis`() = runBlocking {
-        service.logout(validatedToken(expiresAt = now))
-        service.logout(validatedToken(expiresAt = now.minusSeconds(1)))
+    fun `logout one second before nominal expiry includes clock skew`() =
+        assertLogoutTtl(now, now.plusSeconds(1), now.plusSeconds(31), 31)
 
-        coVerify(exactly = 0) { jwtService.blockToken(any(), any()) }
+    @Test
+    fun `logout exactly at nominal expiry still covers the clock skew window`() =
+        assertLogoutTtl(now, now, now.plusSeconds(30), 30)
+
+    @Test
+    fun `logout after nominal expiry but within clock skew remains blocklisted`() =
+        assertLogoutTtl(now, now.minusSeconds(20), now.plusSeconds(10), 10)
+
+    @Test
+    fun `logout immediately before the final acceptance horizon rounds upward`() =
+        assertLogoutTtl(now, now.minusSeconds(29), now.plusNanos(1), 1)
+
+    @Test
+    fun `fractional positive logout lifetime rounds upward to cover validation`() =
+        assertLogoutTtl(now, now.plusMillis(200), now.plusMillis(1_200), 2)
+
+    @Test
+    fun `Redis TTL covers every instant at which validation may still succeed`() =
+        assertLogoutTtl(now, now.minusMillis(29_500), now.plusMillis(500), 1)
+
+    @Test
+    fun `logout does not write once the complete acceptance horizon has passed`() = runBlocking {
+        val localJwtService = mockk<JwtService>()
+        val localService = AuthService(
+            userRepository,
+            localJwtService,
+            Clock.fixed(now, ZoneOffset.UTC)
+        )
+
+        localService.logout(validatedToken(now.minusSeconds(30), now))
+        localService.logout(validatedToken(now.minusSeconds(31), now.minusSeconds(1)))
+
+        coVerify(exactly = 0) { localJwtService.blockToken(any(), any()) }
+    }
+
+    private fun assertLogoutTtl(
+        currentTime: Instant,
+        nominalExpiry: Instant,
+        acceptedUntil: Instant,
+        expectedTtl: Long
+    ) = runBlocking {
+        require(!Duration.between(currentTime, acceptedUntil).isNegative)
+        val localJwtService = mockk<JwtService>()
+        coEvery { localJwtService.blockToken(any(), any()) } returns Unit
+        val localService = AuthService(
+            userRepository,
+            localJwtService,
+            Clock.fixed(currentTime, ZoneOffset.UTC)
+        )
+        val validated = validatedToken(nominalExpiry, acceptedUntil)
+
+        localService.logout(validated)
+
+        coVerify(exactly = 1) {
+            localJwtService.blockToken(validated.jti, expectedTtl)
+        }
     }
 
     private fun user(passwordHash: String = "unused-hash") = User(
@@ -97,10 +148,11 @@ class AuthServiceTest {
         jti = "issued-jti"
     )
 
-    private fun validatedToken(expiresAt: Instant) = ValidatedAccessToken(
+    private fun validatedToken(expiresAt: Instant, acceptedUntil: Instant) = ValidatedAccessToken(
         userId = userId,
         jti = "validated-jti",
         issuedAt = now.minusSeconds(60),
-        expiresAt = expiresAt
+        expiresAt = expiresAt,
+        acceptedUntil = acceptedUntil
     )
 }

@@ -4,6 +4,7 @@ import com.duit.auth.EmailAlreadyExistsException
 import com.duit.auth.JwtService
 import com.duit.auth.ValidatedAccessToken
 import com.duit.common.ApiResponse
+import com.duit.common.ErrorCode
 import com.duit.common.RequestCorrelation
 import com.duit.common.toApiResponse
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -14,6 +15,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.verify
 import jakarta.validation.Valid
+import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -32,7 +34,9 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.reactive.server.EntityExchangeResult
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
@@ -43,7 +47,10 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 
 @ActiveProfiles("test")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = ["spring.codec.max-in-memory-size=1KB"]
+)
 @Import(RequestCorrelationTestController::class)
 @ExtendWith(OutputCaptureExtension::class)
 class AuthAndRequestCorrelationIntegrationTest {
@@ -137,6 +144,141 @@ class AuthAndRequestCorrelationIntegrationTest {
         assertTrue("SIMULATED_CREDENTIAL_MATERIAL" !in genericBody.toString())
         assertTrue("SELECT" !in genericBody.toString())
         assertTrue("/srv/duit/private" !in genericBody.toString())
+    }
+
+    @Test
+    fun `malformed JSON returns safe correlated bad request`() {
+        val result = webClient.post()
+            .uri("/auth/test-support/json")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("""{"value":""")
+            .exchange()
+            .expectStatus().isBadRequest
+            .expectBody()
+            .returnResult()
+
+        assertFrameworkError(
+            result,
+            ErrorCode.ERR_BAD_REQUEST_001.name,
+            "Request body or parameter is invalid"
+        )
+    }
+
+    @Test
+    fun `missing query parameter and invalid UUID return controlled correlated bad requests`() {
+        val missingParameter = webClient.get()
+            .uri("/auth/test-support/required")
+            .exchange()
+            .expectStatus().isBadRequest
+            .expectBody()
+            .returnResult()
+        val invalidUuid = webClient.get()
+            .uri("/auth/test-support/uuid/not-a-uuid")
+            .exchange()
+            .expectStatus().isBadRequest
+            .expectBody()
+            .returnResult()
+
+        assertFrameworkError(
+            missingParameter,
+            ErrorCode.ERR_BAD_REQUEST_001.name,
+            "Required request value is missing"
+        )
+        assertFrameworkError(
+            invalidUuid,
+            ErrorCode.ERR_BAD_REQUEST_001.name,
+            "Request body or parameter is invalid"
+        )
+    }
+
+    @Test
+    fun `handler method validation returns only controlled parameter details`() {
+        val result = webClient.get()
+            .uri("/auth/test-support/validated?limit=0")
+            .exchange()
+            .expectStatus().isBadRequest
+            .expectBody()
+            .returnResult()
+
+        assertFrameworkError(
+            result,
+            ErrorCode.ERR_VALIDATION_001.name,
+            "Request validation failed"
+        )
+        assertEquals("Limit must be positive", body(result).at("/error/fields/limit").asText())
+    }
+
+    @Test
+    fun `unsupported media method not allowed and not acceptable preserve their status and headers`() {
+        val unsupported = webClient.post()
+            .uri("/auth/test-support/json")
+            .contentType(MediaType.TEXT_PLAIN)
+            .bodyValue("not-json")
+            .exchange()
+            .expectStatus().isEqualTo(415)
+            .expectHeader().exists(HttpHeaders.ACCEPT)
+            .expectBody()
+            .returnResult()
+        val methodNotAllowed = webClient.put()
+            .uri("/auth/test-support/success")
+            .exchange()
+            .expectStatus().isEqualTo(405)
+            .expectHeader().value(HttpHeaders.ALLOW) { assertTrue(it.contains("GET")) }
+            .expectBody()
+            .returnResult()
+        val notAcceptable = webClient.get()
+            .uri("/auth/test-support/success")
+            .accept(MediaType.APPLICATION_XML)
+            .exchange()
+            .expectStatus().isEqualTo(406)
+            .expectBody()
+            .returnResult()
+
+        assertFrameworkError(
+            unsupported,
+            ErrorCode.ERR_UNSUPPORTED_MEDIA_415.name,
+            "Request media type is not supported"
+        )
+        assertFrameworkError(
+            methodNotAllowed,
+            ErrorCode.ERR_METHOD_NOT_ALLOWED_405.name,
+            "HTTP method is not allowed"
+        )
+        assertFrameworkError(
+            notAcceptable,
+            ErrorCode.ERR_NOT_ACCEPTABLE_406.name,
+            "Requested response format is not available"
+        )
+    }
+
+    @Test
+    fun `payload too large and unknown route use correlated standard envelopes`() {
+        val oversizedPayload = """{"value":"${"x".repeat(2_048)}"}"""
+        val payloadTooLarge = webClient.post()
+            .uri("/auth/test-support/json")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(oversizedPayload)
+            .exchange()
+            .expectStatus().isEqualTo(413)
+            .expectBody()
+            .returnResult()
+        val notFound = webClient.get()
+            .uri("/auth/test-support/route-does-not-exist")
+            .exchange()
+            .expectStatus().isNotFound
+            .expectBody()
+            .returnResult()
+
+        assertFrameworkError(
+            payloadTooLarge,
+            ErrorCode.ERR_PAYLOAD_TOO_LARGE_413.name,
+            "Request payload is too large"
+        )
+        assertFrameworkError(
+            notFound,
+            ErrorCode.ERR_NOT_FOUND_404.name,
+            "Resource not found"
+        )
     }
 
     @Test
@@ -281,6 +423,17 @@ class AuthAndRequestCorrelationIntegrationTest {
         if (expected != null) assertEquals(expected.toString(), headerId)
     }
 
+    private fun assertFrameworkError(
+        result: EntityExchangeResult<ByteArray>,
+        code: String,
+        message: String
+    ) {
+        assertCorrelation(result, "$.error.requestId")
+        assertEquals(MediaType.APPLICATION_JSON, result.responseHeaders.contentType)
+        assertEquals(code, body(result).at("/error/code").asText())
+        assertEquals(message, body(result).at("/error/message").asText())
+    }
+
     private fun responseRequestId(result: EntityExchangeResult<ByteArray>): String =
         requireNotNull(result.responseHeaders.getFirst(RequestCorrelation.HEADER_NAME))
 
@@ -299,7 +452,8 @@ class AuthAndRequestCorrelationIntegrationTest {
         userId = userId,
         jti = "valid-jti",
         issuedAt = Instant.parse("2026-07-27T00:00:00Z"),
-        expiresAt = Instant.parse("2026-07-28T00:00:00Z")
+        expiresAt = Instant.parse("2026-07-28T00:00:00Z"),
+        acceptedUntil = Instant.parse("2026-07-28T00:00:30Z")
     )
 }
 
@@ -318,6 +472,34 @@ class RequestCorrelationTestController {
         @Valid @RequestBody request: CorrelationValidationRequest,
         exchange: ServerWebExchange
     ): ApiResponse<String> = request.value.toApiResponse(exchange)
+
+    @PostMapping(
+        "/auth/test-support/json",
+        consumes = [MediaType.APPLICATION_JSON_VALUE],
+        produces = [MediaType.APPLICATION_JSON_VALUE]
+    )
+    fun json(
+        @RequestBody request: CorrelationValidationRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<String> = request.value.toApiResponse(exchange)
+
+    @GetMapping("/auth/test-support/required")
+    fun required(
+        @RequestParam value: String,
+        exchange: ServerWebExchange
+    ): ApiResponse<String> = value.toApiResponse(exchange)
+
+    @GetMapping("/auth/test-support/uuid/{id}")
+    fun uuid(
+        @PathVariable id: UUID,
+        exchange: ServerWebExchange
+    ): ApiResponse<String> = id.toString().toApiResponse(exchange)
+
+    @GetMapping("/auth/test-support/validated")
+    fun validated(
+        @RequestParam @Min(value = 1, message = "Limit must be positive") limit: Int,
+        exchange: ServerWebExchange
+    ): ApiResponse<Int> = limit.toApiResponse(exchange)
 
     @GetMapping("/auth/test-support/generic-error")
     fun genericError(): Nothing =

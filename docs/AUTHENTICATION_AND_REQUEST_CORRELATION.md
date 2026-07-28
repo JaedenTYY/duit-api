@@ -50,19 +50,47 @@ authentication details. The user ID, JTI, and expiry are not parsed separately.
 JWT parsing errors produce the same public 401 response and never expose whether
 the signature, expiry, or claim validation failed.
 
+`expiresAt` is the nominal signed expiration and is the only expiry returned to
+the frontend. The parser's final acceptance horizon is:
+
+```text
+acceptedUntil = expiresAt + allowedClockSkewSeconds
+```
+
+The skew is a validation tolerance for small server clock differences. It does
+not extend the browser session and is never added to `AuthResponse.expiresAt`.
+
 ## Logout and blocklisting
 
 Logout uses the already validated token. Its Redis blocklist TTL is calculated
-from the injected clock to the token's validated expiry. A token with no
-positive remaining lifetime is not written to Redis. Redis access remains
-reactive; no blocking call is added to the WebFlux request path.
+from the injected clock to `acceptedUntil`, rather than merely to the nominal
+expiration. Any positive fractional second is rounded upward so Redis keeps the
+JTI blocked through every instant at which validation can still succeed. Once
+the complete acceptance horizon has passed, no Redis entry is created. Redis
+access remains reactive; no blocking call is added to the WebFlux request path.
+
+## Email identity and duplicate registration
+
+All authentication email lookups use one normalization function:
+
+```text
+normalizedEmail = input.trim().lowercase(Locale.ROOT)
+```
+
+Registration uses the same normalized value for its friendly existence check
+and database insert; login uses it for lookup. Raw email input is not persisted.
+The database unique constraint remains authoritative under concurrent
+registration. Only PostgreSQL SQLSTATE `23505` for the users-email unique
+constraint becomes the controlled `ERR_AUTH_002` conflict. Other database
+failures remain internal errors and do not expose SQL, constraint names, or
+driver messages.
 
 ## Request ID lifecycle
 
 `RequestCorrelationWebFilter` runs before Spring Security and owns
 `X-Request-ID`.
 
-1. An incoming ID is accepted only if it is a canonical UUID.
+1. An incoming ID is accepted only if it is canonical 36-character UUID text.
 2. Missing, overlong, or malformed input is replaced with a generated UUID.
 3. The authoritative ID and request start time are stored in
    `ServerWebExchange` attributes and Reactor Context.
@@ -75,6 +103,11 @@ MDC is used only while emitting a completion record. It is not the source of
 truth, which avoids ThreadLocal cross-request leakage in reactive execution.
 `X-Request-ID` is accepted and exposed by CORS, including normal preflight
 handling.
+
+Input is case-insensitive and output is normalized to lowercase. The nil UUID
+is rejected. UUID versions are deliberately not restricted to versions 1–5, so
+canonical UUIDv7 correlation IDs are valid. Missing, malformed, non-canonical,
+or oversized values are replaced by a generated UUIDv4.
 
 Successful envelopes retain:
 
@@ -126,6 +159,27 @@ An unexpected error occurred
 
 Unexpected errors are logged server-side with their request ID and stack trace.
 Clients can give the reference ID to support without exposing internal details.
+
+Built-in WebFlux errors use the same `ApiError` envelope. Required framework
+headers, such as `Allow` and `Accept`, are preserved.
+
+| Exception or condition | Status | Public code | Public message |
+| --- | ---: | --- | --- |
+| Malformed body, invalid path/query conversion (`ServerWebInputException`) | 400 | `ERR_BAD_REQUEST_001` | Request body or parameter is invalid |
+| Missing required request value (`MissingRequestValueException`) | 400 | `ERR_BAD_REQUEST_001` | Required request value is missing |
+| Bean or handler-method validation | 400 | `ERR_VALIDATION_001` | Request validation failed |
+| Missing route/resource (`NoResourceFoundException`) | 404 | `ERR_NOT_FOUND_404` | Resource not found |
+| Unsupported HTTP method (`MethodNotAllowedException`) | 405 | `ERR_METHOD_NOT_ALLOWED_405` | HTTP method is not allowed |
+| No acceptable response representation (`NotAcceptableStatusException`) | 406 | `ERR_NOT_ACCEPTABLE_406` | Requested response format is not available |
+| Request exceeds the configured codec limit (`DataBufferLimitException`) | 413 | `ERR_PAYLOAD_TOO_LARGE_413` | Request payload is too large |
+| Unsupported request content type (`UnsupportedMediaTypeStatusException`) | 415 | `ERR_UNSUPPORTED_MEDIA_415` | Request media type is not supported |
+| Unexpected application failure | 500 | `ERR_INTERNAL_500` | An unexpected error occurred |
+
+If an error happens after the HTTP response is already committed, WebFlux
+cannot replace the partially written body with a new JSON envelope. The
+correlation filter still installs `X-Request-ID` before downstream handling,
+and the completion/error log retains the request ID. This is a transport
+limitation rather than a second public error format.
 
 ## Request-completion logging
 

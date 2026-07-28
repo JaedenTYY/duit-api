@@ -31,6 +31,7 @@ class JwtServiceTest {
 
         assertEquals(fixedInstant, validated.issuedAt)
         assertEquals(fixedInstant.plusSeconds(1_237), validated.expiresAt)
+        assertEquals(validated.expiresAt, validated.acceptedUntil)
         assertEquals(validated.expiresAt, issued.expiresAt)
         assertEquals(userId, validated.userId)
         assertEquals(issued.jti, validated.jti)
@@ -124,6 +125,7 @@ class JwtServiceTest {
 
         assertEquals("within-skew", validated.jti)
         assertTrue(validated.expiresAt.isBefore(fixedInstant))
+        assertEquals(validated.expiresAt.plusSeconds(30), validated.acceptedUntil)
     }
 
     @Test

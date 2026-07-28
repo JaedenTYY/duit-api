@@ -40,10 +40,18 @@ object RequestCorrelation {
         } catch (_: IllegalArgumentException) {
             return UUID.randomUUID()
         }
-        return if (parsed.toString().equals(rawValue, ignoreCase = true)) parsed else UUID.randomUUID()
+        return if (
+            parsed != NIL_UUID &&
+            parsed.toString().equals(rawValue, ignoreCase = true)
+        ) {
+            parsed
+        } else {
+            UUID.randomUUID()
+        }
     }
 
     private const val UUID_STRING_LENGTH = 36
+    private val NIL_UUID = UUID(0, 0)
 }
 
 @Component
