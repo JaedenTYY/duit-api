@@ -2,12 +2,11 @@ package com.duit.config
 
 import com.duit.auth.JwtService
 import kotlinx.coroutines.reactor.mono
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
 import org.springframework.core.env.Profiles
-import org.springframework.beans.factory.annotation.Value
-import org.springframework.http.HttpStatus
 import org.springframework.security.authentication.ReactiveAuthenticationManager
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity
@@ -27,6 +26,7 @@ import reactor.core.publisher.Mono
 @EnableWebFluxSecurity
 class SecurityConfig(
     private val jwtService: JwtService,
+    private val securityErrorWriter: SecurityErrorWriter,
     @Value("\${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}")
     corsAllowedOrigins: String,
     environment: Environment
@@ -60,13 +60,15 @@ class SecurityConfig(
                 }
                 exchanges
                     .pathMatchers("/actuator/health").permitAll()
+                    .pathMatchers("/admin/**").hasRole("ADMIN")
                     .anyExchange().authenticated()
             }
             .exceptionHandling { ex ->
                 ex.authenticationEntryPoint { exchange, _ ->
-                    Mono.fromRunnable {
-                        exchange.response.statusCode = HttpStatus.UNAUTHORIZED
-                    }
+                    securityErrorWriter.writeUnauthorized(exchange)
+                }
+                ex.accessDeniedHandler { exchange, _ ->
+                    securityErrorWriter.writeForbidden(exchange)
                 }
             }
             .addFilterAt(jwtAuthenticationFilter(), SecurityWebFiltersOrder.AUTHENTICATION)
@@ -75,13 +77,13 @@ class SecurityConfig(
 
     private fun jwtAuthenticationFilter(): AuthenticationWebFilter {
         val authManager = ReactiveAuthenticationManager { auth ->
-            Mono.just(
-                UsernamePasswordAuthenticationToken(
-                    auth.principal,
-                    null,
-                    listOf(SimpleGrantedAuthority("ROLE_USER"))
-                )
+            val authenticated = UsernamePasswordAuthenticationToken(
+                auth.principal,
+                auth.credentials,
+                listOf(SimpleGrantedAuthority("ROLE_USER"))
             )
+            authenticated.details = auth.details
+            Mono.just(authenticated)
         }
 
         val filter = AuthenticationWebFilter(authManager)
@@ -95,13 +97,20 @@ class SecurityConfig(
             if (authHeader != null && authHeader.startsWith("Bearer ")) {
                 val token = authHeader.removePrefix("Bearer ").trim()
                 try {
-                    val userId = jwtService.validateAndExtractUserId(token)
-                    val jti = jwtService.extractJti(token)
-                    
-                    mono { jwtService.isTokenBlocked(jti) }
+                    val validatedToken = jwtService.validateAccessToken(token)
+
+                    mono { jwtService.isTokenBlocked(validatedToken.jti) }
+                        .onErrorReturn(true)
                         .flatMap { blocked ->
                             if (blocked) Mono.empty()
-                            else Mono.just(UsernamePasswordAuthenticationToken(userId, token))
+                            else Mono.just(
+                                UsernamePasswordAuthenticationToken(
+                                    validatedToken.userId,
+                                    token
+                                ).apply {
+                                    details = validatedToken
+                                }
+                            )
                         }
                 } catch (e: Exception) {
                     Mono.empty()
@@ -117,7 +126,15 @@ class SecurityConfig(
         val config = CorsConfiguration().apply {
             allowedOrigins = allowedCorsOrigins
             allowedMethods = listOf("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
-            allowedHeaders = listOf("Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With")
+            allowedHeaders = listOf(
+                "Authorization",
+                "Content-Type",
+                "Accept",
+                "Origin",
+                "X-Requested-With",
+                "X-Request-ID"
+            )
+            exposedHeaders = listOf("X-Request-ID")
             allowCredentials = true
             maxAge = 3600
         }

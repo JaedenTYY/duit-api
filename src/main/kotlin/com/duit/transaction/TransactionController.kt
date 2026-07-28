@@ -6,6 +6,7 @@ import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.*
+import org.springframework.web.server.ServerWebExchange
 import java.time.Instant
 import java.util.UUID
 
@@ -18,32 +19,36 @@ class TransactionController(private val transactionService: TransactionService) 
         @AuthenticationPrincipal userId: UUID,
         @RequestParam(defaultValue = "20") limit: Int,
         @RequestParam(required = false) cursor: Instant?,
-        @RequestParam(required = false) cursorId: UUID?
+        @RequestParam(required = false) cursorId: UUID?,
+        exchange: ServerWebExchange
     ): ApiResponse<TransactionPageResponse> =
-        transactionService.getTransactions(userId, limit, cursor, cursorId).toApiResponse()
+        transactionService.getTransactions(userId, limit, cursor, cursorId).toApiResponse(exchange)
 
     @GetMapping("/{id}")
     suspend fun getTransaction(
         @AuthenticationPrincipal userId: UUID,
-        @PathVariable id: UUID
+        @PathVariable id: UUID,
+        exchange: ServerWebExchange
     ): ApiResponse<TransactionResponse> =
-        transactionService.getTransaction(userId, id).toApiResponse()
+        transactionService.getTransaction(userId, id).toApiResponse(exchange)
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun createTransaction(
         @AuthenticationPrincipal userId: UUID,
-        @Valid @RequestBody request: CreateTransactionRequest
+        @Valid @RequestBody request: CreateTransactionRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<TransactionResponse> =
-        transactionService.createTransaction(userId, request).toApiResponse()
+        transactionService.createTransaction(userId, request).toApiResponse(exchange)
 
     @PatchMapping("/{id}")
     suspend fun updateTransaction(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @Valid @RequestBody request: UpdateTransactionRequest
+        @Valid @RequestBody request: UpdateTransactionRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<TransactionResponse> =
-        transactionService.updateTransaction(userId, id, request).toApiResponse()
+        transactionService.updateTransaction(userId, id, request).toApiResponse(exchange)
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -56,7 +61,8 @@ class TransactionController(private val transactionService: TransactionService) 
     suspend fun getMonthlySummary(
         @AuthenticationPrincipal userId: UUID,
         @RequestParam year: Int,
-        @RequestParam month: Int
+        @RequestParam month: Int,
+        exchange: ServerWebExchange
     ): ApiResponse<MonthlySummaryResponse> =
-        transactionService.getMonthlySummary(userId, year, month).toApiResponse()
+        transactionService.getMonthlySummary(userId, year, month).toApiResponse(exchange)
 }

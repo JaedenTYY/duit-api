@@ -155,7 +155,8 @@ Set at minimum:
 DATABASE_USER=duit
 DATABASE_PASSWORD=GENERATED_DATABASE_PASSWORD
 JWT_SECRET=GENERATED_JWT_SECRET
-JWT_EXPIRY=86400
+JWT_EXPIRY=3600
+JWT_ALLOWED_CLOCK_SKEW_SECONDS=30
 CORS_ALLOWED_ORIGINS=https://YOUR_APP.azurestaticapps.net
 OCR_PROVIDER=google-vision
 AI_PROVIDER=gemini
@@ -166,6 +167,11 @@ Populate only the API keys for providers you actually enable. Keep
 `GMAIL_PROVIDER=mock` unless Gmail OAuth is configured. If enabled, set the
 client ID, client secret, exact API callback URL, frontend URL, and a separate
 token-encryption key.
+
+`JWT_EXPIRY` is the access-token lifetime in seconds and must be positive.
+`JWT_ALLOWED_CLOCK_SKEW_SECONDS` controls validation tolerance and must be
+between 0 and 300. The API fails at startup if the JWT secret is shorter than
+32 UTF-8 bytes or these values are invalid.
 
 ### Google service account
 

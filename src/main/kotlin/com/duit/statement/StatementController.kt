@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestPart
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
 import java.util.UUID
 
@@ -29,7 +30,8 @@ class StatementController(
     @ResponseStatus(HttpStatus.CREATED)
     fun upload(
         @AuthenticationPrincipal userId: UUID,
-        @RequestPart("file") file: FilePart
+        @RequestPart("file") file: FilePart,
+        exchange: ServerWebExchange
     ): Mono<ApiResponse<StatementUploadResponse>> =
         DataBufferUtils.join(file.content(), StatementPdfValidator.MAX_PDF_BYTES + 1)
             .map { buffer ->
@@ -50,29 +52,32 @@ class StatementController(
             .onErrorMap(DataBufferLimitException::class.java) {
                 StatementValidationException("PDF must not exceed 10 MB")
             }
-            .map { it.toApiResponse() }
+            .map { it.toApiResponse(exchange) }
 
     @GetMapping("/{uploadId}")
     fun get(
         @AuthenticationPrincipal userId: UUID,
-        @PathVariable uploadId: UUID
+        @PathVariable uploadId: UUID,
+        exchange: ServerWebExchange
     ): Mono<ApiResponse<StatementUploadResponse>> =
-        statementService.get(userId, uploadId).map { it.toApiResponse() }
+        statementService.get(userId, uploadId).map { it.toApiResponse(exchange) }
 
     @GetMapping("/{uploadId}/rows")
     fun rows(
         @AuthenticationPrincipal userId: UUID,
-        @PathVariable uploadId: UUID
+        @PathVariable uploadId: UUID,
+        exchange: ServerWebExchange
     ): Mono<ApiResponse<List<StatementRowResponse>>> =
-        statementService.rows(userId, uploadId).map { it.toApiResponse() }
+        statementService.rows(userId, uploadId).map { it.toApiResponse(exchange) }
 
     @PostMapping("/{uploadId}/confirm")
     fun confirm(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable uploadId: UUID,
-        @RequestBody request: ConfirmStatementRequest
+        @RequestBody request: ConfirmStatementRequest,
+        exchange: ServerWebExchange
     ): Mono<ApiResponse<StatementImportResponse>> =
-        importService.confirm(userId, uploadId, request).map { it.toApiResponse() }
+        importService.confirm(userId, uploadId, request).map { it.toApiResponse(exchange) }
 
     @DeleteMapping("/{uploadId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

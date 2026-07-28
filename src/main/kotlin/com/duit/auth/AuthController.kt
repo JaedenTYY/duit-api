@@ -4,38 +4,38 @@ import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
-import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.security.core.Authentication
+import org.springframework.web.server.ServerWebExchange
 import org.springframework.web.bind.annotation.*
-import java.util.UUID
 
 @RestController
 @RequestMapping("/auth")  // Vite proxy strips /api prefix → backend sees /auth/**
 class AuthController(private val authService: AuthService) {
-    private val logger = org.slf4j.LoggerFactory.getLogger(AuthController::class.java)
-
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun register(
-        @Valid @RequestBody request: RegisterRequest
+        @Valid @RequestBody request: RegisterRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<AuthResponse> {
-        logger.info("Received registration request for: {}", request.email)
-        return authService.register(request).toApiResponse()
+        return authService.register(request).toApiResponse(exchange)
     }
 
     @PostMapping("/login")
     suspend fun login(
-        @Valid @RequestBody request: LoginRequest
+        @Valid @RequestBody request: LoginRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<AuthResponse> =
-        authService.login(request).toApiResponse()
+        authService.login(request).toApiResponse(exchange)
 
     @PostMapping("/logout")
     suspend fun logout(
-        @RequestHeader("Authorization") authHeader: String,
-        @AuthenticationPrincipal userId: UUID
+        authentication: Authentication,
+        exchange: ServerWebExchange
     ): ApiResponse<LogoutResponse> {
-        val token = authHeader.removePrefix("Bearer ").trim()
-        authService.logout(token)
-        return LogoutResponse(message = "Logged out successfully").toApiResponse()
+        val validatedToken = authentication.details as? ValidatedAccessToken
+            ?: throw IllegalStateException("Validated access token details are unavailable")
+        authService.logout(validatedToken)
+        return LogoutResponse(message = "Logged out successfully").toApiResponse(exchange)
     }
 }
 

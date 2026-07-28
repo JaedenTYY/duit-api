@@ -2,25 +2,38 @@ package com.duit.common
 
 import com.duit.auth.EmailAlreadyExistsException
 import com.duit.auth.InvalidCredentialsException
+import org.springframework.core.io.buffer.DataBufferLimitException
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
+import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.validation.FieldError
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.bind.support.WebExchangeBindException
+import org.springframework.web.method.annotation.HandlerMethodValidationException
+import org.springframework.web.reactive.resource.NoResourceFoundException
+import org.springframework.web.reactive.result.method.annotation.ResponseEntityExceptionHandler
+import org.springframework.web.server.MethodNotAllowedException
+import org.springframework.web.server.MissingRequestValueException
+import org.springframework.web.server.NotAcceptableStatusException
+import org.springframework.web.server.ServerWebExchange
+import org.springframework.web.server.ServerWebInputException
+import org.springframework.web.server.UnsupportedMediaTypeStatusException
+import reactor.core.publisher.Mono
 import java.time.Instant
 import java.util.UUID
 
-// ── Response envelope ────────────────────────────────────────────────────────
-
 data class ApiResponse<T>(
     val data: T,
-    val meta: ResponseMeta = ResponseMeta()
+    val meta: ResponseMeta
 )
 
 data class ResponseMeta(
-    val timestamp: Instant = Instant.now(),
-    val requestId: UUID = UUID.randomUUID()
+    val timestamp: Instant,
+    val requestId: UUID
 )
 
 data class ApiError(
@@ -30,18 +43,32 @@ data class ApiError(
 data class ErrorDetail(
     val code: ErrorCode,
     val message: String,
-    val requestId: UUID = UUID.randomUUID(),
-    val fields: Map<String, String>? = null  // For validation errors
+    val requestId: UUID,
+    val fields: Map<String, String>? = null
 )
 
-fun <T> T.toApiResponse() = ApiResponse(data = this)
+fun <T> T.toApiResponse(exchange: ServerWebExchange): ApiResponse<T> {
+    val context = RequestCorrelation.context(exchange)
+    return ApiResponse(
+        data = this,
+        meta = ResponseMeta(
+            timestamp = context.startedAt,
+            requestId = context.requestId
+        )
+    )
+}
 
 enum class ErrorCode {
     ERR_AUTH_001,
     ERR_AUTH_002,
+    ERR_AUTH_003,
     ERR_VALIDATION_001,
     ERR_BAD_REQUEST_001,
     ERR_NOT_FOUND_404,
+    ERR_METHOD_NOT_ALLOWED_405,
+    ERR_NOT_ACCEPTABLE_406,
+    ERR_PAYLOAD_TOO_LARGE_413,
+    ERR_UNSUPPORTED_MEDIA_415,
     ERR_TX_001,
     ERR_RECEIPT_001,
     ERR_BILL_001,
@@ -66,30 +93,24 @@ enum class ErrorCode {
     ERR_INTERNAL_500
 }
 
-// ── Global exception handler ─────────────────────────────────────────────────
-
 @RestControllerAdvice
-class GlobalExceptionHandler {
-    private val logger = org.slf4j.LoggerFactory.getLogger(GlobalExceptionHandler::class.java)
+class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
 
-    @ExceptionHandler(EmailAlreadyExistsException::class)
-    @ResponseStatus(HttpStatus.CONFLICT)
-    fun handleEmailExists(ex: EmailAlreadyExistsException) =
-        ex.toApiError(ErrorCode.ERR_AUTH_002, "Email already registered")
-
-    @ExceptionHandler(InvalidCredentialsException::class)
-    @ResponseStatus(HttpStatus.UNAUTHORIZED)
-    fun handleInvalidCredentials(ex: InvalidCredentialsException) =
-        ex.toApiError(ErrorCode.ERR_AUTH_001, "Invalid credentials")
-
-    @ExceptionHandler(WebExchangeBindException::class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    fun handleValidation(ex: WebExchangeBindException): ApiError {
+    override fun handleWebExchangeBindException(
+        ex: WebExchangeBindException,
+        headers: HttpHeaders,
+        status: HttpStatusCode,
+        exchange: ServerWebExchange
+    ): Mono<ResponseEntity<Any>> {
         val fields = ex.bindingResult.allErrors
             .filterIsInstance<FieldError>()
             .associate { it.field to (it.defaultMessage ?: "Invalid value") }
-        return ApiError(
-            error = ErrorDetail(
+        return frameworkResponse(
+            ex = ex,
+            headers = headers,
+            status = status,
+            exchange = exchange,
+            mapping = FrameworkError(
                 code = ErrorCode.ERR_VALIDATION_001,
                 message = "Request validation failed",
                 fields = fields
@@ -97,140 +118,354 @@ class GlobalExceptionHandler {
         )
     }
 
+    override fun handleHandlerMethodValidationException(
+        ex: HandlerMethodValidationException,
+        headers: HttpHeaders,
+        status: HttpStatusCode,
+        exchange: ServerWebExchange
+    ): Mono<ResponseEntity<Any>> {
+        val fields = ex.allValidationResults
+            .associate { result ->
+                val parameter = result.methodParameter.parameterName ?: "parameter"
+                val message = result.resolvableErrors.firstOrNull()?.defaultMessage
+                    ?: "Invalid value"
+                parameter to message
+            }
+        return frameworkResponse(
+            ex = ex,
+            headers = headers,
+            status = status,
+            exchange = exchange,
+            mapping = FrameworkError(
+                code = ErrorCode.ERR_VALIDATION_001,
+                message = "Request validation failed",
+                fields = fields
+            )
+        )
+    }
+
+    override fun handleExceptionInternal(
+        ex: Exception,
+        body: Any?,
+        headers: HttpHeaders?,
+        status: HttpStatusCode,
+        exchange: ServerWebExchange
+    ): Mono<ResponseEntity<Any>> {
+        if (exchange.response.isCommitted) {
+            return Mono.error(ex)
+        }
+        val effectiveStatus = if (ex.hasCause<DataBufferLimitException>()) {
+            HttpStatus.PAYLOAD_TOO_LARGE
+        } else {
+            status
+        }
+        return frameworkResponse(
+            ex = ex,
+            headers = headers,
+            status = effectiveStatus,
+            exchange = exchange,
+            mapping = frameworkError(ex, effectiveStatus)
+        )
+    }
+
+    @ExceptionHandler(DataBufferLimitException::class)
+    fun handlePayloadTooLarge(
+        ex: DataBufferLimitException,
+        exchange: ServerWebExchange
+    ): Mono<ResponseEntity<Any>> =
+        frameworkResponse(
+            ex = ex,
+            headers = null,
+            status = HttpStatus.PAYLOAD_TOO_LARGE,
+            exchange = exchange,
+            mapping = FrameworkError(
+                ErrorCode.ERR_PAYLOAD_TOO_LARGE_413,
+                "Request payload is too large"
+            )
+        )
+
+    @ExceptionHandler(EmailAlreadyExistsException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleEmailExists(
+        @Suppress("UNUSED_PARAMETER") ex: EmailAlreadyExistsException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_AUTH_002, "Email already registered")
+
+    @ExceptionHandler(InvalidCredentialsException::class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    fun handleInvalidCredentials(
+        @Suppress("UNUSED_PARAMETER") ex: InvalidCredentialsException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_AUTH_001, "Invalid credentials")
+
     @ExceptionHandler(IllegalArgumentException::class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
-    fun handleIllegalArgument(ex: IllegalArgumentException) =
-        ex.toApiError(ErrorCode.ERR_BAD_REQUEST_001, "Invalid request parameters")
+    fun handleIllegalArgument(
+        @Suppress("UNUSED_PARAMETER") ex: IllegalArgumentException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_BAD_REQUEST_001, "Invalid request parameters")
 
     @ExceptionHandler(com.duit.transaction.TransactionNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    fun handleTransactionNotFound(ex: com.duit.transaction.TransactionNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_NOT_FOUND_404, "Resource not found")
+    fun handleTransactionNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.transaction.TransactionNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_NOT_FOUND_404, "Resource not found")
 
     @ExceptionHandler(com.duit.transaction.InvalidTransactionException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
-    fun handleInvalidTransaction(ex: com.duit.transaction.InvalidTransactionException) =
-        ex.toApiError(ErrorCode.ERR_TX_001, "Invalid transaction data")
+    fun handleInvalidTransaction(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.transaction.InvalidTransactionException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_TX_001, "Invalid transaction data")
 
     @ExceptionHandler(com.duit.receipt.ReceiptProcessingException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
-    fun handleReceiptProcessing(ex: com.duit.receipt.ReceiptProcessingException) =
-        ex.toApiError(ErrorCode.ERR_RECEIPT_001, "Receipt processing failed")
+    fun handleReceiptProcessing(
+        ex: com.duit.receipt.ReceiptProcessingException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_RECEIPT_001,
+        ex.safePublicMessage ?: "Receipt processing failed"
+    )
 
     @ExceptionHandler(com.duit.bill.BillNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    fun handleBillNotFound(ex: com.duit.bill.BillNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_BILL_001, "Bill not found")
+    fun handleBillNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.BillNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_BILL_001, "Bill not found")
 
     @ExceptionHandler(com.duit.bill.GuestBillNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    fun handleGuestBillNotFound(ex: com.duit.bill.GuestBillNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_BILL_002, "Bill not found or unavailable")
+    fun handleGuestBillNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.GuestBillNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_BILL_002, "Bill not found or unavailable")
 
     @ExceptionHandler(com.duit.bill.BillExpiredException::class)
     @ResponseStatus(HttpStatus.GONE)
-    fun handleBillExpired(ex: com.duit.bill.BillExpiredException) =
-        ex.toApiError(ErrorCode.ERR_BILL_003, "Bill split has expired")
+    fun handleBillExpired(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.BillExpiredException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_BILL_003, "Bill split has expired")
 
     @ExceptionHandler(com.duit.bill.BillValidationException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
-    fun handleBillValidation(ex: com.duit.bill.BillValidationException) =
-        ex.toApiError(ErrorCode.ERR_BILL_004, "Invalid bill split request")
+    fun handleBillValidation(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.BillValidationException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_BILL_004, "Invalid bill split request")
 
     @ExceptionHandler(com.duit.bill.ParticipantNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    fun handleParticipantNotFound(ex: com.duit.bill.ParticipantNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_BILL_005, "Participant not found")
+    fun handleParticipantNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.ParticipantNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_BILL_005, "Participant not found")
 
     @ExceptionHandler(com.duit.bill.PaymentQrProfileNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    fun handlePaymentQrProfileNotFound(ex: com.duit.bill.PaymentQrProfileNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_BILL_006, "Payment QR profile not found")
+    fun handlePaymentQrProfileNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.PaymentQrProfileNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_BILL_006, "Payment QR profile not found")
 
     @ExceptionHandler(com.duit.insight.InsightNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    fun handleInsightNotFound(ex: com.duit.insight.InsightNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_INSIGHT_001, "Insight not found")
+    fun handleInsightNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.insight.InsightNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_INSIGHT_001, "Insight not found")
 
     @ExceptionHandler(com.duit.anomaly.AnomalyNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    fun handleAnomalyNotFound(ex: com.duit.anomaly.AnomalyNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_ANOMALY_001, "Anomaly alert not found")
+    fun handleAnomalyNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.anomaly.AnomalyNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_ANOMALY_001, "Anomaly alert not found")
 
     @ExceptionHandler(com.duit.anomaly.InvalidAnomalyResolutionException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
-    fun handleInvalidAnomalyResolution(ex: com.duit.anomaly.InvalidAnomalyResolutionException) =
-        ex.toApiError(ErrorCode.ERR_ANOMALY_002, "Invalid anomaly status")
+    fun handleInvalidAnomalyResolution(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.anomaly.InvalidAnomalyResolutionException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_ANOMALY_002, "Invalid anomaly status")
 
     @ExceptionHandler(com.duit.statement.StatementNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    fun handleStatementNotFound(ex: com.duit.statement.StatementNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_STMT_001, "Statement upload not found")
+    fun handleStatementNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.statement.StatementNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_STMT_001, "Statement upload not found")
 
     @ExceptionHandler(com.duit.statement.StatementValidationException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
-    fun handleStatementValidation(ex: com.duit.statement.StatementValidationException) =
-        ex.toApiError(ErrorCode.ERR_STMT_002, "Invalid bank statement")
+    fun handleStatementValidation(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.statement.StatementValidationException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_STMT_002, "Invalid bank statement")
 
     @ExceptionHandler(com.duit.statement.StatementConflictException::class)
     @ResponseStatus(HttpStatus.CONFLICT)
-    fun handleStatementConflict(ex: com.duit.statement.StatementConflictException) =
-        ex.toApiError(ErrorCode.ERR_STMT_003, "Statement cannot be changed")
+    fun handleStatementConflict(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.statement.StatementConflictException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_STMT_003, "Statement cannot be changed")
 
     @ExceptionHandler(com.duit.gmail.GmailConnectionException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
-    fun handleGmailConnection(ex: com.duit.gmail.GmailConnectionException) =
-        ex.toApiError(ErrorCode.ERR_GMAIL_001, "Gmail connection failed")
+    fun handleGmailConnection(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.gmail.GmailConnectionException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_GMAIL_001, "Gmail connection failed")
 
     @ExceptionHandler(com.duit.gmail.GmailExtractionNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    fun handleGmailExtractionNotFound(ex: com.duit.gmail.GmailExtractionNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_GMAIL_002, "eReceipt not found")
+    fun handleGmailExtractionNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.gmail.GmailExtractionNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_GMAIL_002, "eReceipt not found")
 
     @ExceptionHandler(com.duit.gmail.GmailExtractionConflictException::class)
     @ResponseStatus(HttpStatus.CONFLICT)
-    fun handleGmailExtractionConflict(ex: com.duit.gmail.GmailExtractionConflictException) =
-        ex.toApiError(ErrorCode.ERR_GMAIL_003, "eReceipt cannot be changed")
+    fun handleGmailExtractionConflict(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.gmail.GmailExtractionConflictException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_GMAIL_003, "eReceipt cannot be changed")
 
     @ExceptionHandler(com.duit.gmail.GmailValidationException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
-    fun handleGmailValidation(ex: com.duit.gmail.GmailValidationException) =
-        ex.toApiError(ErrorCode.ERR_GMAIL_004, "Invalid eReceipt")
+    fun handleGmailValidation(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.gmail.GmailValidationException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_GMAIL_004, "Invalid eReceipt")
 
     @ExceptionHandler(com.duit.merchant.MerchantNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
-    fun handleMerchantNotFound(ex: com.duit.merchant.MerchantNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_MERCHANT_001, "Merchant not found")
+    fun handleMerchantNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.merchant.MerchantNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_MERCHANT_001, "Merchant not found")
 
     @ExceptionHandler(com.duit.merchant.MerchantCategoryNotFoundException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
-    fun handleMerchantCategoryNotFound(ex: com.duit.merchant.MerchantCategoryNotFoundException) =
-        ex.toApiError(ErrorCode.ERR_MERCHANT_002, "Category not found")
+    fun handleMerchantCategoryNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.merchant.MerchantCategoryNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_MERCHANT_002, "Category not found")
 
     @ExceptionHandler(com.duit.merchant.InvalidMerchantNameException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
-    fun handleInvalidMerchantName(ex: com.duit.merchant.InvalidMerchantNameException) =
-        ex.toApiError(ErrorCode.ERR_MERCHANT_003, "Merchant name is invalid")
+    fun handleInvalidMerchantName(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.merchant.InvalidMerchantNameException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_MERCHANT_003, "Merchant name is invalid")
 
     @ExceptionHandler(Exception::class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
-    fun handleGeneric(ex: Exception): ApiError {
-        logger.error("Unexpected error occurred", ex)
-        return apiError(ErrorCode.ERR_INTERNAL_500, "An unexpected error occurred")
+    fun handleGeneric(ex: Exception, exchange: ServerWebExchange): ApiError {
+        exchange.attributes[RequestCorrelation.FAILURE_ATTRIBUTE] = ex
+        return apiError(exchange, ErrorCode.ERR_INTERNAL_500, "An unexpected error occurred")
     }
 
-    private fun Throwable.toApiError(code: ErrorCode, fallbackMessage: String): ApiError =
-        apiError(code, message ?: fallbackMessage)
-
     private fun apiError(
+        exchange: ServerWebExchange,
         code: ErrorCode,
         message: String,
         fields: Map<String, String>? = null
-    ): ApiError = ApiError(
-        error = ErrorDetail(
-            code = code,
-            message = message,
-            fields = fields
+    ): ApiError {
+        val context = RequestCorrelation.context(exchange)
+        return ApiError(
+            error = ErrorDetail(
+                code = code,
+                message = message,
+                requestId = context.requestId,
+                fields = fields
+            )
         )
-    )
+    }
+
+    private fun frameworkResponse(
+        ex: Exception,
+        headers: HttpHeaders?,
+        status: HttpStatusCode,
+        exchange: ServerWebExchange,
+        mapping: FrameworkError
+    ): Mono<ResponseEntity<Any>> {
+        if (status.is5xxServerError) {
+            exchange.attributes[RequestCorrelation.FAILURE_ATTRIBUTE] = ex
+        }
+        val responseHeaders = HttpHeaders()
+        headers?.let(responseHeaders::putAll)
+        responseHeaders.contentType = MediaType.APPLICATION_JSON
+        return Mono.just(
+            ResponseEntity(
+                apiError(
+                    exchange = exchange,
+                    code = mapping.code,
+                    message = mapping.message,
+                    fields = mapping.fields
+                ),
+                responseHeaders,
+                status
+            )
+        )
+    }
+
+    private fun frameworkError(ex: Exception, status: HttpStatusCode): FrameworkError =
+        when {
+            ex.hasCause<DataBufferLimitException>() || status.value() == 413 ->
+                FrameworkError(
+                    ErrorCode.ERR_PAYLOAD_TOO_LARGE_413,
+                    "Request payload is too large"
+                )
+            ex is MethodNotAllowedException || status.value() == 405 ->
+                FrameworkError(
+                    ErrorCode.ERR_METHOD_NOT_ALLOWED_405,
+                    "HTTP method is not allowed"
+                )
+            ex is NotAcceptableStatusException || status.value() == 406 ->
+                FrameworkError(
+                    ErrorCode.ERR_NOT_ACCEPTABLE_406,
+                    "Requested response format is not available"
+                )
+            ex is UnsupportedMediaTypeStatusException || status.value() == 415 ->
+                FrameworkError(
+                    ErrorCode.ERR_UNSUPPORTED_MEDIA_415,
+                    "Request media type is not supported"
+                )
+            ex is NoResourceFoundException || status.value() == 404 ->
+                FrameworkError(ErrorCode.ERR_NOT_FOUND_404, "Resource not found")
+            ex is MissingRequestValueException ->
+                FrameworkError(
+                    ErrorCode.ERR_BAD_REQUEST_001,
+                    "Required request value is missing"
+                )
+            ex is ServerWebInputException || status.value() == 400 ->
+                FrameworkError(
+                    ErrorCode.ERR_BAD_REQUEST_001,
+                    "Request body or parameter is invalid"
+                )
+            status.is4xxClientError ->
+                FrameworkError(
+                    ErrorCode.ERR_BAD_REQUEST_001,
+                    "Request could not be processed"
+                )
+            else ->
+                FrameworkError(
+                    ErrorCode.ERR_INTERNAL_500,
+                    "An unexpected error occurred"
+                )
+        }
+
+    private inline fun <reified T : Throwable> Throwable.hasCause(): Boolean =
+        generateSequence(this) { it.cause }.any { it is T }
 }
+
+private data class FrameworkError(
+    val code: ErrorCode,
+    val message: String,
+    val fields: Map<String, String>? = null
+)

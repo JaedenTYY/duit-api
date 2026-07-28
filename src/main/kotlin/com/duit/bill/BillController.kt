@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestPart
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.server.ServerWebExchange
 import java.util.UUID
 
 @RestController
@@ -28,39 +29,44 @@ class BillController(private val billSplitService: BillSplitService) {
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun createFromReceipt(
         @AuthenticationPrincipal userId: UUID,
-        @RequestPart("file") file: FilePart
+        @RequestPart("file") file: FilePart,
+        exchange: ServerWebExchange
     ): ApiResponse<BillResponse> =
-        billSplitService.createFromReceipt(userId, file).toApiResponse()
+        billSplitService.createFromReceipt(userId, file).toApiResponse(exchange)
 
     @GetMapping("/{id}")
     suspend fun getBill(
         @AuthenticationPrincipal userId: UUID,
-        @PathVariable id: UUID
+        @PathVariable id: UUID,
+        exchange: ServerWebExchange
     ): ApiResponse<BillResponse> =
-        billSplitService.getOwnerBill(userId, id).toApiResponse()
+        billSplitService.getOwnerBill(userId, id).toApiResponse(exchange)
 
     @GetMapping("/{id}/participants")
     suspend fun getParticipants(
         @AuthenticationPrincipal userId: UUID,
-        @PathVariable id: UUID
+        @PathVariable id: UUID,
+        exchange: ServerWebExchange
     ): ApiResponse<List<BillParticipantResponse>> =
-        billSplitService.getParticipants(userId, id).toApiResponse()
+        billSplitService.getParticipants(userId, id).toApiResponse(exchange)
 
     @PostMapping("/{id}/mark-paid")
     suspend fun markPaid(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @RequestBody request: MarkPaidRequest
+        @RequestBody request: MarkPaidRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<BillParticipantResponse> =
-        billSplitService.markPaid(userId, id, request).toApiResponse()
+        billSplitService.markPaid(userId, id, request).toApiResponse(exchange)
 
     @PatchMapping("/{id}/payment-qr-profile")
     suspend fun setPaymentQrProfile(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @RequestBody request: BillPaymentQrProfileRequest
+        @RequestBody request: BillPaymentQrProfileRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<BillResponse> =
-        billSplitService.setPaymentQrProfile(userId, id, request).toApiResponse()
+        billSplitService.setPaymentQrProfile(userId, id, request).toApiResponse(exchange)
 }
 
 @RestController
@@ -69,31 +75,35 @@ class GuestBillController(private val billSplitService: BillSplitService) {
 
     @GetMapping("/{shareToken}")
     suspend fun getGuestBill(
-        @PathVariable shareToken: String
+        @PathVariable shareToken: String,
+        exchange: ServerWebExchange
     ): ApiResponse<GuestBillResponse> =
-        billSplitService.getGuestBill(shareToken).toApiResponse()
+        billSplitService.getGuestBill(shareToken).toApiResponse(exchange)
 
     @PostMapping("/{shareToken}/join")
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun join(
         @PathVariable shareToken: String,
-        @Valid @RequestBody request: JoinBillRequest
+        @Valid @RequestBody request: JoinBillRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<JoinBillResponse> =
-        billSplitService.joinGuestBill(shareToken, request).toApiResponse()
+        billSplitService.joinGuestBill(shareToken, request).toApiResponse(exchange)
 
     @PostMapping("/{shareToken}/items")
     suspend fun selectItems(
         @PathVariable shareToken: String,
-        @Valid @RequestBody request: SelectBillItemsRequest
+        @Valid @RequestBody request: SelectBillItemsRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<GuestBillSummaryResponse> =
-        billSplitService.selectGuestItems(shareToken, request).toApiResponse()
+        billSplitService.selectGuestItems(shareToken, request).toApiResponse(exchange)
 
     @GetMapping("/{shareToken}/summary")
     suspend fun summary(
         @PathVariable shareToken: String,
-        @RequestHeader("X-Participant-Token") participantToken: String
+        @RequestHeader("X-Participant-Token") participantToken: String,
+        exchange: ServerWebExchange
     ): ApiResponse<GuestBillSummaryResponse> =
-        billSplitService.getGuestSummary(shareToken, participantToken).toApiResponse()
+        billSplitService.getGuestSummary(shareToken, participantToken).toApiResponse(exchange)
 }
 
 @RestController
@@ -102,25 +112,28 @@ class PaymentQrProfileController(private val paymentQrProfileService: PaymentQrP
 
     @GetMapping
     suspend fun listProfiles(
-        @AuthenticationPrincipal userId: UUID
+        @AuthenticationPrincipal userId: UUID,
+        exchange: ServerWebExchange
     ): ApiResponse<List<PaymentQrProfileResponse>> =
-        paymentQrProfileService.listProfiles(userId).toList().toApiResponse()
+        paymentQrProfileService.listProfiles(userId).toList().toApiResponse(exchange)
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun createProfile(
         @AuthenticationPrincipal userId: UUID,
-        @Valid @RequestBody request: CreatePaymentQrProfileRequest
+        @Valid @RequestBody request: CreatePaymentQrProfileRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<PaymentQrProfileResponse> =
-        paymentQrProfileService.createProfile(userId, request).toApiResponse()
+        paymentQrProfileService.createProfile(userId, request).toApiResponse(exchange)
 
     @PatchMapping("/{id}")
     suspend fun updateProfile(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @Valid @RequestBody request: UpdatePaymentQrProfileRequest
+        @Valid @RequestBody request: UpdatePaymentQrProfileRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<PaymentQrProfileResponse> =
-        paymentQrProfileService.updateProfile(userId, id, request).toApiResponse()
+        paymentQrProfileService.updateProfile(userId, id, request).toApiResponse(exchange)
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

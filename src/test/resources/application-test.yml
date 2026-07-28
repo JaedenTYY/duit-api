@@ -8,6 +8,8 @@ spring:
 
 jwt:
   secret: test-secret-key-that-is-long-enough-for-hmac-sha-signing
+  expiry-seconds: 3600
+  allowed-clock-skew-seconds: 0
 
 anthropic:
   api-key: test-anthropic-key

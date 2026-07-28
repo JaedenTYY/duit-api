@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.server.ServerWebExchange
 import java.util.UUID
 
 @RestController
@@ -18,26 +19,34 @@ class AnomalyController(
     private val anomalyDetectionService: AnomalyDetectionService
 ) {
     @GetMapping
-    suspend fun list(@AuthenticationPrincipal userId: UUID): ApiResponse<List<AnomalyAlertResponse>> =
-        anomalyDetectionService.list(userId).toApiResponse()
+    suspend fun list(
+        @AuthenticationPrincipal userId: UUID,
+        exchange: ServerWebExchange
+    ): ApiResponse<List<AnomalyAlertResponse>> =
+        anomalyDetectionService.list(userId).toApiResponse(exchange)
 
     @GetMapping("/latest")
-    suspend fun latest(@AuthenticationPrincipal userId: UUID): ApiResponse<AnomalyAlertResponse> =
-        anomalyDetectionService.latest(userId).toApiResponse()
+    suspend fun latest(
+        @AuthenticationPrincipal userId: UUID,
+        exchange: ServerWebExchange
+    ): ApiResponse<AnomalyAlertResponse> =
+        anomalyDetectionService.latest(userId).toApiResponse(exchange)
 
     @PostMapping("/{id}/resolve")
     suspend fun resolve(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @RequestBody request: ResolveAnomalyRequest
+        @RequestBody request: ResolveAnomalyRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<AnomalyAlertResponse> =
-        anomalyDetectionService.resolve(userId, id, request).toApiResponse()
+        anomalyDetectionService.resolve(userId, id, request).toApiResponse(exchange)
 
     @PatchMapping("/{id}/resolve")
     suspend fun resolveWithPatch(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @RequestBody request: ResolveAnomalyRequest
+        @RequestBody request: ResolveAnomalyRequest,
+        exchange: ServerWebExchange
     ): ApiResponse<AnomalyAlertResponse> =
-        anomalyDetectionService.resolve(userId, id, request).toApiResponse()
+        anomalyDetectionService.resolve(userId, id, request).toApiResponse(exchange)
 }

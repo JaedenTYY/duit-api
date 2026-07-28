@@ -1,6 +1,7 @@
 package com.duit.merchant
 
 import com.duit.auth.JwtService
+import com.duit.auth.ValidatedAccessToken
 import com.duit.common.ErrorCode
 import com.ninjasquad.springmockk.MockkBean
 import io.mockk.coEvery
@@ -16,6 +17,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.util.UUID
+import java.time.Instant
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureWebTestClient
@@ -43,8 +45,13 @@ class MerchantControllerIntegrationTest {
 
     @BeforeEach
     fun setUp() {
-        every { jwtService.validateAndExtractUserId("valid-token") } returns userId
-        every { jwtService.extractJti("valid-token") } returns "merchant-validation-jti"
+        every { jwtService.validateAccessToken("valid-token") } returns ValidatedAccessToken(
+            userId = userId,
+            jti = "merchant-validation-jti",
+            issuedAt = Instant.parse("2026-07-27T00:00:00Z"),
+            expiresAt = Instant.parse("2026-07-28T00:00:00Z"),
+            acceptedUntil = Instant.parse("2026-07-28T00:00:30Z")
+        )
         coEvery { jwtService.isTokenBlocked("merchant-validation-jti") } returns false
     }
 

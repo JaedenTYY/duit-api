@@ -1,6 +1,7 @@
 package com.duit.config
 
 import com.duit.auth.JwtService
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.mockk.mockk
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatIllegalArgumentException
@@ -15,6 +16,7 @@ class SecurityConfigTest {
     fun `configured CORS origins are trimmed deduplicated and applied exactly`() {
         val securityConfig = SecurityConfig(
             jwtService = mockk<JwtService>(),
+            securityErrorWriter = SecurityErrorWriter(mockk<ObjectMapper>()),
             corsAllowedOrigins = " https://one.example ,https://two.example, ,https://one.example ",
             environment = MockEnvironment().withProperty("spring.profiles.active", "prod")
         )
@@ -37,6 +39,8 @@ class SecurityConfigTest {
             "OPTIONS"
         )
         assertThat(cors.allowedHeaders).contains("Authorization")
+        assertThat(cors.allowedHeaders).contains("X-Request-ID")
+        assertThat(cors.exposedHeaders).contains("X-Request-ID")
         assertThat(cors.allowCredentials).isTrue()
     }
 

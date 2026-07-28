@@ -2,44 +2,57 @@ package com.duit.auth
 
 import com.duit.user.User
 import com.duit.user.UserRepository
+import io.r2dbc.postgresql.api.PostgresqlException
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import java.time.Instant
+import java.time.Clock
+import java.time.Duration
 
 @Service
 class AuthService(
     private val userRepository: UserRepository,
-    private val jwtService: JwtService
+    private val jwtService: JwtService,
+    private val clock: Clock
 ) {
     private val passwordEncoder = BCryptPasswordEncoder(12)
 
     @Transactional
     suspend fun register(request: RegisterRequest): AuthResponse {
-        if (userRepository.existsByEmail(request.email)) {
+        val normalizedEmail = EmailAddress.normalize(request.email)
+        if (userRepository.existsByEmail(normalizedEmail)) {
             throw EmailAlreadyExistsException("An account with this email already exists")
         }
 
-        val user = userRepository.save(
-            User(
-                email = request.email.lowercase().trim(),
-                passwordHash = passwordEncoder.encode(request.password),
-                fullName = request.fullName.trim()
+        val user = try {
+            userRepository.save(
+                User(
+                    email = normalizedEmail,
+                    passwordHash = passwordEncoder.encode(request.password),
+                    fullName = request.fullName.trim()
+                )
             )
+        } catch (ex: RuntimeException) {
+            if (ex.isUsersEmailUniqueViolation()) {
+                throw EmailAlreadyExistsException("An account with this email already exists")
+            }
+            throw ex
+        }
+
+        val issuedToken = jwtService.issueAccessToken(
+            user.id ?: error("User save failed — ID was null after insert")
         )
 
-        val token = jwtService.generateToken(user.id ?: error("User save failed — ID was null after insert"))
-        val expiresAt = Instant.now().plusSeconds(86400)
-
         return AuthResponse(
-            token = token,
+            token = issuedToken.token,
             user = user.toResponse(),
-            expiresAt = expiresAt
+            expiresAt = issuedToken.expiresAt
         )
     }
 
     suspend fun login(request: LoginRequest): AuthResponse {
-        val user = userRepository.findByEmail(request.email.lowercase().trim())
+        val normalizedEmail = EmailAddress.normalize(request.email)
+        val user = userRepository.findByEmail(normalizedEmail)
             ?: throw InvalidCredentialsException("Invalid email or password")
 
         if (!user.isActive) {
@@ -50,23 +63,29 @@ class AuthService(
             throw InvalidCredentialsException("Invalid email or password")
         }
 
-        val token = jwtService.generateToken(user.id ?: error("User save failed — ID was null after insert"))
-        val expiresAt = Instant.now().plusSeconds(86400)
+        val issuedToken = jwtService.issueAccessToken(
+            user.id ?: error("User save failed — ID was null after insert")
+        )
 
         return AuthResponse(
-            token = token,
+            token = issuedToken.token,
             user = user.toResponse(),
-            expiresAt = expiresAt
+            expiresAt = issuedToken.expiresAt
         )
     }
 
-    suspend fun logout(token: String) {
-        val jti = jwtService.extractJti(token)
-        val expiry = jwtService.extractExpiry(token)
-        val ttlSeconds = expiry.epochSecond - Instant.now().epochSecond
+    suspend fun logout(token: ValidatedAccessToken) {
+        val ttlSeconds = ceilPositiveSeconds(
+            Duration.between(clock.instant(), token.acceptedUntil)
+        )
         if (ttlSeconds > 0) {
-            jwtService.blockToken(jti, ttlSeconds)
+            jwtService.blockToken(token.jti, ttlSeconds)
         }
+    }
+
+    private fun ceilPositiveSeconds(duration: Duration): Long {
+        if (duration.isZero || duration.isNegative) return 0
+        return duration.seconds + if (duration.nano > 0) 1 else 0
     }
 
     private fun User.toResponse() = UserResponse(
@@ -77,6 +96,17 @@ class AuthService(
         createdAt = createdAt
     )
 }
+
+private fun Throwable.isUsersEmailUniqueViolation(): Boolean =
+    generateSequence(this) { it.cause }
+        .filterIsInstance<PostgresqlException>()
+        .any { exception ->
+            exception.errorDetails.code == UNIQUE_VIOLATION_SQL_STATE &&
+                exception.errorDetails.constraintName.orElse(null) == USERS_EMAIL_CONSTRAINT
+        }
+
+private const val UNIQUE_VIOLATION_SQL_STATE = "23505"
+private const val USERS_EMAIL_CONSTRAINT = "users_email_key"
 
 class EmailAlreadyExistsException(message: String) : RuntimeException(message)
 class InvalidCredentialsException(message: String) : RuntimeException(message)

@@ -253,17 +253,25 @@ class ReceiptService(
 
     private fun validateReceiptImage(imageBytes: ByteArray, contentType: String) {
         if (imageBytes.isEmpty()) {
-            throw ReceiptProcessingException("Receipt image must not be empty")
+            throw ReceiptProcessingException(
+                message = "Receipt image must not be empty",
+                safePublicMessage = "Receipt image must not be empty"
+            )
         }
         if (imageBytes.size > maxImageBytes) {
-            throw ReceiptProcessingException("Receipt image must not exceed $maxImageBytes bytes")
+            val message = "Receipt image must not exceed $maxImageBytes bytes"
+            throw ReceiptProcessingException(message = message, safePublicMessage = message)
         }
         val normalizedContentType = contentType.substringBefore(';').trim().lowercase()
         if (normalizedContentType !in allowedContentTypeSet) {
-            throw ReceiptProcessingException("Unsupported receipt image type '$normalizedContentType'. Use JPEG, PNG, or WebP.")
+            val message =
+                "Unsupported receipt image type '$normalizedContentType'. Use JPEG, PNG, or WebP."
+            throw ReceiptProcessingException(message = message, safePublicMessage = message)
         }
         if (!hasSupportedImageSignature(imageBytes, normalizedContentType)) {
-            throw ReceiptProcessingException("Receipt image data is invalid. Retake the photo or export it as JPEG, PNG, or WebP.")
+            val message =
+                "Receipt image data is invalid. Retake the photo or export it as JPEG, PNG, or WebP."
+            throw ReceiptProcessingException(message = message, safePublicMessage = message)
         }
     }
 
@@ -296,4 +304,7 @@ class ReceiptService(
 
 }
 
-class ReceiptProcessingException(message: String) : RuntimeException(message)
+class ReceiptProcessingException(
+    message: String,
+    val safePublicMessage: String? = null
+) : RuntimeException(message)
