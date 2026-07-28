@@ -5,6 +5,7 @@ import com.duit.merchant.MerchantService
 import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.UserMerchantCategoryPreferenceService
 import com.duit.merchant.UserMerchantCategoryPreferenceSource
+import com.duit.merchant.SemanticCallMode
 import com.duit.merchant.userFacingMessage
 import com.duit.transaction.Transaction
 import com.duit.transaction.TransactionRepository
@@ -76,7 +77,11 @@ class ReceiptService(
         persistReceiptItems(extractionId, extractedData)
 
         val categorisation = extractedData.merchantName?.let {
-            categoryResolutionService.resolveByMerchantName(userId, it)
+            categoryResolutionService.resolveByMerchantName(
+                userId,
+                it,
+                SemanticCallMode.ENCLOSED_BY_EXPENSIVE_OPERATION
+            )
         }
 
         return ReceiptExtractionResponse(
@@ -102,9 +107,25 @@ class ReceiptService(
         }
 
         request.categoryId?.let { preferenceService.requireCategory(it) }
-        val merchant = request.merchantName?.let { merchantService.findOrCreate(it) }
+        val merchantLookup = request.merchantName?.let {
+            merchantService.findOrCreate(
+                userId,
+                it,
+                if (request.categoryId == null) {
+                    SemanticCallMode.INTERACTIVE
+                } else {
+                    SemanticCallMode.NO_PROVIDER_CALL
+                }
+            )
+        }
+        val merchant = merchantLookup?.merchant
         val categorisation = merchant?.takeIf { request.categoryId == null }?.let {
-            categoryResolutionService.resolveForMerchant(userId, it)
+            merchantLookup.semanticCategorisation
+                ?: categoryResolutionService.resolveForMerchant(
+                    userId,
+                    it,
+                    SemanticCallMode.INTERACTIVE
+                )
         }
         val merchantId = merchant?.id
         
@@ -219,7 +240,11 @@ class ReceiptService(
         persistReceiptItems(extractionId, extractedData)
 
         val categorisation = extractedData.merchantName?.let {
-            categoryResolutionService.resolveByMerchantName(userId, it)
+            categoryResolutionService.resolveByMerchantName(
+                userId,
+                it,
+                SemanticCallMode.ENCLOSED_BY_EXPENSIVE_OPERATION
+            )
         }
 
         return ReceiptExtractionResponse(
@@ -251,7 +276,7 @@ class ReceiptService(
         ).toList()
     }
 
-    private fun validateReceiptImage(imageBytes: ByteArray, contentType: String) {
+    fun validateReceiptImage(imageBytes: ByteArray, contentType: String) {
         if (imageBytes.isEmpty()) {
             throw ReceiptProcessingException(
                 message = "Receipt image must not be empty",

@@ -41,7 +41,11 @@ class MerchantController(
         @RequestParam name: String,
         exchange: ServerWebExchange
     ): ApiResponse<CategorisationResult> =
-        resolutionService.resolveByMerchantName(userId, name).toApiResponse(exchange)
+        resolutionService.resolveByMerchantName(
+            userId,
+            name,
+            SemanticCallMode.INTERACTIVE
+        ).toApiResponse(exchange)
 
     @PutMapping("/{merchantId}/category-preference")
     suspend fun saveCategoryPreference(

@@ -69,6 +69,116 @@ gemini:
 
 app:
   mock-ai: ${APP_MOCK_AI:false}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:false}
+    key-secret: ${RATE_LIMIT_KEY_SECRET:}
+    trusted-proxies: ${RATE_LIMIT_TRUSTED_PROXIES:}
+    redis-timeout: ${RATE_LIMIT_REDIS_TIMEOUT:500ms}
+    policies:
+      auth-login-ip:
+        capacity: ${RATE_LIMIT_LOGIN_IP_CAPACITY:10}
+        refill-tokens: ${RATE_LIMIT_LOGIN_IP_REFILL_TOKENS:10}
+        refill-period: ${RATE_LIMIT_LOGIN_IP_REFILL_PERIOD:15m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: IP
+      auth-login-identity:
+        capacity: ${RATE_LIMIT_LOGIN_IDENTITY_CAPACITY:5}
+        refill-tokens: ${RATE_LIMIT_LOGIN_IDENTITY_REFILL_TOKENS:5}
+        refill-period: ${RATE_LIMIT_LOGIN_IDENTITY_REFILL_PERIOD:15m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: EMAIL_AND_IP
+      auth-register-ip:
+        capacity: ${RATE_LIMIT_REGISTER_IP_CAPACITY:5}
+        refill-tokens: ${RATE_LIMIT_REGISTER_IP_REFILL_TOKENS:5}
+        refill-period: ${RATE_LIMIT_REGISTER_IP_REFILL_PERIOD:1h}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: IP
+      auth-register-identity:
+        capacity: ${RATE_LIMIT_REGISTER_IDENTITY_CAPACITY:3}
+        refill-tokens: ${RATE_LIMIT_REGISTER_IDENTITY_REFILL_TOKENS:3}
+        refill-period: ${RATE_LIMIT_REGISTER_IDENTITY_REFILL_PERIOD:1h}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: EMAIL_AND_IP
+      receipt-processing:
+        capacity: ${RATE_LIMIT_RECEIPT_CAPACITY:6}
+        refill-tokens: ${RATE_LIMIT_RECEIPT_REFILL_TOKENS:6}
+        refill-period: ${RATE_LIMIT_RECEIPT_REFILL_PERIOD:1h}
+        daily-quota: ${RATE_LIMIT_RECEIPT_DAILY_QUOTA:30}
+        concurrency-limit: ${RATE_LIMIT_RECEIPT_USER_CONCURRENCY:1}
+        global-concurrency-limit: ${RATE_LIMIT_RECEIPT_GLOBAL_CONCURRENCY:2}
+        concurrency-lease-duration: ${RATE_LIMIT_RECEIPT_LEASE:2m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
+      statement-processing:
+        capacity: ${RATE_LIMIT_STATEMENT_CAPACITY:4}
+        refill-tokens: ${RATE_LIMIT_STATEMENT_REFILL_TOKENS:4}
+        refill-period: ${RATE_LIMIT_STATEMENT_REFILL_PERIOD:1h}
+        daily-quota: ${RATE_LIMIT_STATEMENT_DAILY_QUOTA:10}
+        concurrency-limit: ${RATE_LIMIT_STATEMENT_USER_CONCURRENCY:1}
+        global-concurrency-limit: ${RATE_LIMIT_STATEMENT_GLOBAL_CONCURRENCY:1}
+        concurrency-lease-duration: ${RATE_LIMIT_STATEMENT_LEASE:5m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
+      insight-generation:
+        capacity: ${RATE_LIMIT_INSIGHT_CAPACITY:4}
+        refill-tokens: ${RATE_LIMIT_INSIGHT_REFILL_TOKENS:4}
+        refill-period: ${RATE_LIMIT_INSIGHT_REFILL_PERIOD:1h}
+        daily-quota: ${RATE_LIMIT_INSIGHT_DAILY_QUOTA:8}
+        concurrency-limit: ${RATE_LIMIT_INSIGHT_USER_CONCURRENCY:1}
+        global-concurrency-limit: ${RATE_LIMIT_INSIGHT_GLOBAL_CONCURRENCY:2}
+        concurrency-lease-duration: ${RATE_LIMIT_INSIGHT_LEASE:2m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
+      gmail-sync:
+        capacity: ${RATE_LIMIT_GMAIL_CAPACITY:1}
+        refill-tokens: ${RATE_LIMIT_GMAIL_REFILL_TOKENS:1}
+        refill-period: ${RATE_LIMIT_GMAIL_REFILL_PERIOD:5m}
+        daily-quota: ${RATE_LIMIT_GMAIL_DAILY_QUOTA:24}
+        concurrency-limit: ${RATE_LIMIT_GMAIL_USER_CONCURRENCY:1}
+        global-concurrency-limit: ${RATE_LIMIT_GMAIL_GLOBAL_CONCURRENCY:2}
+        concurrency-lease-duration: ${RATE_LIMIT_GMAIL_LEASE:5m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
+      merchant-semantic:
+        capacity: ${RATE_LIMIT_MERCHANT_CAPACITY:20}
+        refill-tokens: ${RATE_LIMIT_MERCHANT_REFILL_TOKENS:20}
+        refill-period: ${RATE_LIMIT_MERCHANT_REFILL_PERIOD:1h}
+        daily-quota: ${RATE_LIMIT_MERCHANT_DAILY_QUOTA:100}
+        concurrency-limit: ${RATE_LIMIT_MERCHANT_USER_CONCURRENCY:1}
+        global-concurrency-limit: ${RATE_LIMIT_MERCHANT_GLOBAL_CONCURRENCY:2}
+        concurrency-lease-duration: ${RATE_LIMIT_MERCHANT_LEASE:30s}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
+      guest-read-ip:
+        capacity: ${RATE_LIMIT_GUEST_READ_IP_CAPACITY:120}
+        refill-tokens: ${RATE_LIMIT_GUEST_READ_IP_REFILL_TOKENS:120}
+        refill-period: ${RATE_LIMIT_GUEST_READ_IP_REFILL_PERIOD:1m}
+        failure-mode: FAIL_OPEN
+        identity-strategy: IP
+      guest-read-token-ip:
+        capacity: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_CAPACITY:60}
+        refill-tokens: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_REFILL_TOKENS:60}
+        refill-period: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_REFILL_PERIOD:1m}
+        failure-mode: FAIL_OPEN
+        identity-strategy: GUEST_TOKEN_AND_IP
+      guest-write-ip:
+        capacity: ${RATE_LIMIT_GUEST_WRITE_IP_CAPACITY:30}
+        refill-tokens: ${RATE_LIMIT_GUEST_WRITE_IP_REFILL_TOKENS:30}
+        refill-period: ${RATE_LIMIT_GUEST_WRITE_IP_REFILL_PERIOD:5m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: IP
+      guest-write-token-ip:
+        capacity: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_CAPACITY:15}
+        refill-tokens: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_REFILL_TOKENS:15}
+        refill-period: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_REFILL_PERIOD:5m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: GUEST_TOKEN_AND_IP
+      authenticated-fallback:
+        capacity: ${RATE_LIMIT_AUTHENTICATED_CAPACITY:120}
+        refill-tokens: ${RATE_LIMIT_AUTHENTICATED_REFILL_TOKENS:120}
+        refill-period: ${RATE_LIMIT_AUTHENTICATED_REFILL_PERIOD:1m}
+        failure-mode: FAIL_OPEN
+        identity-strategy: USER
   anomaly:
     algorithm: ${APP_ANOMALY_ALGORITHM:streaming-half-space-trees}
     zone-id: ${APP_ANOMALY_ZONE_ID:Asia/Kuala_Lumpur}

@@ -66,7 +66,7 @@ class MerchantControllerIntegrationTest {
             .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_MERCHANT_003.name)
             .jsonPath("$.error.message").isEqualTo("Merchant name is invalid")
 
-        coVerify(exactly = 0) { merchantService.findOrCreate(any()) }
+        coVerify(exactly = 0) { merchantService.findOrCreate(any(), any(), any()) }
         coVerify(exactly = 0) { merchantRepository.save(any()) }
     }
 
@@ -77,7 +77,7 @@ class MerchantControllerIntegrationTest {
             .expectBody()
             .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_MERCHANT_003.name)
 
-        coVerify(exactly = 0) { merchantService.findOrCreate(any()) }
+        coVerify(exactly = 0) { merchantService.findOrCreate(any(), any(), any()) }
         coVerify(exactly = 0) { merchantRepository.save(any()) }
     }
 
@@ -94,7 +94,7 @@ class MerchantControllerIntegrationTest {
             .jsonPath("$.data.source").isEqualTo(CategorisationSource.NONE.name)
 
         coVerify(exactly = 1) { merchantRepository.findByCanonical("validmerchant") }
-        coVerify(exactly = 0) { merchantService.findOrCreate(any()) }
+        coVerify(exactly = 0) { merchantService.findOrCreate(any(), any(), any()) }
         coVerify(exactly = 0) { merchantRepository.save(any()) }
     }
 

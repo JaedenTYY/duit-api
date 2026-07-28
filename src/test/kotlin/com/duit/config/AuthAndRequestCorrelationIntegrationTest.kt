@@ -356,10 +356,13 @@ class AuthAndRequestCorrelationIntegrationTest {
             .header(HttpHeaders.ORIGIN, "http://localhost:5173")
             .exchange()
             .expectStatus().isOk
-            .expectHeader().valueEquals(
-                HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS,
-                RequestCorrelation.HEADER_NAME
-            )
+            .expectHeader().value(
+                HttpHeaders.ACCESS_CONTROL_EXPOSE_HEADERS
+            ) { value ->
+                assertTrue(value.split(',').map(String::trim).containsAll(
+                    listOf(RequestCorrelation.HEADER_NAME, "Retry-After", "RateLimit-Reset")
+                ))
+            }
             .expectHeader().exists(RequestCorrelation.HEADER_NAME)
     }
 

@@ -65,10 +65,10 @@ class AuthRegistrationIntegrationTest {
         runBlocking {
             val results = coroutineScope {
                 listOf(
-                    async(Dispatchers.Default) {
+                    async(Dispatchers.IO) {
                         register("Concurrent.Person@Example.Test")
                     },
-                    async(Dispatchers.Default) {
+                    async(Dispatchers.IO) {
                         register(" concurrent.person@example.test ")
                     }
                 ).awaitAll()

@@ -8,6 +8,7 @@ import com.duit.merchant.CategorisationResult
 import com.duit.merchant.CategorisationSource
 import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.MerchantService
+import com.duit.merchant.SemanticCallMode
 import com.duit.transaction.TransactionRepository
 import com.ninjasquad.springmockk.MockkBean
 import io.mockk.coEvery
@@ -86,7 +87,13 @@ class ReceiptControllerIntegrationTest {
         every { receiptItemRepository.saveAll(any<Iterable<ReceiptItem>>()) } answers {
             flowOf(*firstArg<Iterable<ReceiptItem>>().toList().toTypedArray())
         }
-        coEvery { categoryResolutionService.resolveByMerchantName(userId, "Integration Cafe") } returns CategorisationResult(
+        coEvery {
+            categoryResolutionService.resolveByMerchantName(
+                userId,
+                "Integration Cafe",
+                SemanticCallMode.ENCLOSED_BY_EXPENSIVE_OPERATION
+            )
+        } returns CategorisationResult(
             merchantId = null,
             merchantName = "Integration Cafe",
             categoryId = null,

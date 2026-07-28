@@ -11,6 +11,8 @@ import com.duit.merchant.Merchant
 import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.MerchantRepository
 import com.duit.merchant.MerchantService
+import com.duit.merchant.MerchantLookupResult
+import com.duit.merchant.SemanticCallMode
 import com.duit.merchant.UserMerchantCategoryPreferenceService
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -48,7 +50,13 @@ class ImportedTransactionServiceTest {
         val categoryId = UUID.randomUUID()
         val merchant = Merchant(merchantId, "ZUS Coffee", "zuscoffee", categoryId)
         val category = Category(categoryId, "Food & Dining", null, null)
-        coEvery { categoryResolutionService.resolveForMerchant(userId, merchant) } returns CategorisationResult(
+        coEvery {
+            categoryResolutionService.resolveForMerchant(
+                userId,
+                merchant,
+                SemanticCallMode.NO_PROVIDER_CALL
+            )
+        } returns CategorisationResult(
             merchantId = merchantId,
             merchantName = "ZUS Coffee",
             categoryId = categoryId,
@@ -57,7 +65,13 @@ class ImportedTransactionServiceTest {
             similarityScore = 0.91,
             confidence = ConfidenceLevel.HIGH
         )
-        coEvery { merchantService.findOrCreate("ZUS Coffee") } returns merchant
+        coEvery {
+            merchantService.findOrCreate(
+                userId,
+                "ZUS Coffee",
+                SemanticCallMode.NO_PROVIDER_CALL
+            )
+        } returns MerchantLookupResult(merchant)
         coEvery { transactionRepository.save(any()) } answers {
             firstArg<Transaction>().copy(id = transactionId)
         }
@@ -77,7 +91,13 @@ class ImportedTransactionServiceTest {
         assertEquals("import", response.source)
         assertEquals("13.9000", response.amount)
         assertEquals(categoryId, response.categoryId)
-        coVerify(exactly = 1) { categoryResolutionService.resolveForMerchant(userId, merchant) }
+        coVerify(exactly = 1) {
+            categoryResolutionService.resolveForMerchant(
+                userId,
+                merchant,
+                SemanticCallMode.NO_PROVIDER_CALL
+            )
+        }
         coVerify(exactly = 1) { transactionRepository.save(match { it.source == "import" }) }
         coVerify(exactly = 1) {
             anomalyDetectionService.processTransaction(match { it.id == transactionId })

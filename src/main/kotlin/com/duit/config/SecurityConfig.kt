@@ -1,6 +1,11 @@
 package com.duit.config
 
 import com.duit.auth.JwtService
+import com.duit.ratelimit.ClientIpResolver
+import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitErrorWriter
+import com.duit.ratelimit.RateLimitProperties
+import com.duit.ratelimit.RateLimitWebFilter
 import kotlinx.coroutines.reactor.mono
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
@@ -27,6 +32,10 @@ import reactor.core.publisher.Mono
 class SecurityConfig(
     private val jwtService: JwtService,
     private val securityErrorWriter: SecurityErrorWriter,
+    private val rateLimitProperties: RateLimitProperties,
+    private val rateLimitCoordinator: RateLimitCoordinator,
+    private val clientIpResolver: ClientIpResolver,
+    private val rateLimitErrorWriter: RateLimitErrorWriter,
     @Value("\${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}")
     corsAllowedOrigins: String,
     environment: Environment
@@ -72,8 +81,16 @@ class SecurityConfig(
                 }
             }
             .addFilterAt(jwtAuthenticationFilter(), SecurityWebFiltersOrder.AUTHENTICATION)
+            .addFilterAfter(rateLimitWebFilter(), SecurityWebFiltersOrder.AUTHENTICATION)
             .build()
     }
+
+    private fun rateLimitWebFilter() = RateLimitWebFilter(
+        properties = rateLimitProperties,
+        coordinator = rateLimitCoordinator,
+        clientIpResolver = clientIpResolver,
+        errorWriter = rateLimitErrorWriter
+    )
 
     private fun jwtAuthenticationFilter(): AuthenticationWebFilter {
         val authManager = ReactiveAuthenticationManager { auth ->
@@ -134,7 +151,13 @@ class SecurityConfig(
                 "X-Requested-With",
                 "X-Request-ID"
             )
-            exposedHeaders = listOf("X-Request-ID")
+            exposedHeaders = listOf(
+                "X-Request-ID",
+                "Retry-After",
+                "RateLimit-Limit",
+                "RateLimit-Remaining",
+                "RateLimit-Reset"
+            )
             allowCredentials = true
             maxAge = 3600
         }

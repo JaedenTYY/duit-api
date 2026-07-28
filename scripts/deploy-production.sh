@@ -40,6 +40,16 @@ require_real_value DATABASE_PASSWORD
 require_real_value JWT_SECRET
 require_real_value CORS_ALLOWED_ORIGINS
 
+rate_limit_enabled="${RATE_LIMIT_ENABLED:-$(read_env_value RATE_LIMIT_ENABLED)}"
+rate_limit_enabled="${rate_limit_enabled:-true}"
+rate_limit_secret="${RATE_LIMIT_KEY_SECRET:-$(read_env_value RATE_LIMIT_KEY_SECRET)}"
+if [[ "${rate_limit_enabled}" == "true" ]]; then
+  require_real_value RATE_LIMIT_KEY_SECRET
+  if [[ ${#rate_limit_secret} -lt 32 ]]; then
+    fail "RATE_LIMIT_KEY_SECRET must contain at least 32 characters when rate limiting is enabled"
+  fi
+fi
+
 cd "${PROJECT_DIR}"
 
 compose_args=(--env-file "${ENV_FILE}" -f "${COMPOSE_FILE}")

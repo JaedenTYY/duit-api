@@ -19,6 +19,10 @@ import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
 import java.net.URI
 import java.util.UUID
+import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitPolicyNames
+import com.duit.ratelimit.RateLimitSubject
+import com.duit.ratelimit.RateLimitSubjectTypes
 
 @RestController
 @RequestMapping("/gmail")
@@ -26,6 +30,7 @@ class GmailController(
     private val connectionService: GmailConnectionService,
     private val syncService: GmailSyncService,
     private val extractionService: GmailExtractionService,
+    private val rateLimitCoordinator: RateLimitCoordinator,
     @Value("\${gmail.frontend-url}") private val frontendUrl: String
 ) {
     @GetMapping("/status")
@@ -69,7 +74,12 @@ class GmailController(
         @AuthenticationPrincipal userId: UUID,
         exchange: ServerWebExchange
     ): Mono<ApiResponse<GmailSyncResponse>> =
-        syncService.sync(userId).map { it.toApiResponse(exchange) }
+        rateLimitCoordinator.protect(
+            RateLimitPolicyNames.GMAIL_SYNC,
+            RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString())
+        ) {
+            syncService.sync(userId)
+        }.map { it.toApiResponse(exchange) }
 
     @GetMapping("/extractions")
     fun extractions(

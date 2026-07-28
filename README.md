@@ -4,6 +4,9 @@ Production deployment to an Azure Ubuntu VM is documented in
 [`docs/AZURE_DEPLOYMENT.md`](docs/AZURE_DEPLOYMENT.md).
 JWT lifecycle, safe error handling, and request correlation are documented in
 [`docs/AUTHENTICATION_AND_REQUEST_CORRELATION.md`](docs/AUTHENTICATION_AND_REQUEST_CORRELATION.md).
+Distributed limits, operational quotas, concurrency leases, and proxy trust are
+documented in
+[`docs/RATE_LIMITING_AND_ABUSE_PROTECTION.md`](docs/RATE_LIMITING_AND_ABUSE_PROTECTION.md).
 
 `duit-api` is the Kotlin Spring Boot WebFlux backend for Duit, an AI-assisted
 personal finance application for Southeast Asian users. It owns authentication,
@@ -304,6 +307,8 @@ Run the backend CI gate locally:
 
 ```bash
 ./gradlew clean test
+./gradlew redisIntegrationTest
+./gradlew databaseIntegrationTest
 ```
 
 For API contract changes, also start the app and inspect:
@@ -325,6 +330,8 @@ flowchart LR
     Push["push / pull_request"] --> Checkout["actions/checkout@v4"]
     Checkout --> Java["actions/setup-java@v4 with Temurin 21"]
     Java --> Tests["./gradlew test"]
+    Tests --> RedisTests["./gradlew redisIntegrationTest"]
+    RedisTests --> DatabaseTests["./gradlew databaseIntegrationTest"]
 ```
 
 Keeping `./gradlew clean test` green locally is the best predictor that the

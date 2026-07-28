@@ -10,11 +10,16 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
 import java.util.UUID
+import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitPolicyNames
+import com.duit.ratelimit.RateLimitSubject
+import com.duit.ratelimit.RateLimitSubjectTypes
 
 @RestController
 @RequestMapping("/insights")
 class InsightController(
-    private val weeklyInsightGeneratorService: WeeklyInsightGeneratorService
+    private val weeklyInsightGeneratorService: WeeklyInsightGeneratorService,
+    private val rateLimitCoordinator: RateLimitCoordinator
 ) {
     @GetMapping
     fun list(
@@ -38,6 +43,11 @@ class InsightController(
         @AuthenticationPrincipal userId: UUID,
         exchange: ServerWebExchange
     ): Mono<ApiResponse<Insight>> =
-        weeklyInsightGeneratorService.generate(userId)
+        rateLimitCoordinator.protect(
+            RateLimitPolicyNames.INSIGHT_GENERATION,
+            RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString())
+        ) {
+            weeklyInsightGeneratorService.generate(userId)
+        }
             .map { it.toApiResponse(exchange) }
 }
