@@ -42,6 +42,7 @@ object RequestCorrelation {
         }
         return if (
             parsed != NIL_UUID &&
+            parsed.variant() == RFC_UUID_VARIANT &&
             parsed.toString().equals(rawValue, ignoreCase = true)
         ) {
             parsed
@@ -51,6 +52,7 @@ object RequestCorrelation {
     }
 
     private const val UUID_STRING_LENGTH = 36
+    private const val RFC_UUID_VARIANT = 2
     private val NIL_UUID = UUID(0, 0)
 }
 

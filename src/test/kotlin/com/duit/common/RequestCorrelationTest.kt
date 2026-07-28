@@ -27,10 +27,11 @@ class RequestCorrelationTest {
     }
 
     @Test
-    fun `nil malformed missing and oversized IDs are replaced with generated UUIDv4 values`() {
+    fun `nil malformed non-RFC missing and oversized IDs are replaced with generated UUIDv4 values`() {
         val rejected = listOf(
             "00000000-0000-0000-0000-000000000000",
             "not-a-uuid",
+            "ab85580b-15ff-4a40-06ed-604531f410ec",
             null,
             "ab85580b-15ff-4a40-96ed-604531f410ec-extra"
         )

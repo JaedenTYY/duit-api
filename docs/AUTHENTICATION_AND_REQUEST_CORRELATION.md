@@ -105,9 +105,11 @@ truth, which avoids ThreadLocal cross-request leakage in reactive execution.
 handling.
 
 Input is case-insensitive and output is normalized to lowercase. The nil UUID
-is rejected. UUID versions are deliberately not restricted to versions 1–5, so
-canonical UUIDv7 correlation IDs are valid. Missing, malformed, non-canonical,
-or oversized values are replaced by a generated UUIDv4.
+and non-RFC variants are rejected. The accepted variant is the standard RFC
+4122/RFC 9562 variant, while UUID versions are deliberately not restricted to
+versions 1–5, so canonical UUIDv7 correlation IDs are valid. Missing,
+malformed, non-canonical, or oversized values are replaced by a generated
+UUIDv4.
 
 Successful envelopes retain:
 
