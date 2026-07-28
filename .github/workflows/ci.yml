@@ -23,6 +23,9 @@ jobs:
       - name: Run tests
         run: ./gradlew test
 
+      - name: Run Redis rate-limit integration tests
+        run: ./gradlew redisIntegrationTest
+
       - name: Run Flyway and PostgreSQL integration tests
         run: ./gradlew databaseIntegrationTest
 
@@ -32,4 +35,12 @@ jobs:
         with:
           name: database-integration-test-report
           path: build/reports/tests/databaseIntegrationTest
+          if-no-files-found: error
+
+      - name: Upload Redis integration-test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: redis-integration-test-report
+          path: build/reports/tests/redisIntegrationTest
           if-no-files-found: error

@@ -11,10 +11,16 @@ import kotlinx.coroutines.reactor.awaitSingle
 import java.util.UUID
 import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.web.server.ServerWebExchange
+import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitSubject
+import com.duit.ratelimit.RateLimitWebFilter
 
 @RestController
 @RequestMapping("/receipt")
-class ReceiptController(private val receiptService: ReceiptService) {
+class ReceiptController(
+    private val receiptService: ReceiptService,
+    private val rateLimitCoordinator: RateLimitCoordinator
+) {
 
     @PostMapping("/upload")
     @ResponseStatus(HttpStatus.CREATED)
@@ -29,7 +35,12 @@ class ReceiptController(private val receiptService: ReceiptService) {
         DataBufferUtils.release(dataBuffer)
 
         val contentType = file.headers().contentType?.toString() ?: "image/jpeg"
-        return receiptService.processReceipt(userId, bytes, contentType).toApiResponse(exchange)
+        return rateLimitCoordinator.protectSuspend(
+            RateLimitWebFilter.RECEIPT_PROCESSING,
+            RateLimitSubject("user", userId.toString())
+        ) {
+            receiptService.processReceipt(userId, bytes, contentType)
+        }.toApiResponse(exchange)
     }
 
     @PostMapping("/confirm")

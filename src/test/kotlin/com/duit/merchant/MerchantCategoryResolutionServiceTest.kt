@@ -10,18 +10,30 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.util.UUID
+import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitWebFilter
 
 class MerchantCategoryResolutionServiceTest {
     private val merchantRepository = mockk<MerchantRepository>()
     private val canonicalizer = MerchantCanonicalizer()
     private val preferenceService = mockk<UserMerchantCategoryPreferenceService>()
     private val globalService = mockk<GlobalMerchantCategorisationService>()
+    private val rateLimitCoordinator = mockk<RateLimitCoordinator>()
     private val service = MerchantCategoryResolutionService(
         merchantRepository,
         canonicalizer,
         preferenceService,
-        globalService
+        globalService,
+        rateLimitCoordinator
     )
+
+    init {
+        coEvery {
+            rateLimitCoordinator.protectSuspend<CategorisationResult>(any(), any(), any())
+        } coAnswers {
+            arg<suspend () -> CategorisationResult>(2).invoke()
+        }
+    }
 
     @Test
     fun `user preference wins over an exact system merchant category without embedding lookup`() = runBlocking {
@@ -44,6 +56,32 @@ class MerchantCategoryResolutionServiceTest {
         assertNull(result.similarityScore)
         assertNull(result.confidence)
         coVerify(exactly = 0) { globalService.categorise(any(), any()) }
+        coVerify(exactly = 0) {
+            rateLimitCoordinator.protectSuspend<CategorisationResult>(any(), any(), any())
+        }
+    }
+
+    @Test
+    fun `preview endpoint protects only unknown semantic fallback`() = runBlocking {
+        val userId = UUID.randomUUID()
+        val semantic = CategorisationResult.none("Unknown Cafe")
+        coEvery { merchantRepository.findByCanonical("unknowncafe") } returns null
+        coEvery { globalService.categorise("Unknown Cafe", null) } returns semantic
+
+        val result = service.resolveByMerchantName(
+            userId,
+            "Unknown Cafe",
+            protectSemanticFallback = true
+        )
+
+        assertEquals(semantic, result)
+        coVerify(exactly = 1) {
+            rateLimitCoordinator.protectSuspend<CategorisationResult>(
+                RateLimitWebFilter.MERCHANT_SEMANTIC,
+                any(),
+                any()
+            )
+        }
     }
 
     @Test

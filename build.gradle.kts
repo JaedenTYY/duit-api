@@ -7,6 +7,9 @@ plugins {
     kotlin("plugin.spring") version "1.9.23"
 }
 
+val testcontainersVersion = "1.21.4"
+extra["testcontainers.version"] = testcontainersVersion
+
 group = "com.duit"
 version = "0.0.1-SNAPSHOT"
 
@@ -71,8 +74,9 @@ dependencies {
     testImplementation("org.springframework.security:spring-security-test")
     testImplementation("io.mockk:mockk:1.13.10")
     testImplementation("com.ninja-squad:springmockk:4.0.2")
-    testImplementation("org.testcontainers:postgresql")
-    testImplementation("org.testcontainers:junit-jupiter")
+    // 1.21.4 negotiates with current Docker Engine versions used locally and by CI.
+    testImplementation("org.testcontainers:postgresql:$testcontainersVersion")
+    testImplementation("org.testcontainers:junit-jupiter:$testcontainersVersion")
 }
 
 tasks.withType<KotlinCompile> {
@@ -89,7 +93,19 @@ tasks.withType<Test> {
 tasks.named<Test>("test") {
     useJUnitPlatform {
         excludeTags("database-integration")
+        excludeTags("redis-integration")
     }
+}
+
+tasks.register<Test>("redisIntegrationTest") {
+    group = "verification"
+    description = "Runs atomic limiter tests against the production Redis major version"
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform {
+        includeTags("redis-integration")
+    }
+    shouldRunAfter(tasks.named("test"))
 }
 
 tasks.register<Test>("databaseIntegrationTest") {

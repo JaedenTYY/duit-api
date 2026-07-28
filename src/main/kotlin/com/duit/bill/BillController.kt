@@ -20,10 +20,16 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
 import java.util.UUID
+import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitSubject
+import com.duit.ratelimit.RateLimitWebFilter
 
 @RestController
 @RequestMapping("/bills")
-class BillController(private val billSplitService: BillSplitService) {
+class BillController(
+    private val billSplitService: BillSplitService,
+    private val rateLimitCoordinator: RateLimitCoordinator
+) {
 
     @PostMapping("/from-receipt")
     @ResponseStatus(HttpStatus.CREATED)
@@ -32,7 +38,12 @@ class BillController(private val billSplitService: BillSplitService) {
         @RequestPart("file") file: FilePart,
         exchange: ServerWebExchange
     ): ApiResponse<BillResponse> =
-        billSplitService.createFromReceipt(userId, file).toApiResponse(exchange)
+        rateLimitCoordinator.protectSuspend(
+            RateLimitWebFilter.RECEIPT_PROCESSING,
+            RateLimitSubject("user", userId.toString())
+        ) {
+            billSplitService.createFromReceipt(userId, file)
+        }.toApiResponse(exchange)
 
     @GetMapping("/{id}")
     suspend fun getBill(

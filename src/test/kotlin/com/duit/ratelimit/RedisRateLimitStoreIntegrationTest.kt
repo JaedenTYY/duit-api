@@ -1,0 +1,132 @@
+package com.duit.ratelimit
+
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.utility.DockerImageName
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
+import java.time.Duration
+import java.time.Instant
+
+@Tag("redis-integration")
+@Testcontainers(disabledWithoutDocker = false)
+class RedisRateLimitStoreIntegrationTest {
+    @Test
+    fun `atomic token bucket enforces exact burst across concurrent callers`() {
+        val policy = policy(capacity = 5, refillTokens = 5, refillPeriod = Duration.ofHours(1))
+        val results = Flux.merge(
+            (1..30).map { store.consumeToken("atomic-burst", policy) }
+        ).collectList().block()!!
+        assertThat(results.count { it.allowed }).isEqualTo(5)
+        assertThat(results.count { !it.allowed }).isEqualTo(25)
+        assertThat(results.filterNot { it.allowed }).allMatch { it.retryAfter > Duration.ZERO }
+    }
+
+    @Test
+    fun `bucket refills and expired counter state recovers`() {
+        val policy = policy(capacity = 1, refillTokens = 1, refillPeriod = Duration.ofMillis(150))
+        assertThat(store.consumeToken("refill", policy).block()!!.allowed).isTrue()
+        assertThat(store.consumeToken("refill", policy).block()!!.allowed).isFalse()
+        val afterDelay = Mono.delay(Duration.ofMillis(200))
+            .then(store.consumeToken("refill", policy))
+            .block()!!
+        assertThat(afterDelay.allowed).isTrue()
+    }
+
+    @Test
+    fun `daily quota increments atomically and expires`() {
+        val reset = Instant.now().plusSeconds(1)
+        val results = Flux.merge(
+            (1..10).map {
+                store.dailyQuota(
+                    "daily",
+                    quota = 3,
+                    ttl = Duration.ofMillis(250),
+                    resetAt = reset,
+                    consume = true
+                )
+            }
+        ).collectList().block()!!
+        assertThat(results.count { it.allowed }).isEqualTo(3)
+
+        val recovered = Mono.delay(Duration.ofMillis(350))
+            .then(
+                store.dailyQuota(
+                    "daily",
+                    quota = 3,
+                    ttl = Duration.ofSeconds(1),
+                    resetAt = Instant.now().plusSeconds(1),
+                    consume = true
+                )
+            ).block()!!
+        assertThat(recovered.allowed).isTrue()
+    }
+
+    @Test
+    fun `lease is shared owned and recovered by ttl`() {
+        val first = store.acquireLease("lease", 1, Duration.ofMillis(250), "owner-a").block()!!
+        val denied = store.acquireLease("lease", 1, Duration.ofMillis(250), "owner-b").block()!!
+        assertThat(first.acquired).isTrue()
+        assertThat(denied.acquired).isFalse()
+        assertThat(store.releaseLease("lease", "forged-owner").block()).isFalse()
+        assertThat(store.releaseLease("lease", "owner-a").block()).isTrue()
+        assertThat(store.acquireLease("lease", 1, Duration.ofMillis(250), "owner-b").block()!!.acquired)
+            .isTrue()
+        val recovered = Mono.delay(Duration.ofMillis(300))
+            .then(store.acquireLease("lease", 1, Duration.ofMillis(250), "owner-c"))
+            .block()!!
+        assertThat(recovered.acquired).isTrue()
+    }
+
+    private fun policy(
+        capacity: Long,
+        refillTokens: Long,
+        refillPeriod: Duration
+    ) = RateLimitPolicyProperties(
+        capacity = capacity,
+        refillTokens = refillTokens,
+        refillPeriod = refillPeriod
+    )
+
+    companion object {
+        @Container
+        @JvmStatic
+        val redis = GenericContainer(DockerImageName.parse("redis:7.2-alpine"))
+            .withExposedPorts(6379)
+
+        private lateinit var factory: LettuceConnectionFactory
+        private lateinit var store: RedisRateLimitStore
+
+        @BeforeAll
+        @JvmStatic
+        fun setUp() {
+            factory = LettuceConnectionFactory(redis.host, redis.getMappedPort(6379))
+            factory.afterPropertiesSet()
+            val properties = RateLimitProperties(
+                enabled = true,
+                keySecret = testRateLimitKey(),
+                redisTimeout = Duration.ofSeconds(2)
+            )
+            store = RedisRateLimitStore(
+                ReactiveStringRedisTemplate(factory),
+                properties,
+                SimpleMeterRegistry()
+            )
+        }
+
+        @AfterAll
+        @JvmStatic
+        fun tearDown() {
+            factory.destroy()
+        }
+    }
+}

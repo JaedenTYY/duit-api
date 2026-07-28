@@ -9,6 +9,10 @@ import org.junit.jupiter.api.Test
 import org.springframework.mock.env.MockEnvironment
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest
 import org.springframework.mock.web.server.MockServerWebExchange
+import com.duit.ratelimit.ClientIpResolver
+import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitErrorWriter
+import com.duit.ratelimit.RateLimitProperties
 
 class SecurityConfigTest {
 
@@ -17,6 +21,10 @@ class SecurityConfigTest {
         val securityConfig = SecurityConfig(
             jwtService = mockk<JwtService>(),
             securityErrorWriter = SecurityErrorWriter(mockk<ObjectMapper>()),
+            rateLimitProperties = RateLimitProperties(),
+            rateLimitCoordinator = mockk<RateLimitCoordinator>(),
+            clientIpResolver = mockk<ClientIpResolver>(),
+            rateLimitErrorWriter = mockk<RateLimitErrorWriter>(),
             corsAllowedOrigins = " https://one.example ,https://two.example, ,https://one.example ",
             environment = MockEnvironment().withProperty("spring.profiles.active", "prod")
         )
@@ -41,6 +49,7 @@ class SecurityConfigTest {
         assertThat(cors.allowedHeaders).contains("Authorization")
         assertThat(cors.allowedHeaders).contains("X-Request-ID")
         assertThat(cors.exposedHeaders).contains("X-Request-ID")
+        assertThat(cors.exposedHeaders).contains("Retry-After")
         assertThat(cors.allowCredentials).isTrue()
     }
 

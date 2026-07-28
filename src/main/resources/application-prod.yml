@@ -1,5 +1,7 @@
 server:
-  forward-headers-strategy: framework
+  # Forwarded headers are interpreted only by ClientIpResolver after it verifies
+  # the immediate peer against app.rate-limit.trusted-proxies.
+  forward-headers-strategy: none
   shutdown: graceful
 
 spring:
@@ -27,6 +29,10 @@ management:
 
 app:
   mock-ai: ${APP_MOCK_AI:false}
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    key-secret: ${RATE_LIMIT_KEY_SECRET:}
+    trusted-proxies: ${RATE_LIMIT_TRUSTED_PROXIES:172.30.0.0/24,127.0.0.1/32,::1/128}
 
 logging:
   level:

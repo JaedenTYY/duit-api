@@ -1,0 +1,293 @@
+package com.duit.ratelimit
+
+import kotlinx.coroutines.reactor.awaitSingle
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Component
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.util.UUID
+
+@Component
+class RateLimitCoordinator(
+    private val properties: RateLimitProperties,
+    private val identityHasher: RateLimitIdentityHasher,
+    private val store: RateLimitStore,
+    private val metrics: RateLimitMetrics,
+    private val clock: Clock
+) {
+    private val logger = LoggerFactory.getLogger(javaClass)
+
+    fun check(policyName: String, subject: RateLimitSubject): Mono<RateLimitDecision> {
+        if (!properties.enabled) return Mono.just(disabledDecision(policyName))
+        val policy = properties.policy(policyName)
+        val key = identityHasher.redisIdentity(policyName, subject)
+        return store.consumeToken(key, policy)
+            .map { stored ->
+                RateLimitDecision(
+                    allowed = stored.allowed,
+                    policyName = policyName,
+                    effectiveLimit = policy.capacity,
+                    remaining = stored.remaining,
+                    retryAfter = stored.retryAfter,
+                    resetAt = stored.resetAt
+                ).also {
+                    metrics.rate(
+                        policyName,
+                        if (stored.allowed) OUTCOME_ALLOWED else OUTCOME_DENIED,
+                        stored.retryAfter
+                    )
+                }
+            }
+            .onErrorResume { error ->
+                metrics.rate(policyName, OUTCOME_UNAVAILABLE)
+                handleUnavailable(policyName, policy, error, disabledDecision(policyName))
+            }
+    }
+
+    fun <T> protect(
+        policyName: String,
+        subject: RateLimitSubject,
+        operation: () -> Mono<T>
+    ): Mono<T> {
+        if (!properties.enabled) return Mono.defer(operation)
+        val policy = properties.policy(policyName)
+        val key = identityHasher.redisIdentity(policyName, subject)
+        return check(policyName, subject)
+            .flatMap { rate ->
+                if (!rate.allowed) Mono.error(denied(LimitDenialKind.RATE, rate))
+                else protectAfterRate(policyName, policy, key, operation)
+            }
+    }
+
+    suspend fun <T> protectSuspend(
+        policyName: String,
+        subject: RateLimitSubject,
+        operation: suspend () -> T
+    ): T = protect(policyName, subject) {
+        kotlinx.coroutines.reactor.mono { operation() }
+    }.awaitSingle()
+
+    private fun <T> protectAfterRate(
+        policyName: String,
+        policy: RateLimitPolicyProperties,
+        key: String,
+        operation: () -> Mono<T>
+    ): Mono<T> =
+        previewQuota(policyName, policy, key)
+            .flatMap { quota ->
+                if (!quota.allowed) {
+                    Mono.error(denied(LimitDenialKind.QUOTA, quota.toRateDecision()))
+                } else {
+                    acquireLeases(policyName, policy, key)
+                        .flatMap { leases ->
+                            Mono.usingWhen(
+                                Mono.just(leases),
+                                {
+                                    consumeQuota(policyName, policy, key)
+                                        .then(Mono.defer(operation))
+                                },
+                                ::releaseLeases,
+                                { acquired, _ -> releaseLeases(acquired) },
+                                ::releaseLeases
+                            )
+                        }
+                }
+            }
+
+    private fun previewQuota(
+        policyName: String,
+        policy: RateLimitPolicyProperties,
+        key: String
+    ): Mono<QuotaDecision> {
+        val quota = policy.dailyQuota ?: return Mono.just(noQuotaDecision(policyName))
+        val window = utcQuotaWindow()
+        return store.dailyQuota(key, quota, window.ttl, window.resetAt, consume = false)
+            .map {
+                it.toDecision(policyName, quota).also { decision ->
+                    if (!decision.allowed) metrics.quota(policyName, OUTCOME_DENIED)
+                }
+            }
+            .onErrorResume { error ->
+                metrics.quota(policyName, OUTCOME_UNAVAILABLE)
+                handleUnavailable(policyName, policy, error, noQuotaDecision(policyName))
+            }
+    }
+
+    private fun consumeQuota(
+        policyName: String,
+        policy: RateLimitPolicyProperties,
+        key: String
+    ): Mono<Void> {
+        val quota = policy.dailyQuota ?: return Mono.empty()
+        val window = utcQuotaWindow()
+        return store.dailyQuota(key, quota, window.ttl, window.resetAt, consume = true)
+            .flatMap<Void> { stored ->
+                val decision = stored.toDecision(policyName, quota)
+                metrics.quota(
+                    policyName,
+                    if (decision.allowed) OUTCOME_ALLOWED else OUTCOME_DENIED
+                )
+                if (decision.allowed) Mono.empty()
+                else Mono.error<Void>(denied(LimitDenialKind.QUOTA, decision.toRateDecision()))
+            }
+            .onErrorResume { error ->
+                if (error is RateLimitDeniedException) {
+                    Mono.error(error)
+                } else {
+                    metrics.quota(policyName, OUTCOME_UNAVAILABLE)
+                    handleUnavailable(policyName, policy, error, Unit).then()
+                }
+            }
+    }
+
+    private fun acquireLeases(
+        policyName: String,
+        policy: RateLimitPolicyProperties,
+        key: String
+    ): Mono<List<AcquiredLease>> {
+        val requests = buildList {
+            policy.concurrencyLimit?.let { add(LeaseRequest("$key:user", it)) }
+            policy.globalConcurrencyLimit?.let { limit ->
+                val globalKey = identityHasher.redisIdentity(
+                    policyName,
+                    RateLimitSubject("global", "global")
+                )
+                add(LeaseRequest("$globalKey:global", limit))
+            }
+        }
+        if (requests.isEmpty()) return Mono.just(emptyList())
+
+        return acquireSequentially(policyName, policy, requests, emptyList())
+    }
+
+    private fun acquireSequentially(
+        policyName: String,
+        policy: RateLimitPolicyProperties,
+        requests: List<LeaseRequest>,
+        acquired: List<AcquiredLease>
+    ): Mono<List<AcquiredLease>> {
+        val request = requests.firstOrNull() ?: return Mono.just(acquired)
+        val owner = UUID.randomUUID().toString()
+        return store.acquireLease(
+            request.key,
+            request.limit,
+            policy.concurrencyLeaseDuration,
+            owner
+        ).flatMap { decision ->
+            if (!decision.acquired) {
+                metrics.lease(policyName, OUTCOME_DENIED)
+                releaseLeases(acquired).then(
+                    Mono.error(
+                        denied(
+                            LimitDenialKind.CONCURRENCY,
+                            RateLimitDecision(
+                                allowed = false,
+                                policyName = policyName,
+                                effectiveLimit = request.limit.toLong(),
+                                remaining = 0,
+                                retryAfter = decision.retryAfter,
+                                resetAt = clock.instant().plus(decision.retryAfter)
+                            )
+                        )
+                    )
+                )
+            } else {
+                metrics.lease(policyName, OUTCOME_ALLOWED)
+                metrics.leaseAcquired(policyName)
+                val lease = AcquiredLease(request.key, owner, policyName)
+                acquireSequentially(policyName, policy, requests.drop(1), acquired + lease)
+            }
+        }.onErrorResume { error ->
+            if (error is RateLimitDeniedException) {
+                Mono.error(error)
+            } else {
+                metrics.lease(policyName, OUTCOME_UNAVAILABLE)
+                releaseLeases(acquired).then(
+                    handleUnavailable(policyName, policy, error, emptyList())
+                )
+            }
+        }
+    }
+
+    private fun releaseLeases(leases: List<AcquiredLease>): Mono<Void> =
+        Flux.fromIterable(leases.asReversed())
+            .concatMap { lease ->
+                store.releaseLease(lease.key, lease.ownerToken)
+                    .doOnNext { released ->
+                        if (released) metrics.leaseReleased(lease.policyName)
+                    }
+                    .onErrorResume { error ->
+                        logger.warn(
+                            "concurrency lease release failed policy={}",
+                            lease.policyName,
+                            error
+                        )
+                        Mono.empty()
+                    }
+            }
+            .then()
+
+    private fun utcQuotaWindow(): QuotaWindow {
+        val now = clock.instant()
+        val resetAt = ZonedDateTime.ofInstant(now, ZoneOffset.UTC)
+            .toLocalDate()
+            .plusDays(1)
+            .atStartOfDay(ZoneOffset.UTC)
+            .toInstant()
+        return QuotaWindow(resetAt, Duration.between(now, resetAt).coerceAtLeast(Duration.ofMillis(1)))
+    }
+
+    private fun denied(kind: LimitDenialKind, decision: RateLimitDecision) =
+        RateLimitDeniedException(kind, decision)
+
+    private fun disabledDecision(policyName: String) = RateLimitDecision(
+        allowed = true,
+        policyName = policyName,
+        effectiveLimit = Long.MAX_VALUE,
+        remaining = null,
+        retryAfter = Duration.ZERO,
+        resetAt = null
+    )
+
+    private fun noQuotaDecision(policyName: String) = QuotaDecision(
+        allowed = true,
+        policyName = policyName,
+        effectiveLimit = Long.MAX_VALUE,
+        remaining = Long.MAX_VALUE,
+        retryAfter = Duration.ZERO,
+        resetAt = Instant.MAX
+    )
+
+    private fun <T> handleUnavailable(
+        policyName: String,
+        policy: RateLimitPolicyProperties,
+        error: Throwable,
+        failOpenValue: T
+    ): Mono<T> =
+        if (policy.failureMode == RateLimitFailureMode.FAIL_OPEN) {
+            logger.warn("rate-limit infrastructure unavailable; failing open policy={}", policyName)
+            Mono.justOrEmpty(failOpenValue)
+        } else {
+            Mono.error(RateLimitServiceUnavailableException(policyName, error))
+        }
+
+    private fun StoreQuotaDecision.toDecision(policyName: String, quota: Long) =
+        QuotaDecision(allowed, policyName, quota, remaining, retryAfter, resetAt)
+
+    private fun QuotaDecision.toRateDecision() =
+        RateLimitDecision(allowed, policyName, effectiveLimit, remaining, retryAfter, resetAt)
+
+    private data class LeaseRequest(val key: String, val limit: Int)
+    private data class QuotaWindow(val resetAt: Instant, val ttl: Duration)
+
+    companion object {
+        private const val OUTCOME_ALLOWED = "allowed"
+        private const val OUTCOME_DENIED = "denied"
+        private const val OUTCOME_UNAVAILABLE = "unavailable"
+    }
+}

@@ -90,6 +90,10 @@ enum class ErrorCode {
     ERR_MERCHANT_001,
     ERR_MERCHANT_002,
     ERR_MERCHANT_003,
+    ERR_RATE_LIMIT_429,
+    ERR_QUOTA_EXCEEDED_429,
+    ERR_CONCURRENCY_LIMIT_429,
+    ERR_RATE_LIMIT_SERVICE_503,
     ERR_INTERNAL_500
 }
 
@@ -362,6 +366,54 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         @Suppress("UNUSED_PARAMETER") ex: com.duit.merchant.InvalidMerchantNameException,
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_MERCHANT_003, "Merchant name is invalid")
+
+    @ExceptionHandler(com.duit.ratelimit.RateLimitDeniedException::class)
+    fun handleRateLimitDenied(
+        ex: com.duit.ratelimit.RateLimitDeniedException,
+        exchange: ServerWebExchange
+    ): ResponseEntity<ApiError> {
+        val (code, message) = when (ex.kind) {
+            com.duit.ratelimit.LimitDenialKind.RATE ->
+                ErrorCode.ERR_RATE_LIMIT_429 to "Too many requests. Please try again later."
+            com.duit.ratelimit.LimitDenialKind.QUOTA ->
+                ErrorCode.ERR_QUOTA_EXCEEDED_429 to
+                    "Your usage limit for this operation has been reached."
+            com.duit.ratelimit.LimitDenialKind.CONCURRENCY ->
+                ErrorCode.ERR_CONCURRENCY_LIMIT_429 to "This operation is already in progress."
+        }
+        val headers = HttpHeaders()
+        headers.contentType = MediaType.APPLICATION_JSON
+        headers.set(
+            HttpHeaders.RETRY_AFTER,
+            com.duit.ratelimit.RateLimitErrorWriter.wholeSeconds(ex.decision.retryAfter).toString()
+        )
+        headers.set(
+            com.duit.ratelimit.RateLimitErrorWriter.RATE_LIMIT_LIMIT,
+            ex.decision.effectiveLimit.toString()
+        )
+        ex.decision.remaining?.let {
+            headers.set(com.duit.ratelimit.RateLimitErrorWriter.RATE_LIMIT_REMAINING, it.toString())
+        }
+        ex.decision.resetAt?.let {
+            headers.set(com.duit.ratelimit.RateLimitErrorWriter.RATE_LIMIT_RESET, it.epochSecond.toString())
+        }
+        return ResponseEntity(apiError(exchange, code, message), headers, HttpStatus.TOO_MANY_REQUESTS)
+    }
+
+    @ExceptionHandler(com.duit.ratelimit.RateLimitServiceUnavailableException::class)
+    fun handleRateLimitUnavailable(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.ratelimit.RateLimitServiceUnavailableException,
+        exchange: ServerWebExchange
+    ): ResponseEntity<ApiError> =
+        ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+            .contentType(MediaType.APPLICATION_JSON)
+            .body(
+                apiError(
+                    exchange,
+                    ErrorCode.ERR_RATE_LIMIT_SERVICE_503,
+                    "This service is temporarily unavailable. Please try again later."
+                )
+            )
 
     @ExceptionHandler(Exception::class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)

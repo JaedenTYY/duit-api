@@ -326,6 +326,23 @@ GMAIL_FRONTEND_URL=https://YOUR_APP.azurestaticapps.net/gmail
 Do not use wildcard CORS origins, especially with credentialed requests.
 Restart the API after changing CORS configuration.
 
+### Rate limiting and Caddy proxy trust
+
+Production enables Redis-backed abuse controls. Generate a distinct secret (do
+not reuse `JWT_SECRET`) and add it to `.env.production`:
+
+```dotenv
+RATE_LIMIT_ENABLED=true
+RATE_LIMIT_KEY_SECRET=GENERATED_INDEPENDENT_32_BYTE_SECRET
+RATE_LIMIT_TRUSTED_PROXIES=172.30.0.0/24,127.0.0.1/32,::1/128
+```
+
+Compose fixes the private application network to `172.30.0.0/24`; Caddy is
+trusted only as an immediate peer on that network (or loopback). Public clients
+cannot select their limiter identity with a forged forwarding header. If the
+Compose subnet changes, update both values together and never trust a public
+CIDR. See [Rate limiting and abuse protection](RATE_LIMITING_AND_ABUSE_PROTECTION.md).
+
 ## 9. Routine operations
 
 Use the safe deployment script for normal updates:

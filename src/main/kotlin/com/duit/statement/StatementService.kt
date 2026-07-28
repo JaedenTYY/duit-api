@@ -10,6 +10,9 @@ import org.springframework.transaction.annotation.Transactional
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.util.UUID
+import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitSubject
+import com.duit.ratelimit.RateLimitWebFilter
 
 @Service
 class StatementService(
@@ -19,7 +22,8 @@ class StatementService(
     private val textExtractor: PdfStatementTextExtractor,
     private val parsingService: StatementParsingService,
     private val hashingService: StatementHashingService,
-    private val categoryResolutionService: MerchantCategoryResolutionService
+    private val categoryResolutionService: MerchantCategoryResolutionService,
+    private val rateLimitCoordinator: RateLimitCoordinator
 ) {
     fun upload(
         userId: UUID,
@@ -34,7 +38,10 @@ class StatementService(
         return repository.findUploadByHash(userId, fileHash)
             .flatMap(::withRows)
             .switchIfEmpty(
-                Mono.defer {
+                rateLimitCoordinator.protect(
+                    RateLimitWebFilter.STATEMENT_PROCESSING,
+                    RateLimitSubject("user", userId.toString())
+                ) {
                     val rawText = if (parsingService.isMockMode()) {
                         Mono.just("")
                     } else {
