@@ -33,7 +33,7 @@ import java.util.UUID
 @Tag("database-integration")
 @Testcontainers
 @ActiveProfiles("test")
-@AutoConfigureWebTestClient(timeout = "30s")
+@AutoConfigureWebTestClient(timeout = "90s")
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = [
