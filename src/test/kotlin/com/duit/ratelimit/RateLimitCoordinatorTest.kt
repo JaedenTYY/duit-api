@@ -17,11 +17,12 @@ class RateLimitCoordinatorTest {
     private val now = Instant.parse("2026-07-28T10:00:00Z")
     private val store = mockk<RateLimitStore>()
     private val properties = properties()
+    private val meterRegistry = SimpleMeterRegistry()
     private val coordinator = RateLimitCoordinator(
         properties,
         RateLimitIdentityHasher(properties),
         store,
-        RateLimitMetrics(SimpleMeterRegistry()),
+        RateLimitMetrics(meterRegistry),
         Clock.fixed(now, ZoneOffset.UTC)
     )
     private val subject = RateLimitSubject("user", "user-a")
@@ -136,6 +137,101 @@ class RateLimitCoordinatorTest {
         StepVerifier.create(failOpen.protect("read", subject) { Mono.just("allowed") })
             .expectNext("allowed")
             .verifyComplete()
+    }
+
+    @Test
+    fun `multiple checks consume every policy and use the longest denied retry`() {
+        every { store.consumeToken(any(), any()) } returnsMany listOf(
+            Mono.just(StoreRateDecision(false, 0, Duration.ofSeconds(4), now.plusSeconds(4))),
+            Mono.just(StoreRateDecision(false, 0, Duration.ofSeconds(11), now.plusSeconds(11)))
+        )
+
+        StepVerifier.create(
+            coordinator.checkAll(
+                listOf(
+                    RateLimitCheck("expensive", subject),
+                    RateLimitCheck("expensive", subject.copy(canonicalValue = "user-b"))
+                )
+            )
+        )
+            .assertNext { decision ->
+                assertThat(decision.allowed).isFalse()
+                assertThat(decision.retryAfter).isEqualTo(Duration.ofSeconds(11))
+                assertThat(decision.effectiveLimit).isEqualTo(Long.MAX_VALUE)
+                assertThat(decision.remaining).isNull()
+            }
+            .verifyComplete()
+
+        verify(exactly = 2) { store.consumeToken(any(), any()) }
+    }
+
+    @Test
+    fun `consumed permit skips token bucket but retains quota and lease protection`() {
+        every { store.dailyQuota(any(), 3, any(), any(), false) } returns Mono.just(
+            StoreQuotaDecision(true, 3, Duration.ZERO, now.plusSeconds(100))
+        )
+        every { store.acquireLease(any(), 1, any(), any()) } returns Mono.just(
+            ConcurrencyDecision(true, 1, Duration.ZERO)
+        )
+        every { store.dailyQuota(any(), 3, any(), any(), true) } returns Mono.just(
+            StoreQuotaDecision(true, 2, Duration.ZERO, now.plusSeconds(100))
+        )
+        every { store.releaseLease(any(), any()) } returns Mono.just(true)
+
+        StepVerifier.create(
+            coordinator.protectAfterRateCheck(
+                ConsumedRateLimitPermit("expensive", subject)
+            ) { Mono.just("ok") }
+        ).expectNext("ok").verifyComplete()
+
+        verify(exactly = 0) { store.consumeToken(any(), any()) }
+        verify(exactly = 1) { store.dailyQuota(any(), 3, any(), any(), false) }
+        verify(exactly = 1) { store.acquireLease(any(), 1, any(), any()) }
+        verify(exactly = 1) { store.dailyQuota(any(), 3, any(), any(), true) }
+    }
+
+    @Test
+    fun `local active metric clears after success error cancellation and release failure`() {
+        allowRate()
+        every { store.dailyQuota(any(), 3, any(), any(), any()) } returns Mono.just(
+            StoreQuotaDecision(true, 2, Duration.ZERO, now.plusSeconds(100))
+        )
+        every { store.acquireLease(any(), 1, any(), any()) } returns Mono.just(
+            ConcurrencyDecision(true, 1, Duration.ZERO)
+        )
+        every { store.releaseLease(any(), any()) } returnsMany listOf(
+            Mono.just(false),
+            Mono.error(IllegalStateException("redis release failed")),
+            Mono.just(true)
+        )
+
+        StepVerifier.create(coordinator.protect("expensive", subject) { Mono.just("ok") })
+            .expectNext("ok")
+            .verifyComplete()
+        assertLocalActiveIsZero()
+
+        StepVerifier.create(
+            coordinator.protect("expensive", subject) {
+                Mono.error<String>(IllegalStateException("provider failed"))
+            }
+        ).expectError(IllegalStateException::class.java).verify()
+        assertLocalActiveIsZero()
+
+        val subscription = coordinator.protect("expensive", subject) {
+            Mono.never<String>()
+        }.subscribe()
+        subscription.dispose()
+        assertLocalActiveIsZero()
+        assertThat(meterRegistry.find("duit_concurrency_active").gauge()).isNull()
+    }
+
+    private fun assertLocalActiveIsZero() {
+        assertThat(
+            meterRegistry.get("duit_concurrency_active_local")
+                .tag("policy", "expensive")
+                .gauge()
+                .value()
+        ).isZero()
     }
 
     private fun allowRate() {

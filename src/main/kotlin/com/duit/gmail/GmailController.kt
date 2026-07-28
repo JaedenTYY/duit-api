@@ -20,8 +20,9 @@ import reactor.core.publisher.Mono
 import java.net.URI
 import java.util.UUID
 import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
-import com.duit.ratelimit.RateLimitWebFilter
+import com.duit.ratelimit.RateLimitSubjectTypes
 
 @RestController
 @RequestMapping("/gmail")
@@ -74,8 +75,8 @@ class GmailController(
         exchange: ServerWebExchange
     ): Mono<ApiResponse<GmailSyncResponse>> =
         rateLimitCoordinator.protect(
-            RateLimitWebFilter.GMAIL_SYNC,
-            RateLimitSubject("user", userId.toString())
+            RateLimitPolicyNames.GMAIL_SYNC,
+            RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString())
         ) {
             syncService.sync(userId)
         }.map { it.toApiResponse(exchange) }

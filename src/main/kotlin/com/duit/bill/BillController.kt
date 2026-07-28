@@ -21,13 +21,16 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
 import java.util.UUID
 import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
-import com.duit.ratelimit.RateLimitWebFilter
+import com.duit.ratelimit.RateLimitSubjectTypes
+import com.duit.receipt.ReceiptUploadReader
 
 @RestController
 @RequestMapping("/bills")
 class BillController(
     private val billSplitService: BillSplitService,
+    private val receiptUploadReader: ReceiptUploadReader,
     private val rateLimitCoordinator: RateLimitCoordinator
 ) {
 
@@ -37,13 +40,19 @@ class BillController(
         @AuthenticationPrincipal userId: UUID,
         @RequestPart("file") file: FilePart,
         exchange: ServerWebExchange
-    ): ApiResponse<BillResponse> =
-        rateLimitCoordinator.protectSuspend(
-            RateLimitWebFilter.RECEIPT_PROCESSING,
-            RateLimitSubject("user", userId.toString())
-        ) {
-            billSplitService.createFromReceipt(userId, file)
+    ): ApiResponse<BillResponse> {
+        val subject = RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString())
+        val permit = rateLimitCoordinator.requireConsumedPermit(
+            exchange,
+            RateLimitPolicyNames.RECEIPT_PROCESSING,
+            subject
+        )
+        val upload = receiptUploadReader.read(file)
+        billSplitService.validateReceiptUpload(upload)
+        return rateLimitCoordinator.protectAfterRateCheckSuspend(permit) {
+            billSplitService.createFromReceipt(userId, upload)
         }.toApiResponse(exchange)
+    }
 
     @GetMapping("/{id}")
     suspend fun getBill(

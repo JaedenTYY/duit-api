@@ -2,6 +2,8 @@ package com.duit.ratelimit
 
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.beans.factory.SmartInitializingSingleton
+import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.validation.annotation.Validated
 import java.time.Duration
@@ -30,7 +32,28 @@ data class RateLimitProperties(
     }
 
     fun policy(name: String): RateLimitPolicyProperties =
-        requireNotNull(policies[name]) { "Unknown rate-limit policy '$name'" }
+        policies[name] ?: throw RateLimitConfigurationException(
+            "Required rate-limit policy is not configured"
+        )
+
+    fun validateRequiredPolicies() {
+        if (!enabled) return
+        val missing = RateLimitPolicyNames.REQUIRED_BUILT_INS - policies.keys
+        if (missing.isNotEmpty()) {
+            throw RateLimitConfigurationException(
+                "Missing required rate-limit policies: ${missing.sorted().joinToString(", ")}"
+            )
+        }
+    }
+
+    fun validateSubject(policyName: String, subject: RateLimitSubject) {
+        val policy = policy(policyName)
+        if (subject.type !in policy.identityStrategy.permittedSubjectTypes) {
+            throw RateLimitConfigurationException(
+                "Rate-limit policy '$policyName' received an incompatible identity type"
+            )
+        }
+    }
 
     companion object {
         const val MINIMUM_KEY_BYTES = 32
@@ -84,14 +107,35 @@ enum class RateLimitFailureMode {
 }
 
 enum class RateLimitIdentityStrategy {
-    IP,
-    EMAIL_AND_IP,
-    USER,
-    USER_AND_RESOURCE,
-    GUEST_TOKEN_AND_IP,
-    GLOBAL
+    IP {
+        override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.IP)
+    },
+    EMAIL_AND_IP {
+        override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.EMAIL_AND_IP)
+    },
+    USER {
+        override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.USER)
+    },
+    USER_AND_RESOURCE {
+        override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.USER_AND_RESOURCE)
+    },
+    GUEST_TOKEN_AND_IP {
+        override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.GUEST_TOKEN_AND_IP)
+    },
+    GLOBAL {
+        override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.GLOBAL)
+    };
+
+    abstract val permittedSubjectTypes: Set<String>
 }
 
 @Configuration
 @EnableConfigurationProperties(RateLimitProperties::class)
-class RateLimitConfiguration
+class RateLimitConfiguration {
+    @Bean
+    fun rateLimitPolicyConfigurationValidator(
+        properties: RateLimitProperties
+    ): SmartInitializingSingleton = SmartInitializingSingleton {
+        properties.validateRequiredPolicies()
+    }
+}

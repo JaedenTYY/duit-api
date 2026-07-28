@@ -44,7 +44,7 @@ class MerchantController(
         resolutionService.resolveByMerchantName(
             userId,
             name,
-            protectSemanticFallback = true
+            SemanticCallMode.INTERACTIVE
         ).toApiResponse(exchange)
 
     @PutMapping("/{merchantId}/category-preference")

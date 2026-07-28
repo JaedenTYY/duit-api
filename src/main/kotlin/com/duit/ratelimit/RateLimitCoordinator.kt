@@ -3,6 +3,7 @@ package com.duit.ratelimit
 import kotlinx.coroutines.reactor.awaitSingle
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
+import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.time.Clock
@@ -24,6 +25,7 @@ class RateLimitCoordinator(
 
     fun check(policyName: String, subject: RateLimitSubject): Mono<RateLimitDecision> {
         if (!properties.enabled) return Mono.just(disabledDecision(policyName))
+        properties.validateSubject(policyName, subject)
         val policy = properties.policy(policyName)
         val key = identityHasher.redisIdentity(policyName, subject)
         return store.consumeToken(key, policy)
@@ -49,12 +51,21 @@ class RateLimitCoordinator(
             }
     }
 
+    fun checkAll(checks: List<RateLimitCheck>): Mono<RateLimitDecision> {
+        require(checks.isNotEmpty()) { "At least one rate-limit check is required" }
+        return Flux.fromIterable(checks)
+            .concatMap { item -> check(item.policyName, item.subject) }
+            .collectList()
+            .map(::combineDecisions)
+    }
+
     fun <T> protect(
         policyName: String,
         subject: RateLimitSubject,
         operation: () -> Mono<T>
     ): Mono<T> {
         if (!properties.enabled) return Mono.defer(operation)
+        properties.validateSubject(policyName, subject)
         val policy = properties.policy(policyName)
         val key = identityHasher.redisIdentity(policyName, subject)
         return check(policyName, subject)
@@ -72,6 +83,45 @@ class RateLimitCoordinator(
         kotlinx.coroutines.reactor.mono { operation() }
     }.awaitSingle()
 
+    fun requireConsumedPermit(
+        exchange: ServerWebExchange,
+        policyName: String,
+        subject: RateLimitSubject
+    ): ConsumedRateLimitPermit {
+        if (!properties.enabled) return ConsumedRateLimitPermit(policyName, subject)
+        properties.validateSubject(policyName, subject)
+        return consumedPermits(exchange)
+            .firstOrNull { it.policyName == policyName && it.subject == subject }
+            ?: throw RateLimitConfigurationException(
+                "Required pre-body rate-limit decision is missing"
+            )
+    }
+
+    fun recordConsumedPermit(
+        exchange: ServerWebExchange,
+        permit: ConsumedRateLimitPermit
+    ) {
+        consumedPermits(exchange).add(permit)
+    }
+
+    fun <T> protectAfterRateCheck(
+        permit: ConsumedRateLimitPermit,
+        operation: () -> Mono<T>
+    ): Mono<T> {
+        if (!properties.enabled) return Mono.defer(operation)
+        properties.validateSubject(permit.policyName, permit.subject)
+        val policy = properties.policy(permit.policyName)
+        val key = identityHasher.redisIdentity(permit.policyName, permit.subject)
+        return protectAfterRate(permit.policyName, policy, key, operation)
+    }
+
+    suspend fun <T> protectAfterRateCheckSuspend(
+        permit: ConsumedRateLimitPermit,
+        operation: suspend () -> T
+    ): T = protectAfterRateCheck(permit) {
+        kotlinx.coroutines.reactor.mono { operation() }
+    }.awaitSingle()
+
     private fun <T> protectAfterRate(
         policyName: String,
         policy: RateLimitPolicyProperties,
@@ -85,16 +135,21 @@ class RateLimitCoordinator(
                 } else {
                     acquireLeases(policyName, policy, key)
                         .flatMap { leases ->
-                            Mono.usingWhen(
-                                Mono.just(leases),
-                                {
-                                    consumeQuota(policyName, policy, key)
-                                        .then(Mono.defer(operation))
-                                },
-                                ::releaseLeases,
-                                { acquired, _ -> releaseLeases(acquired) },
-                                ::releaseLeases
-                            )
+                            Mono.defer {
+                                metrics.protectedOperationStarted(policyName)
+                                Mono.usingWhen(
+                                    Mono.just(leases),
+                                    {
+                                        consumeQuota(policyName, policy, key)
+                                            .then(Mono.defer(operation))
+                                    },
+                                    ::releaseLeases,
+                                    { acquired, _ -> releaseLeases(acquired) },
+                                    ::releaseLeases
+                                ).doFinally {
+                                    metrics.protectedOperationFinished(policyName)
+                                }
+                            }
                         }
                 }
             }
@@ -155,7 +210,7 @@ class RateLimitCoordinator(
             policy.globalConcurrencyLimit?.let { limit ->
                 val globalKey = identityHasher.redisIdentity(
                     policyName,
-                    RateLimitSubject("global", "global")
+                    RateLimitSubject(RateLimitSubjectTypes.GLOBAL, "global")
                 )
                 add(LeaseRequest("$globalKey:global", limit))
             }
@@ -198,7 +253,6 @@ class RateLimitCoordinator(
                 )
             } else {
                 metrics.lease(policyName, OUTCOME_ALLOWED)
-                metrics.leaseAcquired(policyName)
                 val lease = AcquiredLease(request.key, owner, policyName)
                 acquireSequentially(policyName, policy, requests.drop(1), acquired + lease)
             }
@@ -218,9 +272,6 @@ class RateLimitCoordinator(
         Flux.fromIterable(leases.asReversed())
             .concatMap { lease ->
                 store.releaseLease(lease.key, lease.ownerToken)
-                    .doOnNext { released ->
-                        if (released) metrics.leaseReleased(lease.policyName)
-                    }
                     .onErrorResume { error ->
                         logger.warn(
                             "concurrency lease release failed policy={}",
@@ -276,6 +327,33 @@ class RateLimitCoordinator(
             Mono.error(RateLimitServiceUnavailableException(policyName, error))
         }
 
+    private fun combineDecisions(decisions: List<RateLimitDecision>): RateLimitDecision {
+        val denied = decisions.filterNot { it.allowed }
+        if (denied.isEmpty()) {
+            return RateLimitDecision(
+                allowed = true,
+                policyName = COMBINED_POLICY,
+                effectiveLimit = Long.MAX_VALUE,
+                remaining = null,
+                retryAfter = Duration.ZERO,
+                resetAt = null
+            )
+        }
+        return RateLimitDecision(
+            allowed = false,
+            policyName = COMBINED_POLICY,
+            effectiveLimit = Long.MAX_VALUE,
+            remaining = null,
+            retryAfter = denied.maxOf { it.retryAfter },
+            resetAt = null
+        )
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun consumedPermits(exchange: ServerWebExchange): MutableList<ConsumedRateLimitPermit> =
+        exchange.attributes.computeIfAbsent(CONSUMED_PERMITS_ATTRIBUTE) { mutableListOf<ConsumedRateLimitPermit>() }
+            as MutableList<ConsumedRateLimitPermit>
+
     private fun StoreQuotaDecision.toDecision(policyName: String, quota: Long) =
         QuotaDecision(allowed, policyName, quota, remaining, retryAfter, resetAt)
 
@@ -289,5 +367,8 @@ class RateLimitCoordinator(
         private const val OUTCOME_ALLOWED = "allowed"
         private const val OUTCOME_DENIED = "denied"
         private const val OUTCOME_UNAVAILABLE = "unavailable"
+        private const val COMBINED_POLICY = "combined"
+        private const val CONSUMED_PERMITS_ATTRIBUTE =
+            "com.duit.ratelimit.consumed-permits"
     }
 }

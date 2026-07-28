@@ -87,6 +87,43 @@ class RedisRateLimitStoreIntegrationTest {
         assertThat(recovered.acquired).isTrue()
     }
 
+    @Test
+    fun `independent guest IP bucket constrains concurrent token rotation`() {
+        val ipPolicy = policy(3, 3, Duration.ofHours(1))
+        val tokenPolicy = policy(60, 60, Duration.ofHours(1))
+        val properties = RateLimitProperties(
+            enabled = true,
+            keySecret = testRateLimitKey("guest-integration")
+        )
+        val hasher = RateLimitIdentityHasher(properties)
+        val rawIp = "203.0.113.41"
+        val ipKey = hasher.redisIdentity(
+            RateLimitPolicyNames.GUEST_READ_IP,
+            RateLimitSubject(RateLimitSubjectTypes.IP, rawIp)
+        )
+
+        val results = Flux.range(1, 20)
+            .flatMap { index ->
+                val rawToken = "rotating-token-$index"
+                val tokenKey = hasher.redisIdentity(
+                    RateLimitPolicyNames.GUEST_READ_TOKEN_IP,
+                    RateLimitSubject(
+                        RateLimitSubjectTypes.GUEST_TOKEN_AND_IP,
+                        "$rawToken|$rawIp"
+                    )
+                )
+                store.consumeToken(ipKey, ipPolicy)
+                    .zipWith(store.consumeToken(tokenKey, tokenPolicy))
+                    .map { it.t1.allowed && it.t2.allowed }
+            }
+            .collectList()
+            .block()!!
+
+        assertThat(results.count { it }).isEqualTo(3)
+        val keys = template.keys("duit:rl:*").collectList().block()!!
+        assertThat(keys).noneMatch { it.contains(rawIp) || it.contains("rotating-token") }
+    }
+
     private fun policy(
         capacity: Long,
         refillTokens: Long,
@@ -104,6 +141,7 @@ class RedisRateLimitStoreIntegrationTest {
             .withExposedPorts(6379)
 
         private lateinit var factory: LettuceConnectionFactory
+        private lateinit var template: ReactiveStringRedisTemplate
         private lateinit var store: RedisRateLimitStore
 
         @BeforeAll
@@ -116,8 +154,9 @@ class RedisRateLimitStoreIntegrationTest {
                 keySecret = testRateLimitKey(),
                 redisTimeout = Duration.ofSeconds(2)
             )
+            template = ReactiveStringRedisTemplate(factory)
             store = RedisRateLimitStore(
-                ReactiveStringRedisTemplate(factory),
+                template,
                 properties,
                 SimpleMeterRegistry()
             )

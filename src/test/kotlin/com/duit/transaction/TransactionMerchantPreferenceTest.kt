@@ -7,6 +7,8 @@ import com.duit.merchant.Merchant
 import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.MerchantRepository
 import com.duit.merchant.MerchantService
+import com.duit.merchant.MerchantLookupResult
+import com.duit.merchant.SemanticCallMode
 import com.duit.merchant.UserMerchantCategoryPreferenceService
 import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import io.mockk.coEvery
@@ -45,7 +47,13 @@ class TransactionMerchantPreferenceTest {
         val merchant = Merchant(merchantId, "Shared Merchant", "sharedmerchant", null)
         val category = Category(explicitCategoryId, "Transport", null, null)
         coEvery { preferenceService.requireCategory(explicitCategoryId) } returns Unit
-        coEvery { merchantService.findOrCreate("Shared Merchant") } returns merchant
+        coEvery {
+            merchantService.findOrCreate(
+                userId,
+                "Shared Merchant",
+                SemanticCallMode.NO_PROVIDER_CALL
+            )
+        } returns MerchantLookupResult(merchant)
         coEvery { transactionRepository.save(any()) } answers {
             firstArg<Transaction>().copy(id = UUID.randomUUID())
         }
@@ -67,8 +75,50 @@ class TransactionMerchantPreferenceTest {
         )
 
         assertEquals(explicitCategoryId, response.categoryId)
-        coVerify(exactly = 0) { resolutionService.resolveForMerchant(any(), any()) }
+        coVerify(exactly = 0) { resolutionService.resolveForMerchant(any(), any(), any()) }
         coVerify(exactly = 0) { preferenceService.upsert(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `manual unknown merchant explicitly uses protected interactive semantic creation`() = runBlocking {
+        val userId = UUID.randomUUID()
+        val merchantId = UUID.randomUUID()
+        val merchant = Merchant(merchantId, "Unknown Merchant", "unknownmerchant", null)
+        val semantic = com.duit.merchant.CategorisationResult.none("Unknown Merchant")
+        coEvery {
+            merchantService.findOrCreate(
+                userId,
+                "Unknown Merchant",
+                SemanticCallMode.INTERACTIVE
+            )
+        } returns MerchantLookupResult(merchant, semantic)
+        coEvery { transactionRepository.save(any()) } answers {
+            firstArg<Transaction>().copy(id = UUID.randomUUID())
+        }
+        coEvery { anomalyDetectionService.processTransaction(any()) } returns mockk(relaxed = true)
+        coEvery { merchantRepository.findById(merchantId) } returns merchant
+
+        service.createTransaction(
+            userId,
+            CreateTransactionRequest(
+                amount = BigDecimal("20.00"),
+                currency = "MYR",
+                categoryId = null,
+                description = null,
+                occurredAt = Instant.parse("2026-07-01T00:00:00Z"),
+                fxRate = null,
+                merchantName = "Unknown Merchant"
+            )
+        )
+
+        coVerify(exactly = 1) {
+            merchantService.findOrCreate(
+                userId,
+                "Unknown Merchant",
+                SemanticCallMode.INTERACTIVE
+            )
+        }
+        coVerify(exactly = 0) { resolutionService.resolveForMerchant(any(), any(), any()) }
     }
 
     @Test

@@ -11,8 +11,9 @@ import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
 import java.util.UUID
 import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
-import com.duit.ratelimit.RateLimitWebFilter
+import com.duit.ratelimit.RateLimitSubjectTypes
 
 @RestController
 @RequestMapping("/insights")
@@ -43,8 +44,8 @@ class InsightController(
         exchange: ServerWebExchange
     ): Mono<ApiResponse<Insight>> =
         rateLimitCoordinator.protect(
-            RateLimitWebFilter.INSIGHT_GENERATION,
-            RateLimitSubject("user", userId.toString())
+            RateLimitPolicyNames.INSIGHT_GENERATION,
+            RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString())
         ) {
             weeklyInsightGeneratorService.generate(userId)
         }

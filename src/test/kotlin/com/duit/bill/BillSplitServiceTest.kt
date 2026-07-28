@@ -9,6 +9,7 @@ import com.duit.receipt.ReceiptExtraction
 import com.duit.receipt.ReceiptExtractionRepository
 import com.duit.receipt.ReceiptExtractionResponse
 import com.duit.receipt.ReceiptService
+import com.duit.receipt.ReceiptUpload
 import com.duit.receipt.SidecarOcrProvider
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.mockk.coEvery
@@ -20,11 +21,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
-import org.springframework.core.io.buffer.DefaultDataBufferFactory
-import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
-import org.springframework.http.codec.multipart.FilePart
-import reactor.core.publisher.Flux
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -69,7 +66,7 @@ class BillSplitServiceTest {
             )
         }
 
-        val response = service.createFromReceipt(ownerId, imagePart())
+        val response = service.createFromReceipt(ownerId, imageUpload())
 
         assertEquals(billId, response.id)
         assertEquals("share-token", response.shareToken)
@@ -109,7 +106,13 @@ class BillSplitServiceTest {
             preferenceService = mockk(),
             anomalyDetectionService = mockk()
         )
-        coEvery { mockCategoryResolutionService.resolveByMerchantName(any(), any()) } returns com.duit.merchant.CategorisationResult(
+        coEvery {
+            mockCategoryResolutionService.resolveByMerchantName(
+                any(),
+                any(),
+                com.duit.merchant.SemanticCallMode.ENCLOSED_BY_EXPENSIVE_OPERATION
+            )
+        } returns com.duit.merchant.CategorisationResult(
             merchantId = null,
             merchantName = "mock",
             categoryId = null,
@@ -146,7 +149,7 @@ class BillSplitServiceTest {
             )
         }
 
-        val response = service.createFromReceipt(ownerId, imagePart())
+        val response = service.createFromReceipt(ownerId, imageUpload())
 
         assertEquals(billId, response.id)
         assertEquals("Drip & Brew Cafe", response.merchantName)
@@ -346,12 +349,8 @@ class BillSplitServiceTest {
         participantToken = "participant-token"
     )
 
-    private fun imagePart(): FilePart {
-        val headers = HttpHeaders().apply { contentType = MediaType.IMAGE_JPEG }
-        val buffer = DefaultDataBufferFactory().wrap(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()))
-        return mockk {
-            every { headers() } returns headers
-            every { content() } returns Flux.just(buffer)
-        }
-    }
+    private fun imageUpload() = ReceiptUpload(
+        byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte()),
+        MediaType.IMAGE_JPEG_VALUE
+    )
 }

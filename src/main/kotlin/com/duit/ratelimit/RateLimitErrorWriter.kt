@@ -31,7 +31,9 @@ class RateLimitErrorWriter(
         val decision = exception.decision
         val headers = exchange.response.headers
         headers.set(HttpHeaders.RETRY_AFTER, wholeSeconds(decision.retryAfter).toString())
-        headers.set(RATE_LIMIT_LIMIT, decision.effectiveLimit.toString())
+        if (decision.effectiveLimit != Long.MAX_VALUE) {
+            headers.set(RATE_LIMIT_LIMIT, decision.effectiveLimit.toString())
+        }
         decision.remaining?.let { headers.set(RATE_LIMIT_REMAINING, it.coerceAtLeast(0).toString()) }
         decision.resetAt?.let { headers.set(RATE_LIMIT_RESET, it.epochSecond.toString()) }
         return write(exchange, HttpStatus.TOO_MANY_REQUESTS, code, message)

@@ -33,11 +33,11 @@ class RateLimitMetrics(
         counter("duit_concurrency_lease_decisions_total", policy, outcome).increment()
     }
 
-    fun leaseAcquired(policy: String) {
+    fun protectedOperationStarted(policy: String) {
         activeGauge(policy).incrementAndGet()
     }
 
-    fun leaseReleased(policy: String) {
+    fun protectedOperationFinished(policy: String) {
         activeGauge(policy).updateAndGet { current -> (current - 1).coerceAtLeast(0) }
     }
 
@@ -52,7 +52,7 @@ class RateLimitMetrics(
     private fun activeGauge(policy: String): AtomicInteger =
         active.computeIfAbsent(policy) {
             AtomicInteger().also { value ->
-                Gauge.builder("duit_concurrency_active", value) { it.get().toDouble() }
+                Gauge.builder("duit_concurrency_active_local", value) { it.get().toDouble() }
                     .tag("policy", policy)
                     .register(registry)
             }

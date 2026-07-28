@@ -2,10 +2,8 @@ package com.duit.bill
 
 import com.duit.receipt.ExtractedReceiptData
 import com.duit.receipt.ReceiptService
+import com.duit.receipt.ReceiptUpload
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.reactor.awaitSingle
-import org.springframework.http.MediaType
-import org.springframework.http.codec.multipart.FilePart
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
@@ -30,14 +28,17 @@ class BillSplitService(
     private val displayScale = 2
     private val roundingMode = RoundingMode.HALF_UP
 
+    fun validateReceiptUpload(upload: ReceiptUpload) {
+        receiptService.validateReceiptImage(upload.bytes, upload.contentType)
+    }
+
     @Transactional
-    suspend fun createFromReceipt(ownerUserId: UUID, file: FilePart): BillResponse {
-        val bytes = file.bytes()
-        if (bytes.isEmpty()) {
-            throw BillValidationException("Receipt image is empty")
-        }
-        val contentType = file.headers().contentType?.toString() ?: MediaType.IMAGE_JPEG_VALUE
-        val extraction = receiptService.processReceipt(ownerUserId, bytes, contentType)
+    suspend fun createFromReceipt(ownerUserId: UUID, upload: ReceiptUpload): BillResponse {
+        val extraction = receiptService.processReceipt(
+            ownerUserId,
+            upload.bytes,
+            upload.contentType
+        )
         val receipt = extraction.extractedData
         if (receipt.lineItems.isEmpty()) {
             throw BillValidationException("Receipt must contain at least one line item")
@@ -290,22 +291,6 @@ class BillSplitService(
     }
 
     private fun BigDecimal.money(): BigDecimal = setScale(moneyScale, roundingMode)
-
-    private suspend fun FilePart.bytes(): ByteArray =
-        content().map { it.asByteBuffer() }
-            .collectList()
-            .map { buffers ->
-                val totalSize = buffers.sumOf { it.remaining() }
-                val bytes = ByteArray(totalSize)
-                var offset = 0
-                buffers.forEach { buffer ->
-                    val size = buffer.remaining()
-                    buffer.get(bytes, offset, size)
-                    offset += size
-                }
-                bytes
-            }
-            .awaitSingle()
 
     private data class DraftBillItem(
         val name: String,

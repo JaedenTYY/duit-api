@@ -2,6 +2,10 @@ package com.duit.statement
 
 import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
+import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitPolicyNames
+import com.duit.ratelimit.RateLimitSubject
+import com.duit.ratelimit.RateLimitSubjectTypes
 import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.core.io.buffer.DataBufferLimitException
 import org.springframework.http.HttpStatus
@@ -24,7 +28,8 @@ import java.util.UUID
 @RequestMapping("/statements")
 class StatementController(
     private val statementService: StatementService,
-    private val importService: StatementImportService
+    private val importService: StatementImportService,
+    private val rateLimitCoordinator: RateLimitCoordinator
 ) {
     @PostMapping("/upload")
     @ResponseStatus(HttpStatus.CREATED)
@@ -33,7 +38,15 @@ class StatementController(
         @RequestPart("file") file: FilePart,
         exchange: ServerWebExchange
     ): Mono<ApiResponse<StatementUploadResponse>> =
-        DataBufferUtils.join(file.content(), StatementPdfValidator.MAX_PDF_BYTES + 1)
+        Mono.fromSupplier {
+            val subject = RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString())
+            rateLimitCoordinator.requireConsumedPermit(
+                exchange,
+                RateLimitPolicyNames.STATEMENT_PROCESSING,
+                subject
+            )
+        }.flatMap { permit ->
+            DataBufferUtils.join(file.content(), StatementPdfValidator.MAX_PDF_BYTES + 1)
             .map { buffer ->
                 try {
                     ByteArray(buffer.readableByteCount()).also(buffer::read)
@@ -46,13 +59,15 @@ class StatementController(
                     userId = userId,
                     originalFileName = file.filename(),
                     contentType = file.headers().contentType?.toString(),
-                    bytes = bytes
+                    bytes = bytes,
+                    permit = permit
                 )
             }
             .onErrorMap(DataBufferLimitException::class.java) {
                 StatementValidationException("PDF must not exceed 10 MB")
             }
             .map { it.toApiResponse(exchange) }
+        }
 
     @GetMapping("/{uploadId}")
     fun get(

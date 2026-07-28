@@ -387,10 +387,12 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
             HttpHeaders.RETRY_AFTER,
             com.duit.ratelimit.RateLimitErrorWriter.wholeSeconds(ex.decision.retryAfter).toString()
         )
-        headers.set(
-            com.duit.ratelimit.RateLimitErrorWriter.RATE_LIMIT_LIMIT,
-            ex.decision.effectiveLimit.toString()
-        )
+        if (ex.decision.effectiveLimit != Long.MAX_VALUE) {
+            headers.set(
+                com.duit.ratelimit.RateLimitErrorWriter.RATE_LIMIT_LIMIT,
+                ex.decision.effectiveLimit.toString()
+            )
+        }
         ex.decision.remaining?.let {
             headers.set(com.duit.ratelimit.RateLimitErrorWriter.RATE_LIMIT_REMAINING, it.toString())
         }

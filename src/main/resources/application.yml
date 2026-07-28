@@ -149,16 +149,28 @@ app:
         concurrency-lease-duration: ${RATE_LIMIT_MERCHANT_LEASE:30s}
         failure-mode: FAIL_CLOSED
         identity-strategy: USER
-      guest-read:
-        capacity: ${RATE_LIMIT_GUEST_READ_CAPACITY:60}
-        refill-tokens: ${RATE_LIMIT_GUEST_READ_REFILL_TOKENS:60}
-        refill-period: ${RATE_LIMIT_GUEST_READ_REFILL_PERIOD:1m}
+      guest-read-ip:
+        capacity: ${RATE_LIMIT_GUEST_READ_IP_CAPACITY:120}
+        refill-tokens: ${RATE_LIMIT_GUEST_READ_IP_REFILL_TOKENS:120}
+        refill-period: ${RATE_LIMIT_GUEST_READ_IP_REFILL_PERIOD:1m}
+        failure-mode: FAIL_OPEN
+        identity-strategy: IP
+      guest-read-token-ip:
+        capacity: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_CAPACITY:60}
+        refill-tokens: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_REFILL_TOKENS:60}
+        refill-period: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_REFILL_PERIOD:1m}
         failure-mode: FAIL_OPEN
         identity-strategy: GUEST_TOKEN_AND_IP
-      guest-write:
-        capacity: ${RATE_LIMIT_GUEST_WRITE_CAPACITY:15}
-        refill-tokens: ${RATE_LIMIT_GUEST_WRITE_REFILL_TOKENS:15}
-        refill-period: ${RATE_LIMIT_GUEST_WRITE_REFILL_PERIOD:5m}
+      guest-write-ip:
+        capacity: ${RATE_LIMIT_GUEST_WRITE_IP_CAPACITY:30}
+        refill-tokens: ${RATE_LIMIT_GUEST_WRITE_IP_REFILL_TOKENS:30}
+        refill-period: ${RATE_LIMIT_GUEST_WRITE_IP_REFILL_PERIOD:5m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: IP
+      guest-write-token-ip:
+        capacity: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_CAPACITY:15}
+        refill-tokens: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_REFILL_TOKENS:15}
+        refill-period: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_REFILL_PERIOD:5m}
         failure-mode: FAIL_CLOSED
         identity-strategy: GUEST_TOKEN_AND_IP
       authenticated-fallback:

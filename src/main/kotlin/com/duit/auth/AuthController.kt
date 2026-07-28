@@ -9,8 +9,9 @@ import org.springframework.web.server.ServerWebExchange
 import org.springframework.web.bind.annotation.*
 import com.duit.ratelimit.ClientIpResolver
 import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
-import com.duit.ratelimit.RateLimitWebFilter
+import com.duit.ratelimit.RateLimitSubjectTypes
 
 @RestController
 @RequestMapping("/auth")  // Vite proxy strips /api prefix → backend sees /auth/**
@@ -27,7 +28,7 @@ class AuthController(
     ): ApiResponse<AuthResponse> {
         val subject = authIdentity(request.email, exchange)
         return rateLimitCoordinator.protectSuspend(
-            RateLimitWebFilter.REGISTER_IDENTITY,
+            RateLimitPolicyNames.REGISTER_IDENTITY,
             subject
         ) {
             authService.register(request)
@@ -40,7 +41,7 @@ class AuthController(
         exchange: ServerWebExchange
     ): ApiResponse<AuthResponse> =
         rateLimitCoordinator.protectSuspend(
-            RateLimitWebFilter.LOGIN_IDENTITY,
+            RateLimitPolicyNames.LOGIN_IDENTITY,
             authIdentity(request.email, exchange)
         ) {
             authService.login(request)
@@ -59,7 +60,7 @@ class AuthController(
 
     private fun authIdentity(email: String, exchange: ServerWebExchange) =
         RateLimitSubject(
-            type = "email-and-ip",
+            type = RateLimitSubjectTypes.EMAIL_AND_IP,
             canonicalValue = "${EmailAddress.normalize(email)}|${clientIpResolver.resolve(exchange)}"
         )
 }

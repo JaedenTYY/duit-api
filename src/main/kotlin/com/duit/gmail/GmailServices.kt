@@ -1,6 +1,7 @@
 package com.duit.gmail
 
 import com.duit.merchant.MerchantCategoryResolutionService
+import com.duit.merchant.SemanticCallMode
 import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import com.duit.transaction.TransactionService
 import kotlinx.coroutines.reactor.mono
@@ -136,7 +137,13 @@ class GmailSyncService(
                         } else {
                             parsingService.parse(message)
                                 .flatMap { parsed ->
-                                    mono { categoryResolutionService.resolveByMerchantName(userId, parsed.merchantName) }
+                                    mono {
+                                        categoryResolutionService.resolveByMerchantName(
+                                            userId,
+                                            parsed.merchantName,
+                                            SemanticCallMode.ENCLOSED_BY_EXPENSIVE_OPERATION
+                                        )
+                                    }
                                         .flatMap { categorisation ->
                                             repository.insertExtraction(
                                                 userId,

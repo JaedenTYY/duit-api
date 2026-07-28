@@ -8,6 +8,7 @@ import com.duit.merchant.MerchantRepository
 import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.UserMerchantCategoryPreferenceService
 import com.duit.merchant.UserMerchantCategoryPreferenceSource
+import com.duit.merchant.SemanticCallMode
 import com.duit.merchant.userFacingMessage
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.stereotype.Service
@@ -81,9 +82,25 @@ class TransactionService(
         val amountMyr = amount.multiply(fxRate).setScale(moneyScale, roundingMode)
 
         request.categoryId?.let { preferenceService.requireCategory(it) }
-        val merchant = request.merchantName?.let { merchantService.findOrCreate(it) }
+        val merchantLookup = request.merchantName?.let {
+            merchantService.findOrCreate(
+                userId,
+                it,
+                if (request.categoryId == null) {
+                    SemanticCallMode.INTERACTIVE
+                } else {
+                    SemanticCallMode.NO_PROVIDER_CALL
+                }
+            )
+        }
+        val merchant = merchantLookup?.merchant
         val categorisation = merchant?.takeIf { request.categoryId == null }?.let {
-            categoryResolutionService.resolveForMerchant(userId, it)
+            merchantLookup.semanticCategorisation
+                ?: categoryResolutionService.resolveForMerchant(
+                    userId,
+                    it,
+                    SemanticCallMode.INTERACTIVE
+                )
         }
         val merchantId = merchant?.id
         
@@ -129,9 +146,17 @@ class TransactionService(
         rememberMerchantCategory: Boolean = false,
         preferenceSource: UserMerchantCategoryPreferenceSource? = null
     ): TransactionResponse {
-        val merchant = merchantService.findOrCreate(merchantName)
+        val merchant = merchantService.findOrCreate(
+            userId,
+            merchantName,
+            SemanticCallMode.NO_PROVIDER_CALL
+        ).merchant
         val categorisation = if (categoryId == null) {
-            categoryResolutionService.resolveForMerchant(userId, merchant)
+            categoryResolutionService.resolveForMerchant(
+                userId,
+                merchant,
+                SemanticCallMode.NO_PROVIDER_CALL
+            )
         } else {
             null
         }

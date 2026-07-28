@@ -2,6 +2,7 @@ package com.duit.statement
 
 import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.UserMerchantCategoryPreferenceSource
+import com.duit.merchant.SemanticCallMode
 import com.duit.transaction.TransactionService
 import kotlinx.coroutines.reactor.mono
 import org.springframework.dao.DuplicateKeyException
@@ -11,8 +12,7 @@ import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.util.UUID
 import com.duit.ratelimit.RateLimitCoordinator
-import com.duit.ratelimit.RateLimitSubject
-import com.duit.ratelimit.RateLimitWebFilter
+import com.duit.ratelimit.ConsumedRateLimitPermit
 
 @Service
 class StatementService(
@@ -29,7 +29,8 @@ class StatementService(
         userId: UUID,
         originalFileName: String,
         contentType: String?,
-        bytes: ByteArray
+        bytes: ByteArray,
+        permit: ConsumedRateLimitPermit
     ): Mono<StatementUploadResponse> {
         val fileName = sanitizeFileName(originalFileName)
         pdfValidator.validate(fileName, contentType, bytes)
@@ -38,10 +39,7 @@ class StatementService(
         return repository.findUploadByHash(userId, fileHash)
             .flatMap(::withRows)
             .switchIfEmpty(
-                rateLimitCoordinator.protect(
-                    RateLimitWebFilter.STATEMENT_PROCESSING,
-                    RateLimitSubject("user", userId.toString())
-                ) {
+                rateLimitCoordinator.protectAfterRateCheck(permit) {
                     val rawText = if (parsingService.isMockMode()) {
                         Mono.just("")
                     } else {
@@ -110,7 +108,13 @@ class StatementService(
     ): Mono<List<CategorisedStatementDraft>> =
         Flux.fromIterable(drafts)
             .concatMap { draft ->
-                mono { categoryResolutionService.resolveByMerchantName(userId, draft.merchantName) }
+                mono {
+                    categoryResolutionService.resolveByMerchantName(
+                        userId,
+                        draft.merchantName,
+                        SemanticCallMode.ENCLOSED_BY_EXPENSIVE_OPERATION
+                    )
+                }
                     .map { result ->
                         CategorisedStatementDraft(
                             draft = draft,

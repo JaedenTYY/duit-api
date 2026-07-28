@@ -3,8 +3,15 @@ package com.duit.merchant
 import org.springframework.stereotype.Service
 import java.util.UUID
 import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
-import com.duit.ratelimit.RateLimitWebFilter
+import com.duit.ratelimit.RateLimitSubjectTypes
+
+enum class SemanticCallMode {
+    INTERACTIVE,
+    ENCLOSED_BY_EXPENSIVE_OPERATION,
+    NO_PROVIDER_CALL
+}
 
 /**
  * Resolves a category snapshot for one user and one canonical merchant. It never
@@ -21,7 +28,7 @@ class MerchantCategoryResolutionService(
     suspend fun resolveForMerchant(
         userId: UUID,
         merchant: Merchant,
-        protectSemanticFallback: Boolean = false
+        semanticCallMode: SemanticCallMode
     ): CategorisationResult {
         val merchantId = requireNotNull(merchant.id) { "Persisted merchant must have an ID" }
         val preference = preferenceService.find(userId, merchantId)
@@ -49,25 +56,25 @@ class MerchantCategoryResolutionService(
             userId,
             merchant.name,
             merchantId,
-            protectSemanticFallback
+            semanticCallMode
         )
     }
 
     suspend fun resolveByMerchantName(
         userId: UUID,
         merchantName: String,
-        protectSemanticFallback: Boolean = false
+        semanticCallMode: SemanticCallMode
     ): CategorisationResult {
         val validated = canonicalizer.validate(merchantName)
         val canonical = validated.canonical
         val existing = merchantRepository.findByCanonical(canonical)
         return if (existing != null) {
-            resolveForMerchant(userId, existing, protectSemanticFallback)
+            resolveForMerchant(userId, existing, semanticCallMode)
         } else {
             semanticCategorisation(
                 userId,
                 validated.displayName,
-                protectSemanticFallback = protectSemanticFallback
+                semanticCallMode = semanticCallMode
             )
         }
     }
@@ -76,16 +83,18 @@ class MerchantCategoryResolutionService(
         userId: UUID,
         merchantName: String,
         excludedMerchantId: UUID? = null,
-        protectSemanticFallback: Boolean
+        semanticCallMode: SemanticCallMode
     ): CategorisationResult {
-        if (!protectSemanticFallback) {
-            return globalCategorisationService.categorise(merchantName, excludedMerchantId)
-        }
-        return rateLimitCoordinator.protectSuspend(
-                RateLimitWebFilter.MERCHANT_SEMANTIC,
-                RateLimitSubject("user", userId.toString())
+        return when (semanticCallMode) {
+            SemanticCallMode.NO_PROVIDER_CALL -> CategorisationResult.none(merchantName)
+            SemanticCallMode.ENCLOSED_BY_EXPENSIVE_OPERATION ->
+                globalCategorisationService.categorise(merchantName, excludedMerchantId)
+            SemanticCallMode.INTERACTIVE -> rateLimitCoordinator.protectSuspend(
+                RateLimitPolicyNames.MERCHANT_SEMANTIC,
+                RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString())
             ) {
                 globalCategorisationService.categorise(merchantName, excludedMerchantId)
             }
+        }
     }
 }
