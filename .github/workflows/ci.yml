@@ -2,45 +2,83 @@ name: Backend CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [main]
   pull_request:
-    branches: [ "main" ]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  build:
+  unit-test:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
         with:
-          java-version: '21'
-          distribution: 'temurin'
-          cache: 'gradle'
-
-      - name: Run tests
-        run: ./gradlew test
-
-      - name: Run Redis rate-limit integration tests
-        run: ./gradlew redisIntegrationTest
-
-      - name: Run Flyway and PostgreSQL integration tests
-        run: ./gradlew databaseIntegrationTest
-
-      - name: Upload database integration-test report
+          java-version: "21"
+          distribution: temurin
+          cache: gradle
+      - name: Run unit tests
+        run: ./gradlew clean test
+      - name: Upload unit-test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: database-integration-test-report
-          path: build/reports/tests/databaseIntegrationTest
+          name: duit-api-unit-tests-${{ github.sha }}
+          path: build/reports/tests/test
           if-no-files-found: error
+          retention-days: 14
 
+  redis-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+      - name: Set up Java 21
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          java-version: "21"
+          distribution: temurin
+          cache: gradle
+      - name: Run Redis integration tests
+        run: ./gradlew redisIntegrationTest
       - name: Upload Redis integration-test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: redis-integration-test-report
+          name: duit-api-redis-integration-${{ github.sha }}
           path: build/reports/tests/redisIntegrationTest
           if-no-files-found: error
+          retention-days: 14
+
+  postgres-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+      - name: Set up Java 21
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          java-version: "21"
+          distribution: temurin
+          cache: gradle
+      - name: Run Flyway and PostgreSQL integration tests
+        run: ./gradlew databaseIntegrationTest
+      - name: Upload PostgreSQL integration-test report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-postgres-integration-${{ github.sha }}
+          path: build/reports/tests/databaseIntegrationTest
+          if-no-files-found: error
+          retention-days: 14

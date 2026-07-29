@@ -1,0 +1,56 @@
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: "02:00"
+      timezone: Asia/Kuala_Lumpur
+    open-pull-requests-limit: 5
+    labels: [dependencies, backend]
+    groups:
+      kotlin-and-spring-patches:
+        patterns: ["org.jetbrains.kotlin*", "org.springframework*"]
+        update-types: [patch, minor]
+      test-tooling-patches:
+        dependency-type: development
+        update-types: [patch, minor]
+
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: "02:30"
+      timezone: Asia/Kuala_Lumpur
+    open-pull-requests-limit: 5
+    labels: [dependencies, github-actions]
+    groups:
+      actions-patches:
+        patterns: ["*"]
+        update-types: [patch, minor]
+
+  - package-ecosystem: pip
+    directory: /services/ocr
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: "02:45"
+      timezone: Asia/Kuala_Lumpur
+    open-pull-requests-limit: 5
+    labels: [dependencies, ocr]
+
+  - package-ecosystem: docker
+    directory: /
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Asia/Kuala_Lumpur
+    open-pull-requests-limit: 5
+    labels: [dependencies, docker]

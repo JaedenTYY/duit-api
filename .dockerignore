@@ -4,6 +4,10 @@
 build
 out
 target
+docs
+src/test
+*.md
+docker-compose*.yml
 
 .idea
 .vscode
