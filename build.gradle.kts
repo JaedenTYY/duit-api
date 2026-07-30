@@ -80,7 +80,7 @@ dependencies {
     implementation("io.micrometer:micrometer-registry-prometheus")
 
     // Swagger OpenAPI
-    implementation("org.springdoc:springdoc-openapi-starter-webflux-ui:2.8.16")
+    implementation("org.springdoc:springdoc-openapi-starter-webflux-ui:3.0.3")
 
     // Fix macOS Netty DNS warning; the version is supplied by Spring Boot's BOM.
     runtimeOnly("io.netty:netty-resolver-dns-native-macos::osx-aarch_64")
