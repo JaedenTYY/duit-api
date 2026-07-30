@@ -1,5 +1,6 @@
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.cyclonedx.model.Component
+import org.gradle.api.artifacts.dsl.LockMode
 
 plugins {
     id("org.springframework.boot") version "3.5.16"
@@ -32,6 +33,7 @@ repositories {
 
 dependencyLocking {
     lockAllConfigurations()
+    lockMode.set(LockMode.STRICT)
 }
 
 dependencies {
@@ -141,6 +143,24 @@ tasks.register<JavaExec>("evaluateHst") {
     classpath = sourceSets["test"].runtimeClasspath
     mainClass.set("com.duit.anomaly.HstSyntheticEvaluationKt")
     args(layout.buildDirectory.file("reports/hst/evaluation.txt").get().asFile.absolutePath)
+}
+
+tasks.register("resolveAndLockAll") {
+    group = "dependency management"
+    description = "Resolves every project configuration and updates Gradle lock state; requires --write-locks"
+
+    doFirst {
+        check(gradle.startParameter.isWriteDependencyLocks) {
+            "resolveAndLockAll must be run with --write-locks"
+        }
+    }
+
+    doLast {
+        configurations
+            .filter { it.isCanBeResolved }
+            .sortedBy { it.name }
+            .forEach { it.resolve() }
+    }
 }
 
 tasks.cyclonedxDirectBom {

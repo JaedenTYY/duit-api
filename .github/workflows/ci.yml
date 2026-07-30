@@ -26,14 +26,42 @@ jobs:
           java-version: "21"
           distribution: temurin
           cache: gradle
+      - name: Verify dependency lock state
+        run: |
+          ./gradlew resolveAndLockAll --write-locks
+          git diff --exit-code -- gradle.lockfile
       - name: Run unit tests
         run: ./gradlew clean test
+      - name: Verify unit-test report exists
+        run: test -d build/reports/tests/test
+      - name: Run deterministic HST evaluation
+        run: |
+          ./gradlew evaluateHst
+          ./scripts/verify-hst-evaluation.sh build/reports/hst/evaluation.txt
+      - name: Verify HST evaluation report exists
+        run: test -f build/reports/hst/evaluation.txt
       - name: Upload unit-test report
-        if: always()
+        if: always() && hashFiles('build/reports/tests/test/**') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: duit-api-unit-tests-${{ github.sha }}
           path: build/reports/tests/test
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload HST evaluation report
+        if: always() && hashFiles('build/reports/hst/evaluation.txt') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-hst-evaluation-${{ github.sha }}
+          path: build/reports/hst/evaluation.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload dependency-verification report
+        if: failure() && hashFiles('build/reports/dependency-verification/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-unit-dependency-verification-${{ github.sha }}
+          path: build/reports/dependency-verification
           if-no-files-found: error
           retention-days: 14
 
@@ -51,12 +79,22 @@ jobs:
           cache: gradle
       - name: Run Redis integration tests
         run: ./gradlew redisIntegrationTest
+      - name: Verify Redis integration-test report exists
+        run: test -d build/reports/tests/redisIntegrationTest
       - name: Upload Redis integration-test report
-        if: always()
+        if: always() && hashFiles('build/reports/tests/redisIntegrationTest/**') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: duit-api-redis-integration-${{ github.sha }}
           path: build/reports/tests/redisIntegrationTest
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload dependency-verification report
+        if: failure() && hashFiles('build/reports/dependency-verification/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-redis-dependency-verification-${{ github.sha }}
+          path: build/reports/dependency-verification
           if-no-files-found: error
           retention-days: 14
 
@@ -74,11 +112,52 @@ jobs:
           cache: gradle
       - name: Run Flyway and PostgreSQL integration tests
         run: ./gradlew databaseIntegrationTest
+      - name: Verify PostgreSQL integration-test report exists
+        run: test -d build/reports/tests/databaseIntegrationTest
       - name: Upload PostgreSQL integration-test report
-        if: always()
+        if: always() && hashFiles('build/reports/tests/databaseIntegrationTest/**') != ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: duit-api-postgres-integration-${{ github.sha }}
           path: build/reports/tests/databaseIntegrationTest
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload dependency-verification report
+        if: failure() && hashFiles('build/reports/dependency-verification/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-postgres-dependency-verification-${{ github.sha }}
+          path: build/reports/dependency-verification
+          if-no-files-found: error
+          retention-days: 14
+
+  ocr-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python 3.11
+        uses: actions/setup-python@83679a892e2d95755f2dac6acb0bfd1e9ac5d548 # v6.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: services/ocr/requirements-test.lock
+      - name: Install hash-locked OCR dependencies
+        run: python -m pip install --require-hashes -r services/ocr/requirements-test.lock
+      - name: Verify OCR environment
+        run: python -m pip check
+      - name: Run OCR tests
+        run: |
+          mkdir -p services/ocr/build/reports
+          python -m pytest services/ocr/test_main.py -q \
+            --junitxml=services/ocr/build/reports/pytest.xml
+      - name: Verify OCR test report exists
+        run: test -f services/ocr/build/reports/pytest.xml
+      - name: Upload OCR test report
+        if: always() && hashFiles('services/ocr/build/reports/pytest.xml') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-ocr-pytest-${{ github.sha }}
+          path: services/ocr/build/reports/pytest.xml
           if-no-files-found: error
           retention-days: 14

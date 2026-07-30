@@ -11,8 +11,9 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.lock .
+RUN pip install --require-hashes --no-cache-dir -r requirements.lock \
+    && pip check
 
 COPY --chown=ocr:ocr main.py .
 

@@ -4,8 +4,9 @@ Baseline commit: `05896e97c82d2a1c866f7d6039441231733de273`
 
 Scan date: 2026-07-29. Trivy 0.70.0 scanned a CycloneDX 1.6 SBOM generated
 from the original Gradle graph and the separately deployed OCR
-`requirements.txt`. Reports in this directory are sanitised summaries; raw
-scanner JSON remains build output and is not committed.
+dependency graph. The remediated OCR graph is captured by the complete,
+hash-verified `requirements.lock`. Reports in this directory are sanitised
+summaries; raw scanner JSON remains build output and is not committed.
 
 ## Initial and final counts
 
