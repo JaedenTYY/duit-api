@@ -17,9 +17,6 @@ concurrency:
 
 jobs:
   analyse:
-    permissions:
-      contents: read
-      security-events: write
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -43,6 +40,20 @@ jobs:
           -Pkotlin.compiler.execution.strategy=in-process
           clean classes
       - name: Analyse
+        id: codeql-analyse
         uses: github/codeql-action/analyze@e4fba868fa4b1b91e1fdab776edc8cfbe6e9fb81 # v4.37.3
         with:
           category: /language:java-kotlin
+          output: build/reports/codeql
+          upload: never
+          upload-database: false
+      - name: Verify CodeQL SARIF exists
+        run: test -n "$(find build/reports/codeql -type f -name '*.sarif' -print -quit)"
+      - name: Upload CodeQL SARIF
+        if: always() && hashFiles('build/reports/codeql/**/*.sarif') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-codeql-${{ github.sha }}
+          path: build/reports/codeql
+          if-no-files-found: error
+          retention-days: 14

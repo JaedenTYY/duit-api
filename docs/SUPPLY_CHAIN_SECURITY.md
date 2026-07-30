@@ -109,9 +109,9 @@ unresolved dependency advisories and no exception file.
 ## CI controls
 
 All action references use a full 40-character commit SHA with the reviewed
-release in a comment. Workflow permissions default to `contents: read`; CodeQL
-alone receives `security-events: write`. Pull-request workflows receive no
-deployment credentials and no workflow deploys.
+release in a comment. Workflow permissions default to `contents: read`.
+Pull-request workflows receive no deployment credentials and no workflow
+deploys.
 
 CodeQL's instrumented Kotlin compilation runs in-process with a job-local 4 GiB
 Gradle heap. This avoids a second compiler-daemon heap and does not change
@@ -219,6 +219,7 @@ record. Never reuse artifacts built before the trust decision.
 - Advisory databases and package metadata can lag publication or contain
   errors.
 - Checksums prove artifact identity, not that the publisher is trustworthy.
-- CodeQL upload depends on GitHub code-scanning availability for the repository;
-  the workflow result is the authority.
+- GitHub code-scanning ingestion is not currently enabled for this repository.
+  CodeQL compilation and analysis remain enforced, and the generated SARIF is
+  retained as a bounded CI artifact for review.
 - This baseline does not provide build provenance signing or SLSA attestations.
