@@ -56,4 +56,6 @@ redis_data/
 
 # Test/runtime caches
 .pytest_cache/
+__pycache__/
+*.py[cod]
 target/

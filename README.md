@@ -7,6 +7,8 @@ JWT lifecycle, safe error handling, and request correlation are documented in
 Distributed limits, operational quotas, concurrency leases, and proxy trust are
 documented in
 [`docs/RATE_LIMITING_AND_ABUSE_PROTECTION.md`](docs/RATE_LIMITING_AND_ABUSE_PROTECTION.md).
+Dependency integrity, SBOMs, scanning, and update policy are documented in
+[`docs/SUPPLY_CHAIN_SECURITY.md`](docs/SUPPLY_CHAIN_SECURITY.md).
 
 `duit-api` is the Kotlin Spring Boot WebFlux backend for Duit, an AI-assisted
 personal finance application for Southeast Asian users. It owns authentication,
@@ -19,8 +21,8 @@ be enforced here.
 
 ## Tech Stack
 
-- Kotlin 1.9 and Java 21
-- Spring Boot 3.2 WebFlux
+- Kotlin 1.9.25 and Java 21
+- Spring Boot 3.5 WebFlux
 - Spring Security with JWT bearer authentication
 - R2DBC PostgreSQL for non-blocking request-path database access
 - Flyway migrations for schema management
@@ -327,11 +329,9 @@ The backend workflow runs on push and pull request:
 
 ```mermaid
 flowchart LR
-    Push["push / pull_request"] --> Checkout["actions/checkout@v4"]
-    Checkout --> Java["actions/setup-java@v4 with Temurin 21"]
-    Java --> Tests["./gradlew test"]
-    Tests --> RedisTests["./gradlew redisIntegrationTest"]
-    RedisTests --> DatabaseTests["./gradlew databaseIntegrationTest"]
+    Push["push / pull_request"] --> Tests["unit / Redis / PostgreSQL jobs"]
+    Push --> Supply["SBOM + dependency + filesystem + container scans"]
+    Push --> CodeQL["CodeQL Java/Kotlin"]
 ```
 
 Keeping `./gradlew clean test` green locally is the best predictor that the

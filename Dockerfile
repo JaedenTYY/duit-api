@@ -1,19 +1,21 @@
-FROM eclipse-temurin:21-jdk-jammy AS build
+# eclipse-temurin:21-jdk-jammy
+FROM eclipse-temurin:21-jdk-jammy@sha256:9d8dcf999b0bce2453e913823595a5ff2a4e8e9e5d5241b45280d0ff069818ec AS build
 
 WORKDIR /workspace
 
-COPY gradlew settings.gradle.kts build.gradle.kts ./
+COPY gradlew settings.gradle.kts build.gradle.kts gradle.lockfile ./
 COPY gradle ./gradle
 RUN chmod 0755 gradlew
 
-COPY src ./src
+COPY src/main ./src/main
 
 RUN ./gradlew --no-daemon clean bootJar \
     && test "$(find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar' | wc -l)" -eq 1 \
     && find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-plain.jar' \
         -exec cp '{}' /workspace/duit-api.jar ';'
 
-FROM eclipse-temurin:21-jre-jammy AS runtime
+# eclipse-temurin:21-jre-jammy
+FROM eclipse-temurin:21-jre-jammy@sha256:d63bd8d9b171999cbed8576f2c76e874dd4856791a358536e5c4d407e77edc13 AS runtime
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl \

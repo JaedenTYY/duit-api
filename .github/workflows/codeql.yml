@@ -1,0 +1,62 @@
+name: Backend CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-codeql-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyse:
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+      - name: Set up Java 21
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          java-version: "21"
+          distribution: temurin
+          cache: gradle
+      - name: Initialise CodeQL
+        uses: github/codeql-action/init@e4fba868fa4b1b91e1fdab776edc8cfbe6e9fb81 # v4.37.3
+        with:
+          languages: java-kotlin
+          build-mode: manual
+      - name: Compile application
+        run: >-
+          ./gradlew
+          -Dorg.gradle.jvmargs=-Xmx4g
+          -Pkotlin.compiler.execution.strategy=in-process
+          clean classes
+      - name: Analyse
+        id: codeql-analyse
+        uses: github/codeql-action/analyze@e4fba868fa4b1b91e1fdab776edc8cfbe6e9fb81 # v4.37.3
+        with:
+          category: /language:java-kotlin
+          output: build/reports/codeql
+          upload: never
+          upload-database: false
+      - name: Verify CodeQL SARIF exists
+        run: test -n "$(find build/reports/codeql -type f -name '*.sarif' -print -quit)"
+      - name: Upload CodeQL SARIF
+        if: always() && hashFiles('build/reports/codeql/**/*.sarif') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-codeql-${{ github.sha }}
+          path: build/reports/codeql
+          if-no-files-found: error
+          retention-days: 14

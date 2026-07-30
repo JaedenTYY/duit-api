@@ -1,0 +1,261 @@
+name: Backend Supply Chain
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-supply-chain-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-scan-and-sbom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+      - name: Set up Java 21
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          java-version: "21"
+          distribution: temurin
+          cache: gradle
+      - name: Verify action pinning
+        run: ./scripts/verify-action-pins.sh
+      - name: Generate validated CycloneDX SBOM
+        run: |
+          mkdir -p build/reports/security
+          ./gradlew cyclonedxBom cyclonedxDirectBom
+          ./scripts/summarize-sbom-licenses.sh \
+            build/reports/cyclonedx/bom.json \
+            build/reports/security/runtime-licenses.csv
+      - name: Scan runtime dependency SBOM
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: sbom
+          scan-ref: build/reports/cyclonedx/bom.json
+          format: table
+          output: build/reports/security/dependency-scan.txt
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: "1"
+      - name: Prepare OCR dependency scan input
+        run: |
+          mkdir -p build/reports/security/ocr-lock-scan
+          cp services/ocr/requirements.lock \
+            build/reports/security/ocr-lock-scan/requirements.txt
+      - name: Scan OCR service dependencies
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: build/reports/security/ocr-lock-scan
+          scanners: vuln
+          format: json
+          output: build/reports/security/ocr-dependency-scan.json
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: "1"
+      - name: Verify OCR lock was scanned
+        run: >-
+          jq --exit-status
+          'any(.Results[]?;
+          .Type == "pip" and (.Target | endswith("requirements.txt")))'
+          build/reports/security/ocr-dependency-scan.json
+      - name: Upload SBOM and dependency report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-sbom-and-dependency-scan-${{ github.sha }}
+          path: |
+            build/reports/cyclonedx/bom.json
+            build/reports/cyclonedx/bom.xml
+            build/reports/cyclonedx-direct/bom.json
+            build/reports/cyclonedx-direct/bom.xml
+            build/reports/security/runtime-licenses.csv
+            build/reports/security/dependency-scan.txt
+            build/reports/security/ocr-dependency-scan.json
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Upload dependency-verification report
+        if: failure() && hashFiles('build/reports/dependency-verification/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-sbom-dependency-verification-${{ github.sha }}
+          path: build/reports/dependency-verification
+          if-no-files-found: error
+          retention-days: 30
+
+  filesystem-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Scan repository secrets and configuration
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret,misconfig
+          format: table
+          output: trivy-filesystem-report.txt
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Upload filesystem scan report
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-filesystem-scan-${{ github.sha }}
+          path: trivy-filesystem-report.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  container-build-and-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - name: Build final production image
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: duit-api:supply-chain
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Build OCR runtime image
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: services/ocr
+          load: true
+          push: false
+          tags: duit-ocr:supply-chain
+          cache-from: type=gha,scope=ocr
+          cache-to: type=gha,mode=max,scope=ocr
+      - name: Prepare ephemeral smoke-test values
+        run: |
+          smoke_database_password="$(openssl rand -hex 24)"
+          smoke_jwt_secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$smoke_database_password"
+          echo "::add-mask::$smoke_jwt_secret"
+          {
+            echo "SMOKE_DATABASE_PASSWORD=$smoke_database_password"
+            echo "SMOKE_JWT_SECRET=$smoke_jwt_secret"
+          } >> "$GITHUB_ENV"
+      - name: Start isolated smoke-test dependencies
+        run: |
+          docker network create duit-supply-chain-smoke
+          docker run --detach \
+            --name duit-smoke-postgres \
+            --network duit-supply-chain-smoke \
+            --platform linux/amd64 \
+            --env POSTGRES_DB=duit \
+            --env POSTGRES_USER=duit \
+            --env POSTGRES_PASSWORD="$SMOKE_DATABASE_PASSWORD" \
+            timescale/timescaledb-ha:pg16.13-ts2.26.4@sha256:64634f33b19b2505176d6df95b879c078939b1fa3af5df3d8391dd26aaea3478
+          docker run --detach \
+            --name duit-smoke-redis \
+            --network duit-supply-chain-smoke \
+            redis:7.2-alpine@sha256:05a97a479bc73de66f087dc05b569010772880f778cc8671fa6b8aadee32e5c6
+          for attempt in {1..60}; do
+            if docker exec duit-smoke-postgres pg_isready -U duit -d duit >/dev/null 2>&1 \
+              && docker exec duit-smoke-redis redis-cli ping | grep -qx PONG; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs duit-smoke-postgres
+          docker logs duit-smoke-redis
+          exit 1
+      - name: Smoke test final runtime images
+        run: |
+          docker run --detach \
+            --name duit-smoke-ocr \
+            --network duit-supply-chain-smoke \
+            --publish 127.0.0.1:18082:8082 \
+            --env OCR_ENGINE=tesseract \
+            duit-ocr:supply-chain
+          docker run --detach \
+            --name duit-smoke-api \
+            --network duit-supply-chain-smoke \
+            --publish 127.0.0.1:18080:8080 \
+            --env SPRING_PROFILES_ACTIVE=prod \
+            --env DATABASE_URL=r2dbc:postgresql://duit-smoke-postgres:5432/duit \
+            --env JDBC_DATABASE_URL=jdbc:postgresql://duit-smoke-postgres:5432/duit \
+            --env DATABASE_USER=duit \
+            --env DATABASE_PASSWORD="$SMOKE_DATABASE_PASSWORD" \
+            --env REDIS_HOST=duit-smoke-redis \
+            --env REDIS_PORT=6379 \
+            --env JWT_SECRET="$SMOKE_JWT_SECRET" \
+            --env JWT_EXPIRY=3600 \
+            --env RATE_LIMIT_ENABLED=false \
+            --env CORS_ALLOWED_ORIGINS=https://example.test \
+            --env OCR_PROVIDER=mock \
+            --env AI_PROVIDER=mock \
+            --env APP_MOCK_AI=true \
+            --env STATEMENT_PROVIDER=mock \
+            --env GMAIL_PROVIDER=mock \
+            duit-api:supply-chain
+          for attempt in {1..90}; do
+            if curl --fail --silent http://127.0.0.1:18082/health >/dev/null \
+              && curl --fail --silent http://127.0.0.1:18080/actuator/health >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 90 ]; then
+              docker logs duit-smoke-ocr
+              docker logs duit-smoke-api
+              exit 1
+            fi
+            sleep 2
+          done
+          test "$(docker exec duit-smoke-postgres psql -U duit -d duit -Atc \
+            "SELECT string_agg(version, ',' ORDER BY installed_rank) FROM flyway_schema_history WHERE success")" \
+            = "1,2,3,4,5,6,7,8,9,10,11"
+      - name: Record local image IDs
+        run: |
+          mkdir -p build/reports/security
+          docker image inspect duit-api:supply-chain --format '{{.Id}}' > build/reports/security/container-image-digest.txt
+          docker image inspect duit-ocr:supply-chain --format '{{.Id}}' > build/reports/security/ocr-container-image-digest.txt
+      - name: Scan final runtime image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: duit-api:supply-chain
+          format: table
+          output: build/reports/security/container-scan.txt
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: "1"
+      - name: Scan OCR runtime image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: duit-ocr:supply-chain
+          format: table
+          output: build/reports/security/ocr-container-scan.txt
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: "1"
+      - name: Stop smoke-test containers
+        if: always()
+        run: |
+          docker rm --force \
+            duit-smoke-api \
+            duit-smoke-ocr \
+            duit-smoke-postgres \
+            duit-smoke-redis 2>/dev/null || true
+          docker network rm duit-supply-chain-smoke 2>/dev/null || true
+      - name: Upload container scan report
+        if: always() && hashFiles('build/reports/security/**') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-container-scan-${{ github.sha }}
+          path: build/reports/security
+          if-no-files-found: error
+          retention-days: 30
