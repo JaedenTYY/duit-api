@@ -113,6 +113,10 @@ release in a comment. Workflow permissions default to `contents: read`; CodeQL
 alone receives `security-events: write`. Pull-request workflows receive no
 deployment credentials and no workflow deploys.
 
+CodeQL's instrumented Kotlin compilation runs in-process with a job-local 4 GiB
+Gradle heap. This avoids a second compiler-daemon heap and does not change
+local, test, or production JVM settings.
+
 CI provides:
 
 - wrapper validation, unit tests, Redis integration, and TimescaleDB/Flyway

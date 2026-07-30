@@ -37,7 +37,11 @@ jobs:
           languages: java-kotlin
           build-mode: manual
       - name: Compile application
-        run: ./gradlew clean classes
+        run: >-
+          ./gradlew
+          -Dorg.gradle.jvmargs=-Xmx4g
+          -Pkotlin.compiler.execution.strategy=in-process
+          clean classes
       - name: Analyse
         uses: github/codeql-action/analyze@e4fba868fa4b1b91e1fdab776edc8cfbe6e9fb81 # v4.37.3
         with:
