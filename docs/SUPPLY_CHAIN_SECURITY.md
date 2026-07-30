@@ -111,7 +111,9 @@ unresolved dependency advisories and no exception file.
 All action references use a full 40-character commit SHA with the reviewed
 release in a comment. Workflow permissions default to `contents: read`.
 Pull-request workflows receive no deployment credentials and no workflow
-deploys.
+deploys. The CodeQL job additionally receives `actions: read`, which its SARIF
+fingerprint post-processing uses to inspect the current workflow run; it does
+not receive `security-events: write` while repository ingestion is unavailable.
 
 CodeQL's instrumented Kotlin compilation runs in-process with a job-local 4 GiB
 Gradle heap. This avoids a second compiler-daemon heap and does not change
