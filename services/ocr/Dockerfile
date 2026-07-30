@@ -1,7 +1,24 @@
-# python:3.11-slim
-FROM python:3.11-slim@sha256:db3ff2e1800a8581e2c48a27c3995339d47bdf046da21c7627accd3d51053a93
+# python:3.11-slim (build-only Python distribution)
+FROM python:3.11-slim@sha256:db3ff2e1800a8581e2c48a27c3995339d47bdf046da21c7627accd3d51053a93 AS python-dependencies
+
+WORKDIR /build
+
+COPY requirements.lock .
+RUN pip install --require-hashes --no-cache-dir -r requirements.lock \
+    && pip check \
+    && python -m pip uninstall --yes jaraco.context wheel setuptools \
+    && python -m pip uninstall --yes pip
+
+# ubuntu:24.04
+FROM ubuntu:24.04@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90
+
+ENV PATH="/usr/local/bin:${PATH}" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
 RUN apt-get update && apt-get install --yes --no-install-recommends \
+    ca-certificates \
+    libgomp1 \
     tesseract-ocr \
     tesseract-ocr-eng \
     tesseract-ocr-msa \
@@ -11,10 +28,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
 
 WORKDIR /app
 
-COPY requirements.lock .
-RUN pip install --require-hashes --no-cache-dir -r requirements.lock \
-    && pip check
-
+COPY --from=python-dependencies /usr/local /usr/local
 COPY --chown=ocr:ocr main.py .
 
 EXPOSE 8082

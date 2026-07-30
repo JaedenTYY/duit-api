@@ -83,6 +83,13 @@ second generation must be byte-identical. OCR unit tests mock the external
 Tesseract executable boundary; the runtime image health test proves that the
 production image still contains and starts with its real OCR tooling.
 
+The OCR image uses the checksum-pinned official Python 3.11 image only as a
+dependency-build stage. Its final runtime is checksum-pinned Ubuntu 24.04 with
+Tesseract and the copied `/usr/local` Python distribution. Packaging tools
+(`pip`, `setuptools`, and `wheel`) are removed before that copy because the
+running service does not install packages. This keeps the deployable image on a
+maintained OS security stream without weakening hash-enforced Python installs.
+
 ## Vulnerability policy
 
 - Applicable critical runtime findings block a change.
