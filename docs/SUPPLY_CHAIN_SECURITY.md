@@ -148,7 +148,10 @@ Run:
 
 The release SBOM uses `runtimeClasspath`; the OCR dependency scan is separate
 because it is a Python service. The CycloneDX plugin validates its documents,
-and Trivy parsing provides an independent consumption check.
+and Trivy parsing provides an independent consumption check. CI stages the
+unchanged hash lock under Trivy's recognized `requirements.txt` filename and
+asserts that a `pip` result exists, preventing an unrecognized lock filename
+from being reported as an empty successful scan.
 
 MIT, BSD, Apache-2.0, ISC, CC0, and similarly permissive licences are normally
 allowed. EPL, MPL, LGPL, GPL with classpath exception, or other reciprocal
