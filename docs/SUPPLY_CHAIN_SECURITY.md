@@ -51,6 +51,10 @@ To review an update:
 
 Dynamic selectors are prohibited. Spring Boot's BOM remains authoritative
 except for the security overrides documented next to the declarations.
+Flyway 11 separates database support from `flyway-core`; Duit therefore
+declares the Spring Boot-managed `flyway-database-postgresql` runtime module
+explicitly. This is required for PostgreSQL 16 migrations and is covered by the
+same lock and checksum controls.
 
 ### OCR Python lock
 
@@ -75,7 +79,9 @@ Production and CI install with
 `pip install --require-hashes -r requirements.lock` (or the test lock), then
 run `pip check`. The lock intentionally contains no private index or workstation
 path. Regeneration uses the declared Python version and target platform, and a
-second generation must be byte-identical.
+second generation must be byte-identical. OCR unit tests mock the external
+Tesseract executable boundary; the runtime image health test proves that the
+production image still contains and starts with its real OCR tooling.
 
 ## Vulnerability policy
 

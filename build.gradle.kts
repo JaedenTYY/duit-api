@@ -46,6 +46,7 @@ dependencies {
     implementation("org.postgresql:postgresql:42.7.12")
     implementation("org.postgresql:r2dbc-postgresql")
     implementation("org.flywaydb:flyway-core")
+    runtimeOnly("org.flywaydb:flyway-database-postgresql")
     implementation("org.springframework:spring-jdbc")
 
     // Security

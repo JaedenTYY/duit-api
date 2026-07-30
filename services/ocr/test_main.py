@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 from main import app, resolve_preprocess_options
+import main as ocr_main
 import io
 from PIL import Image
 
@@ -14,7 +15,18 @@ def test_ocr_unsupported_file():
     response = client.post("/ocr", files={"file": ("test.txt", b"hello", "text/plain")})
     assert response.status_code == 415
 
-def test_ocr_success():
+def test_ocr_success(monkeypatch):
+    monkeypatch.setattr(
+        ocr_main.pytesseract,
+        "image_to_string",
+        lambda *_args, **_kwargs: "Test receipt",
+    )
+    monkeypatch.setattr(
+        ocr_main.pytesseract,
+        "image_to_data",
+        lambda *_args, **_kwargs: {"conf": ["92", "-1"]},
+    )
+
     # Create a dummy image to test the endpoint
     img = Image.new('RGB', (100, 30), color = (255, 255, 255))
     img_byte_arr = io.BytesIO()
@@ -27,6 +39,8 @@ def test_ocr_success():
     assert "text" in data
     assert "confidence" in data
     assert "provider" in data
+    assert data["text"] == "Test receipt"
+    assert data["confidence"] == 0.92
 
 def test_preprocess_full_preset_enables_core_hardening_steps():
     options = resolve_preprocess_options("full")
