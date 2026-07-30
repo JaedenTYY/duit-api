@@ -227,4 +227,11 @@ record. Never reuse artifacts built before the trust decision.
 - GitHub code-scanning ingestion is not currently enabled for this repository.
   CodeQL compilation and analysis remain enforced, and the generated SARIF is
   retained as a bounded CI artifact for review.
+- CodeQL reports `java/spring-disabled-csrf-protection`. The current API is
+  stateless, disables form/basic login, stores no server security context, and
+  accepts JWTs only through an explicit `Authorization: Bearer` header, so
+  ambient browser credentials do not currently expose the conventional CSRF
+  attack described by that rule. The result is retained rather than suppressed
+  and must be reassessed before introducing cookie-based authentication or
+  refresh tokens.
 - This baseline does not provide build provenance signing or SLSA attestations.
