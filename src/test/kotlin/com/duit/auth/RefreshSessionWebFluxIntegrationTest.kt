@@ -1,0 +1,322 @@
+package com.duit.auth
+
+import com.duit.common.RequestCorrelation
+import com.duit.user.User
+import com.ninjasquad.springmockk.MockkBean
+import io.mockk.coEvery
+import io.mockk.coVerify
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.web.reactive.server.EntityExchangeResult
+import org.springframework.test.web.reactive.server.WebTestClient
+import org.springframework.web.cors.reactive.CorsConfigurationSource
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest
+import org.springframework.mock.web.server.MockServerWebExchange
+import java.nio.charset.StandardCharsets
+import java.time.Instant
+import java.util.UUID
+import java.util.Date
+import io.jsonwebtoken.Jwts
+import io.jsonwebtoken.security.Keys
+
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = [
+        "CORS_ALLOWED_ORIGINS=http://localhost:3000",
+        "app.auth-session.allowed-origins[0]=http://localhost:3000"
+    ]
+)
+@ActiveProfiles("test")
+class RefreshSessionWebFluxIntegrationTest {
+    @Autowired
+    private lateinit var client: WebTestClient
+
+    @MockkBean
+    private lateinit var authService: AuthService
+
+    @Autowired
+    private lateinit var corsConfigurationSource: CorsConfigurationSource
+
+    private val userId = UUID.fromString("65e47b1f-05c8-4818-941b-641872b3897b")
+    private val refreshRequestId = UUID.fromString("018f86a7-4b3c-7d2a-8b20-4fb94f77c921")
+
+    @BeforeEach
+    fun setUp() {
+        coEvery { authService.login(any()) } returns session("login-refresh")
+        coEvery { authService.register(any()) } returns session("register-refresh")
+        coEvery { authService.refresh("original-refresh", refreshRequestId) } returns
+            session("successor-refresh")
+        coEvery { authService.logout(any(), any()) } returns Unit
+    }
+
+    @Test
+    fun `login sets host-scoped HttpOnly refresh cookie without returning it in JSON`() {
+        val result = client.post()
+            .uri("/auth/login")
+            .bodyValue(mapOf("email" to "user@example.test", "password" to "password-value"))
+            .exchange()
+            .expectStatus().isOk
+            .expectBody()
+            .returnResult()
+
+        val cookie = requireNotNull(result.responseCookies["duit-refresh"]?.firstOrNull())
+        assertThat(cookie.isHttpOnly).isTrue()
+        assertThat(cookie.isSecure).isFalse()
+        assertThat(cookie.path).isEqualTo("/")
+        assertThat(cookie.sameSite).isEqualTo("Lax")
+        assertThat(body(result)).contains("access-token").doesNotContain("login-refresh")
+    }
+
+    @Test
+    fun `refresh succeeds without access token when CSRF and origin are valid`() {
+        val csrf = csrf()
+        val requestId = UUID.fromString("d5db3e60-b3e5-4317-99fb-28fa2f265175")
+        val result = client.post()
+            .uri("/auth/refresh")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .header(AuthController.REFRESH_REQUEST_ID_HEADER, refreshRequestId.toString())
+            .header(RequestCorrelation.HEADER_NAME, requestId.toString())
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .cookie("duit-refresh", "original-refresh")
+            .exchange()
+            .expectStatus().isOk
+            .expectBody()
+            .returnResult()
+
+        val responseRefresh = requireNotNull(
+            result.responseCookies["duit-refresh"]?.firstOrNull()
+        )
+        assertThat(responseRefresh.value).isEqualTo("successor-refresh")
+        assertThat(body(result)).doesNotContain("successor-refresh")
+        assertThat(result.responseHeaders.getFirst(RequestCorrelation.HEADER_NAME))
+            .isEqualTo(requestId.toString())
+        assertThat(body(result)).contains(requestId.toString())
+        coVerify(exactly = 1) { authService.refresh("original-refresh", refreshRequestId) }
+    }
+
+    @Test
+    fun `refresh rejects missing or mismatched CSRF and unapproved origin with correlated envelopes`() {
+        val csrf = csrf()
+        val missingCsrf = client.post()
+            .uri("/auth/refresh")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(AuthController.REFRESH_REQUEST_ID_HEADER, refreshRequestId.toString())
+            .cookie("duit-refresh", "original-refresh")
+            .exchange()
+            .expectStatus().isForbidden
+            .expectBody()
+            .returnResult()
+        val deniedOrigin = client.post()
+            .uri("/auth/refresh")
+            .header(HttpHeaders.ORIGIN, "https://attacker.example")
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .header(AuthController.REFRESH_REQUEST_ID_HEADER, refreshRequestId.toString())
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .cookie("duit-refresh", "original-refresh")
+            .exchange()
+            .expectStatus().isForbidden
+            .expectBody()
+            .returnResult()
+        val mismatchedCsrf = client.post()
+            .uri("/auth/refresh")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, "${csrf.token}-tampered")
+            .header(AuthController.REFRESH_REQUEST_ID_HEADER, refreshRequestId.toString())
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .cookie("duit-refresh", "original-refresh")
+            .exchange()
+            .expectStatus().isForbidden
+            .expectBody()
+            .returnResult()
+
+        assertCorrelated(missingCsrf, "ERR_AUTH_CSRF_403")
+        assertCorrelated(deniedOrigin, "ERR_AUTH_ORIGIN_403")
+        assertCorrelated(mismatchedCsrf, "ERR_AUTH_CSRF_403")
+        coVerify(exactly = 0) { authService.refresh(any(), any()) }
+    }
+
+    @Test
+    fun `invalid refresh state returns one safe correlated envelope`() {
+        coEvery {
+            authService.refresh("unknown-refresh", refreshRequestId)
+        } throws InvalidRefreshSessionException(RefreshFailureReason.REPLAY)
+        val csrf = csrf()
+        val result = client.post()
+            .uri("/auth/refresh")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .header(AuthController.REFRESH_REQUEST_ID_HEADER, refreshRequestId.toString())
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .cookie("duit-refresh", "unknown-refresh")
+            .exchange()
+            .expectStatus().isUnauthorized
+            .expectBody()
+            .returnResult()
+
+        val requestId = requireNotNull(
+            result.responseHeaders.getFirst(RequestCorrelation.HEADER_NAME)
+        )
+        assertThat(body(result))
+            .contains("\"code\":\"ERR_AUTH_REFRESH_401\"")
+            .contains("Session unavailable. Please sign in again.")
+            .contains(requestId)
+            .doesNotContain("REPLAY")
+            .doesNotContain("unknown-refresh")
+    }
+
+    @Test
+    fun `logout works after access expiry and clears cookies with matching scope`() {
+        val csrf = csrf()
+        val result = client.post()
+            .uri("/auth/logout")
+            .header(HttpHeaders.REFERER, "$ALLOWED_ORIGIN/app")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer ${expiredAccessToken()}")
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .cookie("duit-refresh", "original-refresh")
+            .exchange()
+            .expectStatus().isOk
+            .expectBody()
+            .returnResult()
+
+        val refresh = requireNotNull(result.responseCookies["duit-refresh"]?.firstOrNull())
+        val csrfCookie = requireNotNull(
+            result.responseCookies[RefreshCookieManager.CSRF_COOKIE_NAME]?.firstOrNull()
+        )
+        assertThat(refresh.maxAge.seconds).isZero()
+        assertThat(refresh.path).isEqualTo("/")
+        assertThat(refresh.isHttpOnly).isTrue()
+        assertThat(csrfCookie.maxAge.seconds).isZero()
+        assertThat(body(result)).contains("Logged out successfully")
+        coVerify(exactly = 1) { authService.logout("original-refresh", null) }
+    }
+
+    @Test
+    fun `credentialed refresh preflight permits only the configured origin and headers`() {
+        val cors = requireNotNull(
+            corsConfigurationSource.getCorsConfiguration(
+                MockServerWebExchange.from(
+                    MockServerHttpRequest.options("/auth/refresh")
+                        .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+                        .build()
+                )
+            )
+        )
+        assertThat(cors.checkOrigin(ALLOWED_ORIGIN)).isEqualTo(ALLOWED_ORIGIN)
+        assertThat(cors.checkHttpMethod(org.springframework.http.HttpMethod.POST))
+            .contains(org.springframework.http.HttpMethod.POST)
+        assertThat(
+            cors.checkHeaders(
+                listOf(
+                    RefreshCookieManager.CSRF_HEADER_NAME,
+                    AuthController.REFRESH_REQUEST_ID_HEADER
+                )
+            )
+        ).containsExactlyInAnyOrder(
+            RefreshCookieManager.CSRF_HEADER_NAME,
+            AuthController.REFRESH_REQUEST_ID_HEADER
+        )
+
+        client.options()
+            .uri("/auth/refresh")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(
+                HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS,
+                "${RefreshCookieManager.CSRF_HEADER_NAME},${AuthController.REFRESH_REQUEST_ID_HEADER}"
+            )
+            .exchange()
+            .expectStatus().isOk
+            .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, ALLOWED_ORIGIN)
+            .expectHeader().value(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS) { headers ->
+                assertThat(headers.lowercase()).contains(
+                    RefreshCookieManager.CSRF_HEADER_NAME.lowercase(),
+                    AuthController.REFRESH_REQUEST_ID_HEADER.lowercase()
+                )
+            }
+            .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true")
+    }
+
+    private fun csrf(): CsrfFixture {
+        val cors = corsConfigurationSource.getCorsConfiguration(
+            MockServerWebExchange.from(MockServerHttpRequest.get("/auth/csrf").build())
+        )
+        assertThat(cors?.allowedOrigins).contains(ALLOWED_ORIGIN)
+        val result = client.get()
+            .uri("/auth/csrf")
+            .exchange()
+            .expectStatus().isOk
+            .expectBody()
+            .returnResult()
+        val cookie = requireNotNull(
+            result.responseCookies[RefreshCookieManager.CSRF_COOKIE_NAME]?.firstOrNull()
+        )
+        val token = Regex("\"token\":\"([^\"]+)\"")
+            .find(body(result))
+            ?.groupValues
+            ?.get(1)
+            ?: error("CSRF token missing from response")
+        return CsrfFixture(cookie.value, token)
+    }
+
+    private fun expiredAccessToken(): String =
+        Jwts.builder()
+            .subject(userId.toString())
+            .id("expired-access-jti")
+            .issuer("https://api.example.test")
+            .audience().add("duit-web-test").and()
+            .claim(JwtService.TOKEN_TYPE_CLAIM, "access")
+            .issuedAt(Date.from(Instant.now().minusSeconds(7_200)))
+            .expiration(Date.from(Instant.now().minusSeconds(3_600)))
+            .signWith(
+                Keys.hmacShaKeyFor(
+                    "test-secret-key-that-is-long-enough-for-hmac-sha-signing".toByteArray()
+                )
+            )
+            .compact()
+
+    private fun assertCorrelated(result: EntityExchangeResult<ByteArray>, code: String) {
+        val requestId = requireNotNull(
+            result.responseHeaders.getFirst(RequestCorrelation.HEADER_NAME)
+        )
+        assertThat(body(result)).contains("\"code\":\"$code\"").contains(requestId)
+        assertThat(result.status).isEqualTo(HttpStatus.FORBIDDEN)
+    }
+
+    private fun body(result: EntityExchangeResult<ByteArray>): String =
+        String(requireNotNull(result.responseBody), StandardCharsets.UTF_8)
+
+    private fun session(refreshToken: String): RefreshSessionResult {
+        val now = Instant.now()
+        val user = User(
+            id = userId,
+            email = "user@example.test",
+            passwordHash = "not-returned",
+            fullName = "Example User",
+            createdAt = now,
+            updatedAt = now
+        )
+        return RefreshSessionResult(
+            auth = AuthResponse(
+                token = "access-token",
+                user = user.toAuthResponse(),
+                expiresAt = now.plusSeconds(900)
+            ),
+            refreshToken = refreshToken,
+            refreshExpiresAt = now.plusSeconds(3600)
+        )
+    }
+
+    private data class CsrfFixture(val cookie: String, val token: String)
+
+    companion object {
+        private const val ALLOWED_ORIGIN = "http://localhost:3000"
+    }
+}

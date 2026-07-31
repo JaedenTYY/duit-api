@@ -39,6 +39,30 @@ class JwtServiceTest {
     }
 
     @Test
+    fun `access token requires configured issuer audience and token type`() {
+        assertThrows(JwtException::class.java) {
+            service().validateAccessToken(
+                signedToken(userId.toString(), "wrong-issuer", issuer = "https://other.example")
+            )
+        }
+        assertThrows(JwtException::class.java) {
+            service().validateAccessToken(
+                signedToken(userId.toString(), "wrong-audience", audience = "other-client")
+            )
+        }
+        assertThrows(JwtException::class.java) {
+            service().validateAccessToken(
+                signedToken(userId.toString(), "wrong-type", tokenType = "refresh")
+            )
+        }
+        assertThrows(JwtException::class.java) {
+            service().validateAccessToken(
+                signedToken(userId.toString(), "missing-type", tokenType = null)
+            )
+        }
+    }
+
+    @Test
     fun `invalid UUID subject is rejected`() {
         val token = signedToken(subject = "not-a-uuid", jti = "valid-jti")
 
@@ -61,6 +85,9 @@ class JwtServiceTest {
         val token = Jwts.builder()
             .subject(userId.toString())
             .id("missing-issued-at")
+            .issuer(TEST_ISSUER)
+            .audience().add(TEST_AUDIENCE).and()
+            .claim(JwtService.TOKEN_TYPE_CLAIM, "access")
             .expiration(Date.from(fixedInstant.plusSeconds(600)))
             .signWith(Keys.hmacShaKeyFor(signingSecret.toByteArray()))
             .compact()
@@ -75,6 +102,9 @@ class JwtServiceTest {
         val token = Jwts.builder()
             .subject(userId.toString())
             .id("missing-expiration")
+            .issuer(TEST_ISSUER)
+            .audience().add(TEST_AUDIENCE).and()
+            .claim(JwtService.TOKEN_TYPE_CLAIM, "access")
             .issuedAt(Date.from(fixedInstant))
             .signWith(Keys.hmacShaKeyFor(signingSecret.toByteArray()))
             .compact()
@@ -103,6 +133,9 @@ class JwtServiceTest {
         val token = Jwts.builder()
             .subject(userId.toString())
             .id("different-signature")
+            .issuer(TEST_ISSUER)
+            .audience().add(TEST_AUDIENCE).and()
+            .claim(JwtService.TOKEN_TYPE_CLAIM, "access")
             .issuedAt(Date.from(fixedInstant))
             .expiration(Date.from(fixedInstant.plusSeconds(600)))
             .signWith(otherKey)
@@ -131,24 +164,16 @@ class JwtServiceTest {
     @Test
     fun `invalid JWT configuration is rejected`() {
         assertThrows(IllegalArgumentException::class.java) {
-            JwtProperties(secret = signingSecret, expirySeconds = 0)
+            properties(expirySeconds = 0)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            JwtProperties(secret = "too-short", expirySeconds = 60)
+            properties(secret = "too-short")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            JwtProperties(
-                secret = signingSecret,
-                expirySeconds = 60,
-                allowedClockSkewSeconds = -1
-            )
+            properties(allowedClockSkewSeconds = -1)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            JwtProperties(
-                secret = signingSecret,
-                expirySeconds = 60,
-                allowedClockSkewSeconds = 301
-            )
+            properties(allowedClockSkewSeconds = 301)
         }
     }
 
@@ -156,8 +181,7 @@ class JwtServiceTest {
         expirySeconds: Long = 600,
         allowedClockSkewSeconds: Long = 0
     ) = JwtService(
-        properties = JwtProperties(
-            secret = signingSecret,
+        properties = properties(
             expirySeconds = expirySeconds,
             allowedClockSkewSeconds = allowedClockSkewSeconds
         ),
@@ -168,15 +192,39 @@ class JwtServiceTest {
     private fun signedToken(
         subject: String,
         jti: String?,
-        expiration: Instant = fixedInstant.plusSeconds(600)
+        expiration: Instant = fixedInstant.plusSeconds(600),
+        issuer: String = TEST_ISSUER,
+        audience: String = TEST_AUDIENCE,
+        tokenType: String? = "access"
     ): String {
         val builder = Jwts.builder()
             .subject(subject)
+            .issuer(issuer)
+            .audience().add(audience).and()
             .issuedAt(Date.from(fixedInstant))
             .expiration(Date.from(expiration))
+        if (tokenType != null) builder.claim(JwtService.TOKEN_TYPE_CLAIM, tokenType)
         if (jti != null) builder.id(jti)
         return builder
             .signWith(Keys.hmacShaKeyFor(signingSecret.toByteArray()))
             .compact()
+    }
+
+    private fun properties(
+        secret: String = signingSecret,
+        expirySeconds: Long = 60,
+        allowedClockSkewSeconds: Long = 0
+    ) = JwtProperties(
+        secret = secret,
+        expirySeconds = expirySeconds,
+        issuer = TEST_ISSUER,
+        audience = TEST_AUDIENCE,
+        accessTokenType = "access",
+        allowedClockSkewSeconds = allowedClockSkewSeconds
+    )
+
+    private companion object {
+        const val TEST_ISSUER = "https://api.example.test"
+        const val TEST_AUDIENCE = "duit-web-test"
     }
 }

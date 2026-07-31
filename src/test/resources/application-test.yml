@@ -9,7 +9,26 @@ spring:
 jwt:
   secret: test-secret-key-that-is-long-enough-for-hmac-sha-signing
   expiry-seconds: 3600
+  issuer: https://api.example.test
+  audience: duit-web-test
+  access-token-type: access
   allowed-clock-skew-seconds: 0
+
+app:
+  auth-session:
+    key-secret: test-refresh-session-key-that-is-at-least-thirty-two-bytes
+    retry-encryption-key: ZHVpdC10ZXN0LXJlZnJlc2gtcmV0cnkta2V5LTAwMDA=
+    idle-timeout: 7d
+    absolute-timeout: 30d
+    duplicate-retry-window: 30s
+    redis-timeout: 2s
+    allowed-origins:
+      - http://localhost:5173
+    cookie:
+      name: duit-refresh
+      path: /
+      secure: false
+      same-site: Lax
 
 anthropic:
   api-key: test-anthropic-key

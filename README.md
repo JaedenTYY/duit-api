@@ -212,10 +212,17 @@ Install dependencies and run tests:
 ./gradlew test
 ```
 
-Start the API:
+Create ephemeral local-only authentication settings once per shell, then start
+the API. These values are not production credentials and must not be committed:
 
 ```bash
-JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
+export JWT_SECRET="$(openssl rand -hex 32)"
+export JWT_EXPIRY=900
+export JWT_ISSUER=http://localhost:8080
+export JWT_AUDIENCE=duit-web-local
+export REFRESH_SESSION_KEY_SECRET="$(openssl rand -hex 32)"
+export REFRESH_RETRY_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+export CORS_ALLOWED_ORIGINS=http://localhost:5173
 SPRING_PROFILES_ACTIVE=local \
 ./gradlew bootRun
 ```
@@ -247,7 +254,6 @@ local Spring configuration files.
 Development mock mode:
 
 ```bash
-JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
 SPRING_PROFILES_ACTIVE=local \
 AI_PROVIDER=mock \
 OCR_PROVIDER=mock \
@@ -258,7 +264,6 @@ APP_MOCK_AI=true \
 Google Vision OCR plus Gemini parsing:
 
 ```bash
-JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
 OCR_PROVIDER=google-vision \
 GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/google-service-account.json \
 AI_PROVIDER=gemini \
@@ -271,7 +276,6 @@ APP_MOCK_AI=false \
 Qwen:
 
 ```bash
-JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
 AI_PROVIDER=qwen \
 QWEN_API_KEY=your_qwen_api_key \
 QWEN_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1 \
@@ -283,7 +287,6 @@ APP_MOCK_AI=false \
 Claude:
 
 ```bash
-JWT_SECRET=dev_jwt_secret_that_is_at_least_32_chars \
 AI_PROVIDER=claude \
 CLAUDE_API_KEY=your_claude_api_key \
 CLAUDE_MODEL=claude-sonnet-4-20250514 \

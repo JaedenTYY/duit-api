@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
+import io.swagger.v3.oas.annotations.media.Schema
 import java.time.Instant
 import java.util.UUID
 
@@ -37,8 +38,10 @@ data class LoginRequest(
 // ── Response DTOs ───────────────────────────────────────────────────────────
 
 data class AuthResponse(
+    @field:Schema(description = "Short-lived JWT access token. Clients must keep it in memory only.")
     val token: String,
     val user: UserResponse,
+    @field:Schema(description = "Nominal JWT expiry. This does not include validation clock skew.")
     val expiresAt: Instant
 )
 

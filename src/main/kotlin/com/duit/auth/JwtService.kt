@@ -27,6 +27,8 @@ class JwtService(
     private val parser by lazy {
         Jwts.parser()
             .verifyWith(key)
+            .requireIssuer(properties.issuer)
+            .requireAudience(properties.audience)
             .clock { Date.from(clock.instant()) }
             .clockSkewSeconds(properties.allowedClockSkewSeconds)
             .build()
@@ -39,6 +41,9 @@ class JwtService(
         val token = Jwts.builder()
             .subject(userId.toString())
             .id(jti)
+            .issuer(properties.issuer)
+            .audience().add(properties.audience).and()
+            .claim(TOKEN_TYPE_CLAIM, properties.accessTokenType)
             .issuedAt(Date.from(issuedAt))
             .expiration(Date.from(expiresAt))
             .signWith(key)
@@ -69,6 +74,10 @@ class JwtService(
             ?: throw MalformedJwtException("Missing issued-at claim")
         val expiresAt = claims.expiration?.toInstant()
             ?: throw MalformedJwtException("Missing expiration claim")
+        val tokenType = claims[TOKEN_TYPE_CLAIM] as? String
+        if (tokenType != properties.accessTokenType) {
+            throw MalformedJwtException("Invalid token type")
+        }
         val latestAllowedIssuedAt = clock.instant().plusSeconds(properties.allowedClockSkewSeconds)
         if (issuedAt.isAfter(latestAllowedIssuedAt)) {
             throw MalformedJwtException("Issued-at claim is in the future")
@@ -95,6 +104,10 @@ class JwtService(
 
     suspend fun isTokenBlocked(jti: String): Boolean =
         redisTemplate.hasKey("blocklist:$jti").awaitSingleOrNull() ?: false
+
+    companion object {
+        const val TOKEN_TYPE_CLAIM = "token_type"
+    }
 }
 
 data class IssuedAccessToken(

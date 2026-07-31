@@ -22,6 +22,8 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.test.web.reactive.server.EntityExchangeResult
 import org.springframework.test.web.reactive.server.WebTestClient
+import com.ninjasquad.springmockk.MockkBean
+import io.mockk.coEvery
 import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
@@ -48,6 +50,25 @@ class AuthRegistrationIntegrationTest {
 
     @Autowired
     private lateinit var objectMapper: ObjectMapper
+
+    @MockkBean
+    private lateinit var refreshSessionService: RefreshSessionService
+
+    @org.junit.jupiter.api.BeforeEach
+    fun stubRefreshSession() {
+        coEvery { refreshSessionService.start(any()) } answers {
+            val user = firstArg<com.duit.user.User>()
+            RefreshSessionResult(
+                auth = AuthResponse(
+                    token = "integration-access-token",
+                    user = user.toAuthResponse(),
+                    expiresAt = java.time.Instant.now().plusSeconds(900)
+                ),
+                refreshToken = "v1.integration-refresh-token",
+                refreshExpiresAt = java.time.Instant.now().plusSeconds(3600)
+            )
+        }
+    }
 
     @Test
     fun `mixed-case and whitespace duplicate is a controlled conflict with one normalized row`() =

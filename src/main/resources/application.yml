@@ -24,6 +24,9 @@ spring:
 jwt:
   secret: ${JWT_SECRET}
   expiry-seconds: ${JWT_EXPIRY}
+  issuer: ${JWT_ISSUER}
+  audience: ${JWT_AUDIENCE}
+  access-token-type: access
   allowed-clock-skew-seconds: ${JWT_ALLOWED_CLOCK_SKEW_SECONDS:30}
 
 ocr:
@@ -69,6 +72,19 @@ gemini:
 
 app:
   mock-ai: ${APP_MOCK_AI:false}
+  auth-session:
+    key-secret: ${REFRESH_SESSION_KEY_SECRET}
+    retry-encryption-key: ${REFRESH_RETRY_ENCRYPTION_KEY}
+    idle-timeout: ${REFRESH_SESSION_IDLE_TIMEOUT:7d}
+    absolute-timeout: ${REFRESH_SESSION_ABSOLUTE_TIMEOUT:30d}
+    duplicate-retry-window: ${REFRESH_DUPLICATE_RETRY_WINDOW:30s}
+    redis-timeout: ${REFRESH_SESSION_REDIS_TIMEOUT:500ms}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
+    cookie:
+      name: ${REFRESH_COOKIE_NAME:duit-refresh}
+      path: /
+      secure: ${REFRESH_COOKIE_SECURE:false}
+      same-site: ${REFRESH_COOKIE_SAME_SITE:Lax}
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:false}
     key-secret: ${RATE_LIMIT_KEY_SECRET:}
@@ -99,6 +115,24 @@ app:
         refill-period: ${RATE_LIMIT_REGISTER_IDENTITY_REFILL_PERIOD:1h}
         failure-mode: FAIL_CLOSED
         identity-strategy: EMAIL_AND_IP
+      auth-refresh-ip:
+        capacity: ${RATE_LIMIT_REFRESH_IP_CAPACITY:60}
+        refill-tokens: ${RATE_LIMIT_REFRESH_IP_REFILL_TOKENS:60}
+        refill-period: ${RATE_LIMIT_REFRESH_IP_REFILL_PERIOD:15m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: IP
+      auth-refresh-session:
+        capacity: ${RATE_LIMIT_REFRESH_SESSION_CAPACITY:30}
+        refill-tokens: ${RATE_LIMIT_REFRESH_SESSION_REFILL_TOKENS:30}
+        refill-period: ${RATE_LIMIT_REFRESH_SESSION_REFILL_PERIOD:15m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: REFRESH_SESSION
+      auth-logout-ip:
+        capacity: ${RATE_LIMIT_LOGOUT_IP_CAPACITY:30}
+        refill-tokens: ${RATE_LIMIT_LOGOUT_IP_REFILL_TOKENS:30}
+        refill-period: ${RATE_LIMIT_LOGOUT_IP_REFILL_PERIOD:15m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: IP
       receipt-processing:
         capacity: ${RATE_LIMIT_RECEIPT_CAPACITY:6}
         refill-tokens: ${RATE_LIMIT_RECEIPT_REFILL_TOKENS:6}

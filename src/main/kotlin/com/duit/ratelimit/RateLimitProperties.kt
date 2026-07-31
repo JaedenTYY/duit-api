@@ -119,6 +119,9 @@ enum class RateLimitIdentityStrategy {
     USER_AND_RESOURCE {
         override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.USER_AND_RESOURCE)
     },
+    REFRESH_SESSION {
+        override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.REFRESH_SESSION)
+    },
     GUEST_TOKEN_AND_IP {
         override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.GUEST_TOKEN_AND_IP)
     },

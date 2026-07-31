@@ -1,5 +1,6 @@
 package com.duit.merchant
 
+import io.swagger.v3.oas.annotations.media.Schema
 import java.util.UUID
 
 data class CategorisationResult(
@@ -8,7 +9,9 @@ data class CategorisationResult(
     val categoryId: UUID?,
     val source: CategorisationSource,
     val personalised: Boolean,
+    @get:Schema(nullable = true, types = ["number", "null"])
     val similarityScore: Double? = null,
+    @get:Schema(nullable = true, types = ["string", "null"])
     val confidence: ConfidenceLevel? = null
 ) {
     init {

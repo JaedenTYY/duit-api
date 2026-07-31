@@ -3,8 +3,9 @@
 ## Scope
 
 This document describes Duit's access-token lifetime, request correlation,
-security error envelopes, server logging, and browser session-expiry behavior.
-It does not introduce refresh tokens or change database migrations.
+security error envelopes, and server logging. Rotating browser sessions and
+CSRF are specified in [SESSION_SECURITY.md](SESSION_SECURITY.md). They use
+Redis and do not change database migrations.
 
 ## JWT configuration
 
@@ -14,12 +15,13 @@ JWT settings are bound once through the validated `JwtProperties` configuration:
 | --- | --- | --- |
 | `jwt.secret` | `JWT_SECRET` | at least 32 UTF-8 bytes |
 | `jwt.expiry-seconds` | `JWT_EXPIRY` | positive |
+| `jwt.issuer` | `JWT_ISSUER` | nonblank exact issuer |
+| `jwt.audience` | `JWT_AUDIENCE` | nonblank exact audience |
 | `jwt.allowed-clock-skew-seconds` | `JWT_ALLOWED_CLOCK_SKEW_SECONDS` | 0 through 300 |
 
 There is no production fallback secret. Missing or invalid settings stop
-application startup. Secrets are never written to logs. Issuer and audience
-claims are not introduced in this phase to avoid changing the established
-client contract; this is a deliberate limitation.
+application startup. Secrets are never written to logs. The parser requires
+the configured issuer, audience, and `token_type=access`.
 
 ## Issuance and expiry source of truth
 
@@ -42,6 +44,8 @@ Each access token requires:
 - a nonblank JWT ID (`jti`);
 - issued-at (`iat`);
 - expiration (`exp`);
+- the configured issuer and audience;
+- `token_type=access`;
 - a valid HMAC-SHA-256 signature.
 
 Validation uses only the configured clock skew. One validated token object is
@@ -198,35 +202,34 @@ bodies, raw query values, financial payloads, OCR/Gmail content, guest tokens,
 embeddings, or provider keys. Controlled 4xx responses are warning records;
 unexpected 5xx responses include the exception and request ID.
 
-## Frontend session expiry
+## Frontend access-token expiry
 
-The frontend persists the token, user, and server-issued `expiresAt` together.
-It validates the expiry as an absolute instant and applies a five-second
-client-side safety skew. Invalid or expired persisted sessions are discarded.
+The frontend keeps the token, user, and server-issued `expiresAt` together in
+memory only. It validates the expiry as an absolute instant and applies a
+five-second client-side safety skew. Invalid or expired sessions trigger one
+coordinated cookie-based refresh instead of restoring persistent bearer data.
 
 For an active session, the frontend:
 
-- schedules automatic clearing at the safety-adjusted expiry;
+- schedules automatic refresh at the safety-adjusted expiry;
 - replaces the existing timer when a new session is installed;
 - chunks timers that exceed the browser's maximum safe timeout;
 - re-checks expiry when the tab becomes visible;
 - re-checks expiry in route guards;
 - clears token, user, expiry, and cached transaction state together;
-- clears the session on a 401 without redirect loops on public or guest routes.
+- refreshes one controlled authentication 401 when the request can be replayed
+  safely;
+- clears the session when refresh fails, without public/guest redirect loops.
 
 The login screen can display the controlled message, “Your session has expired.
 Please sign in again.” Unexpected failures may also show a compact support
 reference. The response-body request ID is preferred, with `X-Request-ID` as a
 fallback.
 
-## Known limitation and future design
-
-Access tokens remain in `localStorage`. This is vulnerable if an attacker gains
-same-origin script execution through XSS. A later security phase should add
-short-lived access tokens plus rotating, revocable refresh tokens stored in
-`Secure`, `HttpOnly`, `SameSite` cookies. Refresh-token rotation, reuse
-detection, device/session management, and issuer/audience rollout should be
-designed together.
+Refresh tokens are opaque, rotated, replay-detecting, and held only in an
+HttpOnly cookie. Access tokens are never restored from browser storage. See
+`docs/SESSION_SECURITY.md` for CSRF, cross-tab coordination, Redis-loss, and
+browser-cookie limitations.
 
 ## Troubleshooting
 

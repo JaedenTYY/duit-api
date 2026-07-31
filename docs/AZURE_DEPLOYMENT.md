@@ -142,12 +142,16 @@ in shell history or Git:
 openssl rand -base64 48
 openssl rand -base64 32
 openssl rand -base64 32
+openssl rand -base64 32
+openssl rand -base64 32
 ```
 
-Use the first value for `JWT_SECRET`, the second for `DATABASE_PASSWORD`, and
-the third for `GMAIL_TOKEN_ENCRYPTION_KEY` only if Gmail OAuth is enabled.
-The JWT secret must contain at least 32 random bytes. Do not reuse any of these
-values across purposes.
+Use independent values for `JWT_SECRET`, `DATABASE_PASSWORD`,
+`REFRESH_SESSION_KEY_SECRET`, and `REFRESH_RETRY_ENCRYPTION_KEY`; use the final
+value for `GMAIL_TOKEN_ENCRYPTION_KEY` only if Gmail OAuth is enabled. The JWT
+and refresh HMAC secrets must contain at least 32 random bytes. The retry key
+must be the Base64 encoding of exactly 32 random bytes. Do not reuse any value
+across purposes.
 
 Set at minimum:
 
@@ -155,8 +159,17 @@ Set at minimum:
 DATABASE_USER=duit
 DATABASE_PASSWORD=GENERATED_DATABASE_PASSWORD
 JWT_SECRET=GENERATED_JWT_SECRET
-JWT_EXPIRY=3600
+JWT_EXPIRY=900
+JWT_ISSUER=https://api.YOUR_DOMAIN
+JWT_AUDIENCE=duit-web-production
 JWT_ALLOWED_CLOCK_SKEW_SECONDS=30
+REFRESH_SESSION_KEY_SECRET=GENERATED_REFRESH_SESSION_SECRET
+REFRESH_RETRY_ENCRYPTION_KEY=GENERATED_BASE64_32_BYTE_RETRY_KEY
+REFRESH_SESSION_IDLE_TIMEOUT=7d
+REFRESH_SESSION_ABSOLUTE_TIMEOUT=30d
+REFRESH_COOKIE_NAME=__Host-duit-refresh
+REFRESH_COOKIE_SECURE=true
+REFRESH_COOKIE_SAME_SITE=None
 CORS_ALLOWED_ORIGINS=https://YOUR_APP.azurestaticapps.net
 OCR_PROVIDER=google-vision
 AI_PROVIDER=gemini
@@ -168,10 +181,15 @@ Populate only the API keys for providers you actually enable. Keep
 client ID, client secret, exact API callback URL, frontend URL, and a separate
 token-encryption key.
 
-`JWT_EXPIRY` is the access-token lifetime in seconds and must be positive.
+`JWT_EXPIRY` is the short access-token lifetime in seconds and must be positive;
+900 seconds is the reviewed default. `JWT_ISSUER` and `JWT_AUDIENCE` are exact
+validated claims, not display labels.
 `JWT_ALLOWED_CLOCK_SKEW_SECONDS` controls validation tolerance and must be
 between 0 and 300. The API fails at startup if the JWT secret is shorter than
-32 UTF-8 bytes or these values are invalid.
+32 UTF-8 bytes or these values are invalid. Azure Static Web Apps and the API
+hostname are cross-site, so the production refresh cookie uses
+`SameSite=None; Secure`, exact credentialed CORS origins, and the `__Host-`
+prefix. See `docs/SESSION_SECURITY.md` before changing this topology.
 
 ### Google service account
 
