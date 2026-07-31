@@ -118,7 +118,7 @@ class RefreshSessionService(
         return RefreshSessionResult(
             auth = AuthResponse(
                 token = issued.token,
-                user = user.toUserResponse(),
+                user = user.toAuthResponse(),
                 expiresAt = issued.expiresAt
             ),
             refreshToken = refreshToken,
@@ -136,7 +136,7 @@ class RefreshSessionService(
     }
 }
 
-fun User.toUserResponse() = UserResponse(
+fun User.toAuthResponse() = UserResponse(
     id = requireNotNull(id) { "User ID must not be null" },
     email = email,
     fullName = fullName,

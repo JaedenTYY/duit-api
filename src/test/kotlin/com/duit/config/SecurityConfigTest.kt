@@ -30,6 +30,8 @@ class SecurityConfigTest {
             rateLimitErrorWriter = mockk<RateLimitErrorWriter>(),
             refreshSessionProperties = refreshProperties(),
             sessionSecurityMetrics = mockk<SessionSecurityMetrics>(relaxed = true),
+            redisTemplate = mockk(),
+            tokenCodec = mockk(),
             corsAllowedOrigins = " https://one.example ,https://two.example, ,https://one.example ",
             environment = MockEnvironment().withProperty("spring.profiles.active", "prod")
         )
