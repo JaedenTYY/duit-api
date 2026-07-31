@@ -61,6 +61,12 @@ class RefreshTokenCodec(
     fun retryKey(material: RefreshTokenMaterial, requestId: UUID): String =
         "${material.familyKey}:retry:${hmac("retry\u0000${requestId.toString().lowercase()}")}"
 
+    fun userIndexKey(userId: UUID): String =
+        "duit:session:user_families:${hmac("user\u0000${userId.toString().lowercase()}")}"
+
+    fun deletedMarkerKey(userId: UUID): String =
+        "duit:auth:deleted_marker:${hmac("deleted\u0000${userId.toString().lowercase()}")}"
+
     private fun randomUrlSafe(size: Int): String =
         ByteArray(size)
             .also(secureRandom::nextBytes)

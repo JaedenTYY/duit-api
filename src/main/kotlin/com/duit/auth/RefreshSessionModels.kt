@@ -46,3 +46,7 @@ class InvalidRefreshSessionException(
 
 class RefreshSessionUnavailableException(cause: Throwable) :
     RuntimeException("Refresh-session storage is unavailable", cause)
+
+class MaxFamiliesExceededException : RuntimeException("Maximum active sessions exceeded")
+
+class AccountDeletedException : RuntimeException("Account has been deleted")

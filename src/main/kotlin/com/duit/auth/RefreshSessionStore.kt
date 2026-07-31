@@ -47,15 +47,28 @@ class RedisRefreshSessionStore(
     ): Mono<Boolean> =
         execute(
             CREATE_SCRIPT,
-            listOf(token.familyKey, tokenCodec.consumedKey(token)),
+            listOf(
+                token.familyKey,
+                tokenCodec.consumedKey(token),
+                tokenCodec.deletedMarkerKey(userId),
+                tokenCodec.userIndexKey(userId)
+            ),
             listOf(
                 userId.toString(),
                 token.tokenDigest,
                 issuedAt.toEpochMilli().toString(),
                 idleExpiresAt.toEpochMilli().toString(),
-                absoluteExpiresAt.toEpochMilli().toString()
+                absoluteExpiresAt.toEpochMilli().toString(),
+                properties.maxActiveFamilies.toString()
             )
-        ).map { it == "CREATED" }
+        ).map {
+            when (it) {
+                "CREATED" -> true
+                "MAX_FAMILIES_EXCEEDED" -> throw MaxFamiliesExceededException()
+                "DELETED" -> throw AccountDeletedException()
+                else -> false
+            }
+        }
 
     override fun rotate(
         presented: RefreshTokenMaterial,
@@ -129,6 +142,14 @@ class RedisRefreshSessionStore(
     companion object {
         private val CREATE_SCRIPT = DefaultRedisScript(
             """
+            if redis.call('EXISTS', KEYS[3]) == 1 then
+              return 'DELETED'
+            end
+            local thirty_days_ms = 30 * 24 * 60 * 60 * 1000
+            redis.call('ZREMRANGEBYSCORE', KEYS[4], 0, tonumber(ARGV[3]) - thirty_days_ms)
+            if redis.call('ZCARD', KEYS[4]) >= tonumber(ARGV[6]) then
+              return 'MAX_FAMILIES_EXCEEDED'
+            end
             if redis.call('EXISTS', KEYS[1]) == 1 then
               return 'COLLISION'
             end
@@ -143,6 +164,8 @@ class RedisRefreshSessionStore(
               'revoked', '0')
             redis.call('PEXPIREAT', KEYS[1], ARGV[5])
             redis.call('PEXPIREAT', KEYS[2], ARGV[5])
+            redis.call('ZADD', KEYS[4], ARGV[3], KEYS[1])
+            redis.call('PEXPIREAT', KEYS[4], ARGV[5])
             return 'CREATED'
             """.trimIndent(),
             String::class.java

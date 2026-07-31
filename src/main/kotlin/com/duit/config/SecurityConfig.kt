@@ -12,6 +12,7 @@ import com.duit.ratelimit.RateLimitErrorWriter
 import com.duit.ratelimit.RateLimitProperties
 import com.duit.ratelimit.RateLimitWebFilter
 import kotlinx.coroutines.reactor.mono
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -46,6 +47,8 @@ class SecurityConfig(
     private val rateLimitErrorWriter: RateLimitErrorWriter,
     private val refreshSessionProperties: RefreshSessionProperties,
     private val sessionSecurityMetrics: SessionSecurityMetrics,
+    private val redisTemplate: org.springframework.data.redis.core.ReactiveStringRedisTemplate,
+    private val tokenCodec: com.duit.auth.RefreshTokenCodec,
     @Value("\${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}")
     corsAllowedOrigins: String,
     environment: Environment
@@ -140,10 +143,14 @@ class SecurityConfig(
                 try {
                     val validatedToken = jwtService.validateAccessToken(token)
 
-                    mono { jwtService.isTokenBlocked(validatedToken.jti) }
+                    mono { 
+                        val blocked = jwtService.isTokenBlocked(validatedToken.jti)
+                        if (blocked) true
+                        else redisTemplate.hasKey(tokenCodec.deletedMarkerKey(validatedToken.userId)).awaitSingleOrNull() ?: false
+                    }
                         .onErrorReturn(true)
-                        .flatMap { blocked ->
-                            if (blocked) Mono.empty()
+                        .flatMap { isInvalid ->
+                            if (isInvalid) Mono.empty()
                             else Mono.just(
                                 UsernamePasswordAuthenticationToken(
                                     validatedToken.userId,

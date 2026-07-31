@@ -24,6 +24,7 @@ data class RefreshSessionProperties(
     val idleTimeout: Duration = Duration.ofDays(7),
     val absoluteTimeout: Duration = Duration.ofDays(30),
     val duplicateRetryWindow: Duration = Duration.ofSeconds(30),
+    val maxActiveFamilies: Int = 10,
     val redisTimeout: Duration = Duration.ofMillis(500),
     val allowedOrigins: List<String> = emptyList(),
     @field:Valid
@@ -48,6 +49,9 @@ data class RefreshSessionProperties(
         }
         require(duplicateRetryWindow in MINIMUM_RETRY_WINDOW..MAXIMUM_RETRY_WINDOW) {
             "app.auth-session.duplicate-retry-window must be between $MINIMUM_RETRY_WINDOW and $MAXIMUM_RETRY_WINDOW"
+        }
+        require(maxActiveFamilies in 1..100) {
+            "app.auth-session.max-active-families must be between 1 and 100"
         }
         require(redisTimeout > Duration.ZERO && redisTimeout <= MAXIMUM_REDIS_TIMEOUT) {
             "app.auth-session.redis-timeout must be positive and no greater than $MAXIMUM_REDIS_TIMEOUT"

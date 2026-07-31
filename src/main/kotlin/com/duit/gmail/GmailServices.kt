@@ -102,17 +102,21 @@ class GmailConnectionService(
                     connection.encryptedRefreshToken != null
                 ) {
                     val refreshToken = encryptionService.decrypt(connection.encryptedRefreshToken)
-                    oauthClient.revoke(refreshToken).onErrorResume { Mono.empty() }
+                    oauthClient.revoke(refreshToken).onErrorResume { error ->
+                        logger.warn("Failed to revoke Gmail OAuth token for user {}", userId, error)
+                        Mono.empty()
+                    }
                 } else {
                     Mono.empty()
                 }
-                revoke.then(repository.disconnect(userId)).thenReturn(true)
+                revoke.then(repository.disconnect(userId))
             }
-            .defaultIfEmpty(false)
-            .flatMap { disconnected ->
-                if (disconnected) Mono.empty()
-                else repository.disconnect(userId)
-            }
+            .switchIfEmpty(repository.disconnect(userId))
+            .then()
+            
+    companion object {
+        private val logger = org.slf4j.LoggerFactory.getLogger(GmailConnectionService::class.java)
+    }
 }
 
 private enum class SyncOutcome { CREATED, DUPLICATE, IGNORED }
