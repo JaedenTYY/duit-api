@@ -1,5 +1,6 @@
 package com.duit.ratelimit
 
+import com.duit.auth.RefreshSessionProperties
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpMethod
 import org.springframework.security.core.Authentication
@@ -13,7 +14,8 @@ class RateLimitWebFilter(
     private val properties: RateLimitProperties,
     private val coordinator: RateLimitCoordinator,
     private val clientIpResolver: ClientIpResolver,
-    private val errorWriter: RateLimitErrorWriter
+    private val errorWriter: RateLimitErrorWriter,
+    private val refreshSessionProperties: RefreshSessionProperties
 ) : WebFilter {
     private val logger = LoggerFactory.getLogger(javaClass)
 
@@ -92,6 +94,35 @@ class RateLimitWebFilter(
                 listOf(
                     PolicySelection(
                         RateLimitPolicyNames.REGISTER_IP,
+                        RateLimitSubject(RateLimitSubjectTypes.IP, ip)
+                    )
+                )
+            )
+        }
+        if (method == HttpMethod.POST && path == "/auth/refresh") {
+            val refreshToken = request.cookies
+                .getFirst(refreshSessionProperties.cookie.name)
+                ?.value
+                .orEmpty()
+                .ifBlank { "missing" }
+            return Mono.just(
+                listOf(
+                    PolicySelection(
+                        RateLimitPolicyNames.REFRESH_IP,
+                        RateLimitSubject(RateLimitSubjectTypes.IP, ip)
+                    ),
+                    PolicySelection(
+                        RateLimitPolicyNames.REFRESH_SESSION,
+                        RateLimitSubject(RateLimitSubjectTypes.REFRESH_SESSION, refreshToken)
+                    )
+                )
+            )
+        }
+        if (method == HttpMethod.POST && path == "/auth/logout") {
+            return Mono.just(
+                listOf(
+                    PolicySelection(
+                        RateLimitPolicyNames.LOGOUT_IP,
                         RateLimitSubject(RateLimitSubjectTypes.IP, ip)
                     )
                 )

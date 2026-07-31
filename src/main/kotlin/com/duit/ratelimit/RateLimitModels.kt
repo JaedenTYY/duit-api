@@ -71,6 +71,9 @@ object RateLimitPolicyNames {
     const val LOGIN_IDENTITY = "auth-login-identity"
     const val REGISTER_IP = "auth-register-ip"
     const val REGISTER_IDENTITY = "auth-register-identity"
+    const val REFRESH_IP = "auth-refresh-ip"
+    const val REFRESH_SESSION = "auth-refresh-session"
+    const val LOGOUT_IP = "auth-logout-ip"
     const val RECEIPT_PROCESSING = "receipt-processing"
     const val STATEMENT_PROCESSING = "statement-processing"
     const val INSIGHT_GENERATION = "insight-generation"
@@ -87,6 +90,9 @@ object RateLimitPolicyNames {
         LOGIN_IDENTITY,
         REGISTER_IP,
         REGISTER_IDENTITY,
+        REFRESH_IP,
+        REFRESH_SESSION,
+        LOGOUT_IP,
         RECEIPT_PROCESSING,
         STATEMENT_PROCESSING,
         INSIGHT_GENERATION,
@@ -105,6 +111,7 @@ object RateLimitSubjectTypes {
     const val EMAIL_AND_IP = "email-and-ip"
     const val USER = "user"
     const val USER_AND_RESOURCE = "user-and-resource"
+    const val REFRESH_SESSION = "refresh-session"
     const val GUEST_TOKEN_AND_IP = "guest-token-and-ip"
     const val GLOBAL = "global"
 }

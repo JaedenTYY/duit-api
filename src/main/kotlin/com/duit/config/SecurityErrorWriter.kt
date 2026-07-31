@@ -31,6 +31,22 @@ class SecurityErrorWriter(
             message = "Access denied"
         )
 
+    fun writeCsrfDenied(exchange: ServerWebExchange): Mono<Void> =
+        write(
+            exchange = exchange,
+            status = HttpStatus.FORBIDDEN,
+            code = ErrorCode.ERR_AUTH_CSRF_403,
+            message = "Request could not be verified"
+        )
+
+    fun writeOriginDenied(exchange: ServerWebExchange): Mono<Void> =
+        write(
+            exchange = exchange,
+            status = HttpStatus.FORBIDDEN,
+            code = ErrorCode.ERR_AUTH_ORIGIN_403,
+            message = "Request origin is not allowed"
+        )
+
     private fun write(
         exchange: ServerWebExchange,
         status: HttpStatus,

@@ -1,6 +1,11 @@
 package com.duit.config
 
 import com.duit.auth.JwtService
+import com.duit.auth.AuthController
+import com.duit.auth.AuthOriginValidationWebFilter
+import com.duit.auth.RefreshCookieManager
+import com.duit.auth.RefreshSessionProperties
+import com.duit.auth.SessionSecurityMetrics
 import com.duit.ratelimit.ClientIpResolver
 import com.duit.ratelimit.RateLimitCoordinator
 import com.duit.ratelimit.RateLimitErrorWriter
@@ -22,6 +27,9 @@ import org.springframework.security.web.server.SecurityWebFilterChain
 import org.springframework.security.web.server.authentication.AuthenticationWebFilter
 import org.springframework.security.web.server.authentication.ServerAuthenticationConverter
 import org.springframework.security.web.server.context.NoOpServerSecurityContextRepository
+import org.springframework.security.web.server.csrf.CookieServerCsrfTokenRepository
+import org.springframework.security.web.server.csrf.CsrfException
+import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatcher
 import org.springframework.web.cors.CorsConfiguration
 import org.springframework.web.cors.reactive.CorsConfigurationSource
 import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource
@@ -36,6 +44,8 @@ class SecurityConfig(
     private val rateLimitCoordinator: RateLimitCoordinator,
     private val clientIpResolver: ClientIpResolver,
     private val rateLimitErrorWriter: RateLimitErrorWriter,
+    private val refreshSessionProperties: RefreshSessionProperties,
+    private val sessionSecurityMetrics: SessionSecurityMetrics,
     @Value("\${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}")
     corsAllowedOrigins: String,
     environment: Environment
@@ -46,7 +56,14 @@ class SecurityConfig(
     @Bean
     fun securityWebFilterChain(http: ServerHttpSecurity): SecurityWebFilterChain {
         return http
-            .csrf { it.disable() }
+            .csrf { csrf ->
+                csrf.csrfTokenRepository(csrfTokenRepository())
+                csrf.requireCsrfProtectionMatcher(refreshCsrfMatcher())
+                csrf.accessDeniedHandler { exchange, _ ->
+                    sessionSecurityMetrics.csrfDenied()
+                    securityErrorWriter.writeCsrfDenied(exchange)
+                }
+            }
             .httpBasic { it.disable() }
             .formLogin { it.disable() }
             .logout { it.disable() }
@@ -76,10 +93,16 @@ class SecurityConfig(
                 ex.authenticationEntryPoint { exchange, _ ->
                     securityErrorWriter.writeUnauthorized(exchange)
                 }
-                ex.accessDeniedHandler { exchange, _ ->
-                    securityErrorWriter.writeForbidden(exchange)
+                ex.accessDeniedHandler { exchange, error ->
+                    if (error is CsrfException) {
+                        sessionSecurityMetrics.csrfDenied()
+                        securityErrorWriter.writeCsrfDenied(exchange)
+                    } else {
+                        securityErrorWriter.writeForbidden(exchange)
+                    }
                 }
             }
+            .addFilterBefore(authOriginValidationFilter(), SecurityWebFiltersOrder.CORS)
             .addFilterAt(jwtAuthenticationFilter(), SecurityWebFiltersOrder.AUTHENTICATION)
             .addFilterAfter(rateLimitWebFilter(), SecurityWebFiltersOrder.AUTHENTICATION)
             .build()
@@ -89,7 +112,8 @@ class SecurityConfig(
         properties = rateLimitProperties,
         coordinator = rateLimitCoordinator,
         clientIpResolver = clientIpResolver,
-        errorWriter = rateLimitErrorWriter
+        errorWriter = rateLimitErrorWriter,
+        refreshSessionProperties = refreshSessionProperties
     )
 
     private fun jwtAuthenticationFilter(): AuthenticationWebFilter {
@@ -149,7 +173,9 @@ class SecurityConfig(
                 "Accept",
                 "Origin",
                 "X-Requested-With",
-                "X-Request-ID"
+                "X-Request-ID",
+                RefreshCookieManager.CSRF_HEADER_NAME,
+                AuthController.REFRESH_REQUEST_ID_HEADER
             )
             exposedHeaders = listOf(
                 "X-Request-ID",
@@ -165,6 +191,37 @@ class SecurityConfig(
         source.registerCorsConfiguration("/**", config)
         return source
     }
+
+    private fun csrfTokenRepository() =
+        CookieServerCsrfTokenRepository().apply {
+            setCookieName(RefreshCookieManager.CSRF_COOKIE_NAME)
+            setHeaderName(RefreshCookieManager.CSRF_HEADER_NAME)
+            setCookieCustomizer { cookie ->
+                cookie
+                    .httpOnly(true)
+                    .secure(refreshSessionProperties.cookie.secure)
+                    .path("/")
+                    .sameSite(refreshSessionProperties.cookie.sameSite)
+            }
+        }
+
+    private fun refreshCsrfMatcher(): ServerWebExchangeMatcher =
+        ServerWebExchangeMatcher { exchange ->
+            if (
+                exchange.request.method == org.springframework.http.HttpMethod.POST &&
+                exchange.request.path.value() in setOf("/auth/refresh", "/auth/logout")
+            ) {
+                ServerWebExchangeMatcher.MatchResult.match()
+            } else {
+                ServerWebExchangeMatcher.MatchResult.notMatch()
+            }
+        }
+
+    private fun authOriginValidationFilter() = AuthOriginValidationWebFilter(
+        refreshSessionProperties,
+        securityErrorWriter,
+        sessionSecurityMetrics
+    )
 
     companion object {
         private val LOCAL_CORS_ORIGINS = listOf(

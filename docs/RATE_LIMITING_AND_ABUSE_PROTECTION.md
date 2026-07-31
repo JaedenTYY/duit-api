@@ -17,6 +17,8 @@ API instances.
 |---|---|---|---|---|
 | `POST /auth/login` | Public | BCrypt / credential stuffing | IP; normalized email + IP | `auth-login-ip`, `auth-login-identity` |
 | `POST /auth/register` | Public | BCrypt + write | IP; normalized email + IP | `auth-register-ip`, `auth-register-identity` |
+| `POST /auth/refresh` | Cookie + CSRF | rotation / replay probing | IP; refresh-session token | `auth-refresh-ip`, `auth-refresh-session` |
+| `POST /auth/logout` | Cookie + CSRF | family revocation | IP | `auth-logout-ip` |
 | `POST /receipt/upload`, `POST /bills/from-receipt` | User | Multipart body + OCR + extraction AI | User | early `receipt-processing` bucket, then quota + user/global lease |
 | `POST /statements/upload` | User | Multipart body + PDF + categorisation | User | early `statement-processing` bucket, then quota + user/global lease |
 | `POST /insights/generate` | User | aggregation + AI | User | `insight-generation` + quota + user/global lease |
@@ -124,6 +126,9 @@ Internet CIDR.
 | Login email + IP | 5 / 15 min | — | — |
 | Registration IP | 5 / hour | — | — |
 | Registration email + IP | 3 / hour | — | — |
+| Refresh IP | 60 / 15 min | — | — |
+| Refresh session | 30 / 15 min | — | — |
+| Logout IP | 30 / 15 min | — | — |
 | Receipt | 6 / hour | 30 | 1 / 2 |
 | Statement | 4 / hour | 10 | 1 / 1 |
 | Insight | 4 / hour | 8 | 1 / 2 |
@@ -188,8 +193,11 @@ lease-decision counters.
 
 Run `./gradlew test --tests 'com.duit.ratelimit.*'` and
 `./gradlew redisIntegrationTest`. The latter uses `redis:7.2-alpine` and fails
-rather than silently skipping when Docker is unavailable. Thresholds require
-ongoing operational tuning. These application controls are not volumetric DDoS
+rather than silently skipping when Docker is unavailable. Refresh-session
+subjects are HMAC-derived by the same privacy-safe identity mechanism; raw
+cookies never become Redis keys. Refresh and logout fail closed and are limited
+before refresh-family lookup. Thresholds require ongoing operational tuning.
+These application controls are not volumetric DDoS
 protection: connection exhaustion and traffic saturation must be handled by
-Caddy, host/network controls, and a future managed edge. MFA and refresh-token
-rotation also remain future work.
+Caddy, host/network controls, and a future managed edge. MFA remains future
+work; refresh-token rotation is described in `docs/SESSION_SECURITY.md`.

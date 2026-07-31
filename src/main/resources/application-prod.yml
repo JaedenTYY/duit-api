@@ -29,6 +29,12 @@ management:
 
 app:
   mock-ai: ${APP_MOCK_AI:false}
+  auth-session:
+    cookie:
+      name: ${REFRESH_COOKIE_NAME:__Host-duit-refresh}
+      path: /
+      secure: true
+      same-site: ${REFRESH_COOKIE_SAME_SITE:None}
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
     key-secret: ${RATE_LIMIT_KEY_SECRET:}

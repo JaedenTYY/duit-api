@@ -13,6 +13,9 @@ import com.duit.ratelimit.ClientIpResolver
 import com.duit.ratelimit.RateLimitCoordinator
 import com.duit.ratelimit.RateLimitErrorWriter
 import com.duit.ratelimit.RateLimitProperties
+import com.duit.auth.RefreshSessionProperties
+import com.duit.auth.RefreshCookieProperties
+import com.duit.auth.SessionSecurityMetrics
 
 class SecurityConfigTest {
 
@@ -25,6 +28,8 @@ class SecurityConfigTest {
             rateLimitCoordinator = mockk<RateLimitCoordinator>(),
             clientIpResolver = mockk<ClientIpResolver>(),
             rateLimitErrorWriter = mockk<RateLimitErrorWriter>(),
+            refreshSessionProperties = refreshProperties(),
+            sessionSecurityMetrics = mockk<SessionSecurityMetrics>(relaxed = true),
             corsAllowedOrigins = " https://one.example ,https://two.example, ,https://one.example ",
             environment = MockEnvironment().withProperty("spring.profiles.active", "prod")
         )
@@ -52,6 +57,17 @@ class SecurityConfigTest {
         assertThat(cors.exposedHeaders).contains("Retry-After")
         assertThat(cors.allowCredentials).isTrue()
     }
+
+    private fun refreshProperties() = RefreshSessionProperties(
+        keySecret = "test-refresh-session-key-that-is-at-least-thirty-two-bytes",
+        retryEncryptionKey = "ZHVpdC10ZXN0LXJlZnJlc2gtcmV0cnkta2V5LTAwMDA=",
+        allowedOrigins = listOf("https://one.example"),
+        cookie = RefreshCookieProperties(
+            name = "__Host-duit-refresh",
+            secure = true,
+            sameSite = "None"
+        )
+    )
 
     @Test
     fun `blank CORS configuration preserves local development origins`() {

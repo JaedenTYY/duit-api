@@ -203,7 +203,9 @@ For a suspected compromised dependency: stop releases, identify affected
 commits and artifacts from locks/SBOMs, revoke exposed credentials, remove or
 pin away from the component, rebuild from a clean runner, rescan, rotate keys
 that may have entered the build, and publish a factual impact/remediation
-record. Never reuse artifacts built before the trust decision.
+record. Browser-session HMAC and retry-encryption keys are independent release
+secrets and belong in the rotation assessment without printing their values.
+Never reuse artifacts built before the trust decision.
 
 ## Release checklist
 

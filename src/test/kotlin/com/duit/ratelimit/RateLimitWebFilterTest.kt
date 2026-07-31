@@ -49,7 +49,8 @@ class RateLimitWebFilterTest {
         properties,
         coordinator,
         ClientIpResolver(properties),
-        RateLimitErrorWriter(jacksonObjectMapper())
+        RateLimitErrorWriter(jacksonObjectMapper()),
+        refreshProperties()
     )
     private val client = WebTestClient.bindToWebHandler(
         WebHandler { exchange ->
@@ -149,6 +150,58 @@ class RateLimitWebFilterTest {
             .expectBody()
             .jsonPath("$.error.message")
             .isEqualTo("Too many requests. Please try again later.")
+
+        assertThat(handlerInvocations.get()).isZero()
+    }
+
+    @Test
+    fun `refresh applies IP and privacy-hashed session policies before its handler`() {
+        val checks = mutableListOf<RateLimitCheck>()
+        every { coordinator.checkAll(any()) } answers {
+            checks += firstArg<List<RateLimitCheck>>()
+            Mono.just(allowedCombined())
+        }
+
+        client.post()
+            .uri("/auth/refresh")
+            .cookie("duit-refresh", "opaque-refresh-cookie")
+            .exchange()
+            .expectStatus().isNoContent
+
+        assertThat(checks.map { it.policyName }).containsExactly(
+            RateLimitPolicyNames.REFRESH_IP,
+            RateLimitPolicyNames.REFRESH_SESSION
+        )
+        assertThat(checks.map { it.subject.type }).containsExactly(
+            RateLimitSubjectTypes.IP,
+            RateLimitSubjectTypes.REFRESH_SESSION
+        )
+        assertThat(handlerInvocations.get()).isOne()
+    }
+
+    @Test
+    fun `refresh denial occurs before session lookup and uses a correlated envelope`() {
+        every { coordinator.checkAll(any()) } returns Mono.just(
+            RateLimitDecision(
+                false,
+                "combined",
+                Long.MAX_VALUE,
+                null,
+                Duration.ofSeconds(12),
+                null
+            )
+        )
+
+        client.post()
+            .uri("/auth/refresh")
+            .cookie("duit-refresh", "unknown-refresh-cookie")
+            .exchange()
+            .expectStatus().isEqualTo(429)
+            .expectHeader().valueEquals(HttpHeaders.RETRY_AFTER, "12")
+            .expectHeader().exists("X-Request-ID")
+            .expectBody()
+            .jsonPath("$.error.code").isEqualTo("ERR_RATE_LIMIT_429")
+            .jsonPath("$.error.requestId").isNotEmpty
 
         assertThat(handlerInvocations.get()).isZero()
     }
@@ -320,6 +373,9 @@ class RateLimitWebFilterTest {
     private fun policies() = mapOf(
         RateLimitPolicyNames.LOGIN_IP to policy(RateLimitIdentityStrategy.IP),
         RateLimitPolicyNames.REGISTER_IP to policy(RateLimitIdentityStrategy.IP),
+        RateLimitPolicyNames.REFRESH_IP to policy(RateLimitIdentityStrategy.IP),
+        RateLimitPolicyNames.REFRESH_SESSION to policy(RateLimitIdentityStrategy.REFRESH_SESSION),
+        RateLimitPolicyNames.LOGOUT_IP to policy(RateLimitIdentityStrategy.IP),
         RateLimitPolicyNames.RECEIPT_PROCESSING to policy(RateLimitIdentityStrategy.USER),
         RateLimitPolicyNames.STATEMENT_PROCESSING to policy(RateLimitIdentityStrategy.USER),
         RateLimitPolicyNames.GUEST_READ_IP to policy(RateLimitIdentityStrategy.IP),
@@ -336,6 +392,17 @@ class RateLimitWebFilterTest {
             Duration.ofMinutes(1),
             identityStrategy = strategy
         )
+
+    private fun refreshProperties() = com.duit.auth.RefreshSessionProperties(
+        keySecret = "test-refresh-session-key-that-is-at-least-thirty-two-bytes",
+        retryEncryptionKey = "ZHVpdC10ZXN0LXJlZnJlc2gtcmV0cnkta2V5LTAwMDA=",
+        allowedOrigins = listOf("http://localhost:5173"),
+        cookie = com.duit.auth.RefreshCookieProperties(
+            name = "duit-refresh",
+            secure = false,
+            sameSite = "Lax"
+        )
+    )
 
     private companion object {
         val USER_ID: UUID = UUID.fromString("6bc4cb38-a8df-43aa-94cc-312a30643ce8")

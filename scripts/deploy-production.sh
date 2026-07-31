@@ -38,7 +38,24 @@ require_real_value() {
 
 require_real_value DATABASE_PASSWORD
 require_real_value JWT_SECRET
+require_real_value JWT_ISSUER
+require_real_value JWT_AUDIENCE
+require_real_value REFRESH_SESSION_KEY_SECRET
+require_real_value REFRESH_RETRY_ENCRYPTION_KEY
 require_real_value CORS_ALLOWED_ORIGINS
+
+refresh_session_secret="${REFRESH_SESSION_KEY_SECRET:-$(read_env_value REFRESH_SESSION_KEY_SECRET)}"
+[[ ${#refresh_session_secret} -ge 32 ]] \
+    || fail "REFRESH_SESSION_KEY_SECRET must contain at least 32 characters"
+refresh_retry_key="${REFRESH_RETRY_ENCRYPTION_KEY:-$(read_env_value REFRESH_RETRY_ENCRYPTION_KEY)}"
+refresh_retry_bytes="$(
+    printf '%s' "${refresh_retry_key}" |
+        openssl base64 -d -A 2>/dev/null |
+        wc -c |
+        tr -d '[:space:]'
+)" || fail "REFRESH_RETRY_ENCRYPTION_KEY must be valid base64"
+[[ "${refresh_retry_bytes}" == "32" ]] \
+    || fail "REFRESH_RETRY_ENCRYPTION_KEY must decode to exactly 32 bytes"
 
 rate_limit_enabled="${RATE_LIMIT_ENABLED:-$(read_env_value RATE_LIMIT_ENABLED)}"
 rate_limit_enabled="${rate_limit_enabled:-true}"

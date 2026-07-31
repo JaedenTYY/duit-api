@@ -2,6 +2,8 @@ package com.duit.common
 
 import com.duit.auth.EmailAlreadyExistsException
 import com.duit.auth.InvalidCredentialsException
+import com.duit.auth.InvalidRefreshSessionException
+import com.duit.auth.RefreshSessionUnavailableException
 import org.springframework.core.io.buffer.DataBufferLimitException
 import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
@@ -62,6 +64,10 @@ enum class ErrorCode {
     ERR_AUTH_001,
     ERR_AUTH_002,
     ERR_AUTH_003,
+    ERR_AUTH_REFRESH_401,
+    ERR_AUTH_CSRF_403,
+    ERR_AUTH_ORIGIN_403,
+    ERR_AUTH_SESSION_SERVICE_503,
     ERR_VALIDATION_001,
     ERR_BAD_REQUEST_001,
     ERR_NOT_FOUND_404,
@@ -201,6 +207,28 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         @Suppress("UNUSED_PARAMETER") ex: InvalidCredentialsException,
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_AUTH_001, "Invalid credentials")
+
+    @ExceptionHandler(InvalidRefreshSessionException::class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    fun handleInvalidRefreshSession(
+        @Suppress("UNUSED_PARAMETER") ex: InvalidRefreshSessionException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_AUTH_REFRESH_401,
+        "Session unavailable. Please sign in again."
+    )
+
+    @ExceptionHandler(RefreshSessionUnavailableException::class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    fun handleRefreshSessionUnavailable(
+        @Suppress("UNUSED_PARAMETER") ex: RefreshSessionUnavailableException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_AUTH_SESSION_SERVICE_503,
+        "Session service is temporarily unavailable"
+    )
 
     @ExceptionHandler(IllegalArgumentException::class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)

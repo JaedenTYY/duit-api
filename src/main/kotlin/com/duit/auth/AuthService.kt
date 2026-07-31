@@ -13,12 +13,13 @@ import java.time.Duration
 class AuthService(
     private val userRepository: UserRepository,
     private val jwtService: JwtService,
+    private val refreshSessionService: RefreshSessionService,
     private val clock: Clock
 ) {
     private val passwordEncoder = BCryptPasswordEncoder(12)
 
     @Transactional
-    suspend fun register(request: RegisterRequest): AuthResponse {
+    suspend fun register(request: RegisterRequest): RefreshSessionResult {
         val normalizedEmail = EmailAddress.normalize(request.email)
         if (userRepository.existsByEmail(normalizedEmail)) {
             throw EmailAlreadyExistsException("An account with this email already exists")
@@ -39,18 +40,10 @@ class AuthService(
             throw ex
         }
 
-        val issuedToken = jwtService.issueAccessToken(
-            user.id ?: error("User save failed — ID was null after insert")
-        )
-
-        return AuthResponse(
-            token = issuedToken.token,
-            user = user.toResponse(),
-            expiresAt = issuedToken.expiresAt
-        )
+        return refreshSessionService.start(user)
     }
 
-    suspend fun login(request: LoginRequest): AuthResponse {
+    suspend fun login(request: LoginRequest): RefreshSessionResult {
         val normalizedEmail = EmailAddress.normalize(request.email)
         val user = userRepository.findByEmail(normalizedEmail)
             ?: throw InvalidCredentialsException("Invalid email or password")
@@ -63,23 +56,24 @@ class AuthService(
             throw InvalidCredentialsException("Invalid email or password")
         }
 
-        val issuedToken = jwtService.issueAccessToken(
-            user.id ?: error("User save failed — ID was null after insert")
-        )
-
-        return AuthResponse(
-            token = issuedToken.token,
-            user = user.toResponse(),
-            expiresAt = issuedToken.expiresAt
-        )
+        return refreshSessionService.start(user)
     }
 
-    suspend fun logout(token: ValidatedAccessToken) {
-        val ttlSeconds = ceilPositiveSeconds(
-            Duration.between(clock.instant(), token.acceptedUntil)
-        )
-        if (ttlSeconds > 0) {
-            jwtService.blockToken(token.jti, ttlSeconds)
+    suspend fun refresh(rawRefreshToken: String?, requestId: java.util.UUID): RefreshSessionResult =
+        refreshSessionService.refresh(rawRefreshToken, requestId)
+
+    suspend fun logout(
+        rawRefreshToken: String?,
+        accessToken: ValidatedAccessToken?
+    ) {
+        refreshSessionService.revoke(rawRefreshToken)
+        if (accessToken != null) {
+            val ttlSeconds = ceilPositiveSeconds(
+                Duration.between(clock.instant(), accessToken.acceptedUntil)
+            )
+            if (ttlSeconds > 0) {
+                jwtService.blockToken(accessToken.jti, ttlSeconds)
+            }
         }
     }
 
@@ -88,13 +82,6 @@ class AuthService(
         return duration.seconds + if (duration.nano > 0) 1 else 0
     }
 
-    private fun User.toResponse() = UserResponse(
-        id = id ?: throw IllegalStateException("User ID must not be null after save"),
-        email = email,
-        fullName = fullName,
-        preferredCurrency = preferredCurrency,
-        createdAt = createdAt
-    )
 }
 
 private fun Throwable.isUsersEmailUniqueViolation(): Boolean =

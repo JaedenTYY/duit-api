@@ -21,3 +21,8 @@ preconditions, impact, and a minimal safe proof. State whether credentials or
 real user data may have been exposed. The maintainer will acknowledge the
 report, assess severity, coordinate a fix, rotate affected secrets, and publish
 an appropriate advisory after remediation.
+
+Never include JWTs, refresh cookies, CSRF tokens, Redis session records, or
+provider keys in a report. A suspected refresh replay or session-family
+compromise should contain only timestamps, safe reproduction steps, and
+correlated `X-Request-ID` values.

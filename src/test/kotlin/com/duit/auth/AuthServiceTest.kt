@@ -23,7 +23,8 @@ class AuthServiceTest {
     private val userId = UUID.fromString("d92f2ea0-6a2c-43ea-a867-1a513be29aae")
     private val userRepository = mockk<UserRepository>()
     private val jwtService = mockk<JwtService>()
-    private val service = AuthService(userRepository, jwtService, clock)
+    private val refreshSessionService = mockk<RefreshSessionService>(relaxed = true)
+    private val service = AuthService(userRepository, jwtService, refreshSessionService, clock)
     private val testPassword = listOf("correct", "horse").joinToString("-")
 
     @Test
@@ -32,7 +33,7 @@ class AuthServiceTest {
         val issued = issuedToken()
         coEvery { userRepository.existsByEmail("person@example.test") } returns false
         coEvery { userRepository.save(any()) } returns savedUser
-        every { jwtService.issueAccessToken(userId) } returns issued
+        coEvery { refreshSessionService.start(savedUser) } returns refreshSession(issued)
 
         val response = service.register(
             RegisterRequest(
@@ -42,8 +43,8 @@ class AuthServiceTest {
             )
         )
 
-        assertEquals(issued.token, response.token)
-        assertEquals(issued.expiresAt, response.expiresAt)
+        assertEquals(issued.token, response.auth.token)
+        assertEquals(issued.expiresAt, response.auth.expiresAt)
         coVerify(exactly = 1) {
             userRepository.save(match { it.email == "person@example.test" })
         }
@@ -54,7 +55,7 @@ class AuthServiceTest {
         val savedUser = user(passwordHash = BCryptPasswordEncoder().encode(testPassword))
         val issued = issuedToken()
         coEvery { userRepository.findByEmail("person@example.test") } returns savedUser
-        every { jwtService.issueAccessToken(userId) } returns issued
+        coEvery { refreshSessionService.start(savedUser) } returns refreshSession(issued)
 
         val response = service.login(
             LoginRequest(
@@ -63,8 +64,8 @@ class AuthServiceTest {
             )
         )
 
-        assertEquals(issued.token, response.token)
-        assertEquals(issued.expiresAt, response.expiresAt)
+        assertEquals(issued.token, response.auth.token)
+        assertEquals(issued.expiresAt, response.auth.expiresAt)
     }
 
     @Test
@@ -101,11 +102,12 @@ class AuthServiceTest {
         val localService = AuthService(
             userRepository,
             localJwtService,
+            refreshSessionService,
             Clock.fixed(now, ZoneOffset.UTC)
         )
 
-        localService.logout(validatedToken(now.minusSeconds(30), now))
-        localService.logout(validatedToken(now.minusSeconds(31), now.minusSeconds(1)))
+        localService.logout(null, validatedToken(now.minusSeconds(30), now))
+        localService.logout(null, validatedToken(now.minusSeconds(31), now.minusSeconds(1)))
 
         coVerify(exactly = 0) { localJwtService.blockToken(any(), any()) }
     }
@@ -122,11 +124,12 @@ class AuthServiceTest {
         val localService = AuthService(
             userRepository,
             localJwtService,
+            refreshSessionService,
             Clock.fixed(currentTime, ZoneOffset.UTC)
         )
         val validated = validatedToken(nominalExpiry, acceptedUntil)
 
-        localService.logout(validated)
+        localService.logout(null, validated)
 
         coVerify(exactly = 1) {
             localJwtService.blockToken(validated.jti, expectedTtl)
@@ -146,6 +149,12 @@ class AuthServiceTest {
         token = "signed-token",
         expiresAt = expiresAt,
         jti = "issued-jti"
+    )
+
+    private fun refreshSession(issued: IssuedAccessToken) = RefreshSessionResult(
+        auth = AuthResponse(issued.token, user().toAuthResponse(), issued.expiresAt),
+        refreshToken = "refresh-token",
+        refreshExpiresAt = now.plus(Duration.ofDays(7))
     )
 
     private fun validatedToken(expiresAt: Instant, acceptedUntil: Instant) = ValidatedAccessToken(
