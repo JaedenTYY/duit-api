@@ -94,7 +94,7 @@ class GmailConnectionService(
             .then()
     }
 
-    fun disconnect(userId: UUID): Mono<Void> =
+    fun disconnect(userId: UUID, deleteExtractions: Boolean = false): Mono<Void> =
         repository.findConnection(userId)
             .flatMap { connection ->
                 val revoke = if (
@@ -112,7 +112,15 @@ class GmailConnectionService(
                 revoke.then(repository.disconnect(userId))
             }
             .switchIfEmpty(repository.disconnect(userId))
-            .then()
+            .then(
+                if (deleteExtractions) {
+                    // Need to inject databaseClient if I use it here, but actually I can just use a repository method.
+                    // Wait, GmailRepository doesn't have deleteExtractions. I will add it or just use DatabaseClient in the service.
+                    repository.deleteExtractions(userId)
+                } else {
+                    Mono.empty()
+                }
+            )
             
     companion object {
         private val logger = org.slf4j.LoggerFactory.getLogger(GmailConnectionService::class.java)

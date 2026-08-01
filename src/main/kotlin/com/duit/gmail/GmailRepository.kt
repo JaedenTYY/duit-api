@@ -75,6 +75,18 @@ class GmailRepository(
             .rowsUpdated()
             .then()
 
+    fun deleteExtractions(userId: UUID): Mono<Void> =
+        databaseClient.sql(
+            """
+            DELETE FROM email_extractions
+            WHERE user_id = :userId
+            """.trimIndent()
+        )
+            .bind("userId", userId)
+            .fetch()
+            .rowsUpdated()
+            .then()
+
     fun messageExists(userId: UUID, gmailMessageId: String): Mono<Boolean> =
         databaseClient.sql(
             """

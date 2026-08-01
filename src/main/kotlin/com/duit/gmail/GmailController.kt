@@ -65,9 +65,18 @@ class GmailController(
             .onErrorResume { redirect(response, "$frontendUrl?connected=false") }
     }
 
-    @DeleteMapping("/disconnect")
-    fun disconnect(@AuthenticationPrincipal userId: UUID): Mono<Void> =
-        connectionService.disconnect(userId)
+    @PostMapping("/disconnect")
+    fun disconnect(
+        @AuthenticationPrincipal userId: UUID,
+        @RequestBody(required = false) request: com.duit.auth.GmailDisconnectRequest?
+    ): Mono<Void> =
+        rateLimitCoordinator.protect(
+            RateLimitPolicyNames.GMAIL_DISCONNECT_USER,
+            RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString())
+        ) {
+            val deleteExtractions = request?.deleteExtractions ?: false
+            connectionService.disconnect(userId, deleteExtractions)
+        }
 
     @PostMapping("/sync")
     fun sync(

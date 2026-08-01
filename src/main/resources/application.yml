@@ -213,6 +213,41 @@ app:
         refill-period: ${RATE_LIMIT_AUTHENTICATED_REFILL_PERIOD:1m}
         failure-mode: FAIL_OPEN
         identity-strategy: USER
+      privacy-export-user:
+        capacity: 2
+        refill-tokens: 2
+        refill-period: 1h
+        daily-quota: 5
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
+      privacy-export-concurrency-user:
+        capacity: 1
+        refill-tokens: 1
+        refill-period: 1m
+        concurrency-limit: 1
+        concurrency-lease-duration: 5m
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
+      privacy-export-concurrency-global:
+        capacity: 10
+        refill-tokens: 10
+        refill-period: 1m
+        global-concurrency-limit: 5
+        concurrency-lease-duration: 5m
+        failure-mode: FAIL_CLOSED
+        identity-strategy: GLOBAL
+      privacy-delete-user-ip:
+        capacity: 5
+        refill-tokens: 5
+        refill-period: 1h
+        failure-mode: FAIL_CLOSED
+        identity-strategy: IP
+      gmail-disconnect-user:
+        capacity: 5
+        refill-tokens: 5
+        refill-period: 1h
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
   anomaly:
     algorithm: ${APP_ANOMALY_ALGORITHM:streaming-half-space-trees}
     zone-id: ${APP_ANOMALY_ZONE_ID:Asia/Kuala_Lumpur}

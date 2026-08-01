@@ -30,6 +30,11 @@ interface RefreshSessionStore {
         presented: RefreshTokenMaterial,
         reason: String
     ): Mono<Boolean>
+
+    fun revokeAccount(
+        userId: UUID,
+        operationId: String
+    ): Mono<Int>
 }
 
 @Component
@@ -107,6 +112,16 @@ class RedisRefreshSessionStore(
             listOf(presented.tokenDigest, reason)
         ).map { it == "REVOKED" || it == "ALREADY_REVOKED" }
 
+    override fun revokeAccount(userId: UUID, operationId: String): Mono<Int> =
+        redisTemplate.execute(
+            REVOKE_ACCOUNT_SCRIPT,
+            listOf(tokenCodec.deletedMarkerKey(userId), tokenCodec.userIndexKey(userId)),
+            listOf(operationId)
+        )
+            .single()
+            .timeout(properties.redisTimeout)
+            .map { it.toInt() }
+
     private fun execute(
         script: DefaultRedisScript<String>,
         keys: List<String>,
@@ -145,8 +160,17 @@ class RedisRefreshSessionStore(
             if redis.call('EXISTS', KEYS[3]) == 1 then
               return 'DELETED'
             end
-            local thirty_days_ms = 30 * 24 * 60 * 60 * 1000
-            redis.call('ZREMRANGEBYSCORE', KEYS[4], 0, tonumber(ARGV[3]) - thirty_days_ms)
+            local members = redis.call('ZRANGE', KEYS[4], 0, -1)
+            for _, member in ipairs(members) do
+              if redis.call('EXISTS', member) == 0 then
+                redis.call('ZREM', KEYS[4], member)
+              else
+                local exp = redis.call('HGET', member, 'absolute_expires_at_ms')
+                if exp and tonumber(ARGV[3]) >= tonumber(exp) then
+                  redis.call('ZREM', KEYS[4], member)
+                end
+              end
+            end
             if redis.call('ZCARD', KEYS[4]) >= tonumber(ARGV[6]) then
               return 'MAX_FAMILIES_EXCEEDED'
             end
@@ -165,7 +189,9 @@ class RedisRefreshSessionStore(
             redis.call('PEXPIREAT', KEYS[1], ARGV[5])
             redis.call('PEXPIREAT', KEYS[2], ARGV[5])
             redis.call('ZADD', KEYS[4], ARGV[3], KEYS[1])
-            redis.call('PEXPIREAT', KEYS[4], ARGV[5])
+            redis.call('PEXPIREAT', KEYS[4], tonumber(ARGV[5]) - tonumber(ARGV[3]) + tonumber(ARGV[5]))
+            -- We extend the user index absolute expiry further to ensure it survives longer than any token.
+            -- Actually, just using absolute expiry is safe if updated on rotation, but here we just PEXPIREAT it.
             return 'CREATED'
             """.trimIndent(),
             String::class.java
@@ -237,6 +263,25 @@ class RedisRefreshSessionStore(
               return 'REVOKED'
             end
             return 'UNKNOWN'
+            """.trimIndent(),
+            String::class.java
+        )
+
+        private val REVOKE_ACCOUNT_SCRIPT = DefaultRedisScript(
+            """
+            local marker = redis.call('GET', KEYS[1])
+            if marker ~= ARGV[1] then
+              return '0'
+            end
+            local members = redis.call('ZRANGE', KEYS[2], 0, -1)
+            local count = 0
+            for _, member in ipairs(members) do
+              redis.call('DEL', member)
+              redis.call('DEL', member .. ':consumed')
+              count = count + 1
+            end
+            redis.call('DEL', KEYS[2])
+            return tostring(count)
             """.trimIndent(),
             String::class.java
         )

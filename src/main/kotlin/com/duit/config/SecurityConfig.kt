@@ -216,7 +216,13 @@ class SecurityConfig(
         ServerWebExchangeMatcher { exchange ->
             if (
                 exchange.request.method == org.springframework.http.HttpMethod.POST &&
-                exchange.request.path.value() in setOf("/auth/refresh", "/auth/logout")
+                exchange.request.path.value() in setOf(
+                    "/auth/refresh",
+                    "/auth/logout",
+                    "/privacy/export",
+                    "/privacy/delete-account",
+                    "/gmail/disconnect"
+                )
             ) {
                 ServerWebExchangeMatcher.MatchResult.match()
             } else {

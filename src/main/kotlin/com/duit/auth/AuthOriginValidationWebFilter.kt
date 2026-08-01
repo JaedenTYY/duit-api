@@ -54,6 +54,12 @@ class AuthOriginValidationWebFilter(
 
     companion object {
         private const val MAXIMUM_HEADER_LENGTH = 512
-        private val PROTECTED_PATHS = setOf("/auth/refresh", "/auth/logout")
+        private val PROTECTED_PATHS = setOf(
+            "/auth/refresh",
+            "/auth/logout",
+            "/privacy/export",
+            "/privacy/delete-account",
+            "/gmail/disconnect"
+        )
     }
 }
