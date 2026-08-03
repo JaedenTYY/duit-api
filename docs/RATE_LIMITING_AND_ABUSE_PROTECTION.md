@@ -23,6 +23,9 @@ API instances.
 | `POST /statements/upload` | User | Multipart body + PDF + categorisation | User | early `statement-processing` bucket, then quota + user/global lease |
 | `POST /insights/generate` | User | aggregation + AI | User | `insight-generation` + quota + user/global lease |
 | `POST /gmail/sync` | User | provider + parsing | User | `gmail-sync` + quota + user/global lease |
+| `POST /privacy/export` | User + password + CSRF | BCrypt, database scan, ZIP and disk | User | `privacy-export-user` + daily quota + user/global lease |
+| `POST /privacy/delete-account` | User + password + CSRF | destructive graph and session revocation | User + IP | `privacy-delete-user-ip` + user lease |
+| `DELETE /gmail/disconnect` | User + CSRF | credential erasure and optional extraction deletion | User | `gmail-disconnect-user` |
 | `GET /merchants/categorise` | User | embedding fallback | User | `merchant-semantic` + quota + user/global lease when semantic work is needed |
 | manual transaction merchant resolution | User | possible embedding fallback | User | `merchant-semantic` + quota + user/global lease when semantic work is needed |
 | `GET /guest/bills/**` | Public | token probing | IP and share token + IP | `guest-read-ip` and `guest-read-token-ip` |
@@ -133,6 +136,9 @@ Internet CIDR.
 | Statement | 4 / hour | 10 | 1 / 1 |
 | Insight | 4 / hour | 8 | 1 / 2 |
 | Gmail sync | 1 / 5 min | 24 | 1 / 2 |
+| Privacy export | 2 / hour | 5 | 1 / 1 |
+| Account deletion user + IP | 2 / hour | — | 1 / — |
+| Gmail disconnect | 3 / hour | — | — |
 | Merchant semantic | 20 / hour | 100 | 1 / 2 |
 | Guest read IP | 120 / min | — | — |
 | Guest read token + IP | 60 / min | — | — |

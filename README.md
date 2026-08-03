@@ -249,6 +249,12 @@ CREDENTIALS_FILE=/absolute/path/to/credentials.json ./gradlew bootRun
 Never commit provider keys, Google service account JSON files, JWT secrets, or
 local Spring configuration files.
 
+Privacy export, deletion, Gmail credential erasure, retention, guest data, and
+provider-boundary behavior are documented in [`PRIVACY.md`](PRIVACY.md) and
+[`docs/PRIVACY_AND_DATA_LIFECYCLE.md`](docs/PRIVACY_AND_DATA_LIFECYCLE.md).
+They describe implemented behavior and limitations; they do not claim legal
+compliance or immediate deletion from backups/providers.
+
 ## Provider Configuration
 
 Development mock mode:

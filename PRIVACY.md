@@ -1,0 +1,18 @@
+# Duit privacy
+
+Duit minimises application identifiers in provider calls, keeps access tokens
+in browser memory, encrypts Gmail refresh credentials at rest, and provides
+password-confirmed personal-data export and account deletion. The complete
+technical inventory, export allowlist, deletion graph, provider boundaries,
+retention matrix, operational steps, and limitations are in
+[`docs/PRIVACY_AND_DATA_LIFECYCLE.md`](docs/PRIVACY_AND_DATA_LIFECYCLE.md).
+
+This is a statement of implemented engineering behavior. It is not a claim of
+GDPR or Malaysian PDPA compliance, legal certification, or regulatory
+approval. Online deletion does not immediately rewrite backups or guarantee
+deletion from an external provider.
+
+Security issues should follow [`SECURITY.md`](SECURITY.md). Do not submit
+passwords, tokens, financial documents, exported ZIP files, or OAuth
+credentials in an issue or report.
+

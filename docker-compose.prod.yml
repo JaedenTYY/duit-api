@@ -53,6 +53,9 @@ services:
       - type: volume
         source: api_assets
         target: /app/uploads/assets
+      - type: volume
+        source: privacy_exports
+        target: /app/privacy-exports
     tmpfs:
       - /tmp:size=128m,mode=1777
     depends_on:
@@ -165,6 +168,7 @@ services:
 
 volumes:
   api_assets:
+  privacy_exports:
   postgres_data:
   redis_data:
   caddy_data:

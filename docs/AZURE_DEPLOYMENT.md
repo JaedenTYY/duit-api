@@ -181,6 +181,17 @@ Populate only the API keys for providers you actually enable. Keep
 client ID, client secret, exact API callback URL, frontend URL, and a separate
 token-encryption key.
 
+Set `PRIVACY_EXPORT_ROOT` to a dedicated non-public directory writable only by
+the API container identity. Production Compose mounts the dedicated
+`privacy_exports` volume at `/app/privacy-exports`; the image creates that
+mountpoint as UID/GID 10001 with mode 0700. Ensure the Docker host has free
+disk for the configured 500 MiB single global export plus overhead. Do not
+mount a shared document directory at this path. Successful, failed, cancelled,
+shutdown, and stale cleanup remove owned export files; the volume exists only
+to make crash recovery cleanup possible. Monitor stale cleanup and deletion
+session failures. Account deletion affects the online PostgreSQL database and
+Redis session state; it does not rewrite the backup files described below.
+
 `JWT_EXPIRY` is the short access-token lifetime in seconds and must be positive;
 900 seconds is the reviewed default. `JWT_ISSUER` and `JWT_AUDIENCE` are exact
 validated claims, not display labels.

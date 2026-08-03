@@ -45,6 +45,14 @@ Every family and auxiliary key has a bounded TTL. Redis is an availability and
 revocation authority, not a durable audit database; losing Redis intentionally
 invalidates browser sessions.
 
+Each user also has a domain-separated HMAC-derived bounded sorted-set index.
+Its members are existing HMAC-derived family keys, never raw tokens or raw UUID
+key material. One Lua create operation checks the deletion marker, cleans only
+missing/absolute-expired members, enforces `REFRESH_MAX_ACTIVE_FAMILIES` (10 by
+default), creates the family, indexes it, and applies the configured absolute
+expiry. Logout, replay, expiry, and unavailable-user cleanup remove both family
+and index membership.
+
 Default expiry:
 
 - idle: 7 days, extended by successful rotation;
@@ -130,6 +138,11 @@ not attach their in-memory Authorization header automatically.
 - Logout needs no valid access token. It revokes the refresh family, blocklists
   a still-relevant access JTI when one was supplied, clears refresh/CSRF
   cookies, and returns the same idempotent success for unknown sessions.
+- Account deletion retains an HMAC-derived marker for at least the longer of
+  refresh absolute timeout and access-token lifetime plus skew. JWT
+  authentication checks it fail-closed. A bounded Lua operation verifies the
+  deletion operation ID and deletes every indexed family, consumed set, and
+  the index before deletion success is returned.
 
 Refresh uses independent `auth-refresh-ip` and `auth-refresh-session` policies.
 Logout uses `auth-logout-ip`. Limiter identities are HMAC-derived; cookie
@@ -192,3 +205,6 @@ rotation across all API instances; do not run mixed secrets.
   the final safety boundary.
 - Access-token blocklisting remains Redis-backed and therefore shares the same
   availability boundary.
+- Catastrophic Redis loss that removes an account-deletion marker may allow an
+  already-issued access token to remain valid until its short expiry because
+  ordinary JWT authentication does not query PostgreSQL on every request.
