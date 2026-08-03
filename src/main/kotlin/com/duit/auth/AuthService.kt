@@ -3,9 +3,12 @@ package com.duit.auth
 import com.duit.user.User
 import com.duit.user.UserRepository
 import io.r2dbc.postgresql.api.PostgresqlException
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
+import kotlinx.coroutines.reactor.awaitSingle
+import org.springframework.security.crypto.password.PasswordEncoder
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import reactor.core.publisher.Mono
+import reactor.core.scheduler.Schedulers
 import java.time.Clock
 import java.time.Duration
 
@@ -14,10 +17,9 @@ class AuthService(
     private val userRepository: UserRepository,
     private val jwtService: JwtService,
     private val refreshSessionService: RefreshSessionService,
+    private val passwordEncoder: PasswordEncoder,
     private val clock: Clock
 ) {
-    private val passwordEncoder = BCryptPasswordEncoder(12)
-
     @Transactional
     suspend fun register(request: RegisterRequest): RefreshSessionResult {
         val normalizedEmail = EmailAddress.normalize(request.email)
@@ -29,7 +31,7 @@ class AuthService(
             userRepository.save(
                 User(
                     email = normalizedEmail,
-                    passwordHash = passwordEncoder.encode(request.password),
+                    passwordHash = encodePassword(request.password),
                     fullName = request.fullName.trim()
                 )
             )
@@ -52,7 +54,7 @@ class AuthService(
             throw InvalidCredentialsException("This account has been deactivated")
         }
 
-        if (!passwordEncoder.matches(request.password, user.passwordHash)) {
+        if (!matchesPassword(request.password, user.passwordHash)) {
             throw InvalidCredentialsException("Invalid email or password")
         }
 
@@ -81,6 +83,16 @@ class AuthService(
         if (duration.isZero || duration.isNegative) return 0
         return duration.seconds + if (duration.nano > 0) 1 else 0
     }
+
+    private suspend fun encodePassword(password: String): String =
+        Mono.fromCallable { passwordEncoder.encode(password) }
+            .subscribeOn(Schedulers.boundedElastic())
+            .awaitSingle()
+
+    private suspend fun matchesPassword(password: String, encoded: String): Boolean =
+        Mono.fromCallable { passwordEncoder.matches(password, encoded) }
+            .subscribeOn(Schedulers.boundedElastic())
+            .awaitSingle()
 
 }
 
