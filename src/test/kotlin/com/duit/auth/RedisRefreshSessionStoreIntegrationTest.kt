@@ -224,7 +224,7 @@ class RedisRefreshSessionStoreIntegrationTest {
                 now.plus(Duration.ofDays(7)),
                 now.plus(Duration.ofDays(30))
             ).block()
-        }.hasCauseInstanceOf(RefreshSessionLimitException::class.java)
+        }.isInstanceOf(RefreshSessionLimitException::class.java)
 
         assertThat(
             template.opsForZSet().range(codec.userFamilyIndexKey(USER_ID), Range.unbounded()).collectList().block()
@@ -285,7 +285,7 @@ class RedisRefreshSessionStoreIntegrationTest {
                 now.plus(Duration.ofDays(7)),
                 now.plus(Duration.ofDays(30))
             ).block()
-        }.hasCauseInstanceOf(DeletedUserSessionException::class.java)
+        }.isInstanceOf(DeletedUserSessionException::class.java)
 
         assertThat(template.hasKey(secondFamily.familyKey).block()).isTrue()
         assertThat(
