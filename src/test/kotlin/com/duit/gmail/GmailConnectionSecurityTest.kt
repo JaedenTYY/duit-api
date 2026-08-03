@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import reactor.core.publisher.Mono
 import reactor.test.StepVerifier
+import org.springframework.transaction.reactive.TransactionalOperator
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
@@ -60,15 +61,26 @@ class GmailConnectionSecurityTest {
             )
         )
         every { repository.disconnect(userId) } returns Mono.empty()
+        val revocationService = mockk<GmailProviderRevocationService>()
+        val transactionalOperator = mockk<TransactionalOperator>()
+        val deletionGuard = mockk<com.duit.privacy.DeletionGuard>()
+        every { deletionGuard.ensureActive(userId) } returns Mono.empty()
+        every { transactionalOperator.transactional(any<Mono<Void>>()) } answers { firstArg() }
         val service = GmailConnectionService(
             repository,
             providerService,
             mockk(),
             oauthClient,
-            mockk()
+            mockk(),
+            revocationService,
+            transactionalOperator,
+            mockk(relaxed = true),
+            deletionGuard
         )
 
-        StepVerifier.create(service.disconnect(userId)).verifyComplete()
+        StepVerifier.create(service.disconnect(userId, GmailDisconnectRequest()))
+            .expectNext(GmailDisconnectResponse(disconnected = true))
+            .verifyComplete()
 
         verify(exactly = 1) { repository.disconnect(userId) }
         verify(exactly = 0) { oauthClient.revoke(any()) }

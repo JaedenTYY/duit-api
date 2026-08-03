@@ -45,6 +45,7 @@ import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import com.duit.privacy.DeletionMarkerStore
 
 @ActiveProfiles("test")
 @SpringBootTest(
@@ -63,6 +64,9 @@ class AuthAndRequestCorrelationIntegrationTest {
     @MockkBean
     private lateinit var jwtService: JwtService
 
+    @MockkBean
+    private lateinit var deletionMarkerStore: DeletionMarkerStore
+
     private val userId = UUID.fromString("f04ec67a-6174-4220-9554-0321e36b43ca")
 
     @BeforeEach
@@ -70,6 +74,7 @@ class AuthAndRequestCorrelationIntegrationTest {
         clearMocks(jwtService)
         every { jwtService.validateAccessToken("valid-token") } returns validatedToken()
         coEvery { jwtService.isTokenBlocked("valid-jti") } returns false
+        every { deletionMarkerStore.isMarked(any()) } returns reactor.core.publisher.Mono.just(false)
     }
 
     @Test

@@ -18,7 +18,10 @@ import java.util.UUID
 class StatementImportServiceTest {
     private val repository = mockk<StatementRepository>()
     private val transactionService = mockk<TransactionService>()
-    private val service = StatementImportService(repository, transactionService)
+    private val deletionGuard = mockk<com.duit.privacy.DeletionGuard>() {
+        every { ensureActive(any()) } returns Mono.empty()
+    }
+    private val service = StatementImportService(repository, transactionService, deletionGuard)
 
     @Test
     fun `confirm creates imported transactions and finalises selected rows`() {

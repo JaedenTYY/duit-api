@@ -18,6 +18,7 @@ import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.util.UUID
 import java.time.Instant
+import com.duit.privacy.DeletionMarkerStore
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureWebTestClient
@@ -28,6 +29,9 @@ class MerchantControllerIntegrationTest {
 
     @MockkBean
     private lateinit var jwtService: JwtService
+
+    @MockkBean
+    private lateinit var deletionMarkerStore: DeletionMarkerStore
 
     @MockkBean(relaxed = true)
     private lateinit var merchantService: MerchantService
@@ -53,6 +57,7 @@ class MerchantControllerIntegrationTest {
             acceptedUntil = Instant.parse("2026-07-28T00:00:30Z")
         )
         coEvery { jwtService.isTokenBlocked("merchant-validation-jti") } returns false
+        every { deletionMarkerStore.isMarked(any()) } returns reactor.core.publisher.Mono.just(false)
     }
 
     @ParameterizedTest

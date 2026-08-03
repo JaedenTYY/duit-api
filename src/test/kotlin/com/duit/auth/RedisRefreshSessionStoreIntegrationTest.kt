@@ -1,8 +1,10 @@
 package com.duit.auth
 
+import com.duit.privacy.DeletionMarkerStore
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
@@ -16,10 +18,19 @@ import reactor.core.publisher.Mono
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import org.springframework.data.domain.Range
+import org.springframework.data.redis.connection.ReactiveRedisConnection
 
 @Tag("redis-integration")
 @Testcontainers(disabledWithoutDocker = false)
 class RedisRefreshSessionStoreIntegrationTest {
+    @BeforeEach
+    fun clearRedis() {
+        template.execute { connection: ReactiveRedisConnection ->
+            connection.serverCommands().flushAll()
+        }.then().block()
+    }
+
     @Test
     fun `normal rotation and duplicate retry return one successor`() {
         val now = Instant.now()
@@ -97,7 +108,11 @@ class RedisRefreshSessionStoreIntegrationTest {
         )
 
         assertThat(replay.outcome).isEqualTo(RefreshRotationOutcome.REPLAY)
-        assertThat(afterReplay.outcome).isEqualTo(RefreshRotationOutcome.REVOKED)
+        assertThat(afterReplay.outcome).isEqualTo(RefreshRotationOutcome.INVALID)
+        assertThat(template.hasKey(original.familyKey).block()).isFalse()
+        assertThat(
+            template.opsForZSet().range(codec.userFamilyIndexKey(USER_ID), Range.unbounded()).collectList().block()
+        ).isEmpty()
     }
 
     @Test
@@ -182,6 +197,161 @@ class RedisRefreshSessionStoreIntegrationTest {
         assertThat(first.familyKey).isNotEqualTo(second.familyKey)
     }
 
+    @Test
+    fun `family creation atomically indexes the existing family key with configured expiry`() {
+        val now = Instant.now()
+        val family = createFamily(now)
+        val indexKey = codec.userFamilyIndexKey(USER_ID)
+
+        assertThat(template.opsForZSet().range(indexKey, Range.unbounded()).collectList().block())
+            .containsExactly(family.familyKey)
+        assertThat(template.getExpire(indexKey).block())
+            .isGreaterThan(Duration.ofDays(29))
+            .isLessThanOrEqualTo(Duration.ofDays(30))
+    }
+
+    @Test
+    fun `configured maximum active families rejects creation without unindexing valid families`() {
+        val now = Instant.now()
+        val families = (1..properties.maxActiveFamilies).map { createFamily(now) }
+        val rejected = codec.generate()
+
+        org.assertj.core.api.Assertions.assertThatThrownBy {
+            store.create(
+                USER_ID,
+                rejected,
+                now,
+                now.plus(Duration.ofDays(7)),
+                now.plus(Duration.ofDays(30))
+            ).block()
+        }.hasCauseInstanceOf(RefreshSessionLimitException::class.java)
+
+        assertThat(
+            template.opsForZSet().range(codec.userFamilyIndexKey(USER_ID), Range.unbounded()).collectList().block()
+        ).containsExactlyInAnyOrderElementsOf(families.map { it.familyKey })
+        assertThat(template.hasKey(rejected.familyKey).block()).isFalse()
+    }
+
+    @Test
+    fun `logout deletes family consumed set and empty user index`() {
+        val now = Instant.now()
+        val family = createFamily(now)
+        val successor = codec.successor(family)
+        rotate(family, successor, UUID.randomUUID(), cipher.encrypt(successor.rawToken), now)
+
+        assertThat(store.revoke(successor, "logout").block()).isTrue()
+        assertThat(template.hasKey(family.familyKey).block()).isFalse()
+        assertThat(template.hasKey(codec.consumedKey(family)).block()).isFalse()
+        assertThat(template.hasKey(codec.userFamilyIndexKey(USER_ID)).block()).isFalse()
+    }
+
+    @Test
+    fun `account revocation verifies marker and deletes all indexed families and consumed sets`() {
+        val now = Instant.now()
+        val first = createFamily(now)
+        val second = createFamily(now)
+        val successor = codec.successor(first)
+        rotate(first, successor, UUID.randomUUID(), cipher.encrypt(successor.rawToken), now)
+        val operationId = UUID.randomUUID()
+        template.opsForValue().set(
+            codec.deletedUserMarkerKey(USER_ID),
+            operationId.toString(),
+            Duration.ofDays(30)
+        ).block()
+
+        assertThat(store.revokeAccount(USER_ID, operationId).block()).isEqualTo(2)
+        assertThat(template.hasKey(first.familyKey).block()).isFalse()
+        assertThat(template.hasKey(second.familyKey).block()).isFalse()
+        assertThat(template.hasKey(codec.consumedKey(first)).block()).isFalse()
+        assertThat(template.hasKey(codec.userFamilyIndexKey(USER_ID)).block()).isFalse()
+    }
+
+    @Test
+    fun `deletion marker rejects new family creation and preserves another user`() {
+        val now = Instant.now()
+        val secondUser = UUID.randomUUID()
+        val secondFamily = createFamily(now, secondUser)
+        template.opsForValue().set(
+            codec.deletedUserMarkerKey(USER_ID),
+            UUID.randomUUID().toString(),
+            Duration.ofDays(30)
+        ).block()
+
+        org.assertj.core.api.Assertions.assertThatThrownBy {
+            store.create(
+                USER_ID,
+                codec.generate(),
+                now,
+                now.plus(Duration.ofDays(7)),
+                now.plus(Duration.ofDays(30))
+            ).block()
+        }.hasCauseInstanceOf(DeletedUserSessionException::class.java)
+
+        assertThat(template.hasKey(secondFamily.familyKey).block()).isTrue()
+        assertThat(
+            template.opsForZSet().range(codec.userFamilyIndexKey(secondUser), Range.unbounded()).collectList().block()
+        ).containsExactly(secondFamily.familyKey)
+    }
+
+    @Test
+    fun `deletion marker uses the refresh bound and is removed only by its operation`() {
+        val operationId = UUID.randomUUID()
+        val otherOperationId = UUID.randomUUID()
+
+        assertThat(markerStore.create(USER_ID, operationId).block()).isTrue()
+        assertThat(markerStore.create(USER_ID, otherOperationId).block()).isFalse()
+        assertThat(template.getExpire(codec.deletedUserMarkerKey(USER_ID)).block())
+            .isGreaterThan(Duration.ofDays(29))
+            .isLessThanOrEqualTo(Duration.ofDays(30))
+        assertThat(markerStore.removeIfOwned(USER_ID, otherOperationId).block()).isFalse()
+        assertThat(markerStore.isMarked(USER_ID).block()).isTrue()
+        assertThat(markerStore.removeIfOwned(USER_ID, operationId).block()).isTrue()
+        assertThat(markerStore.isMarked(USER_ID).block()).isFalse()
+    }
+
+    @Test
+    fun `old unindexed family stays bounded and can be removed by user-unavailable cleanup`() {
+        val now = Instant.now()
+        val oldFamily = codec.generate()
+        val successor = codec.successor(oldFamily)
+        val absolute = now.plus(Duration.ofMinutes(5))
+        template.opsForHash<String, String>().putAll(
+            oldFamily.familyKey,
+            mapOf(
+                "user_id" to USER_ID.toString(),
+                "current_digest" to oldFamily.tokenDigest,
+                "issued_at_ms" to now.toEpochMilli().toString(),
+                "last_used_ms" to now.toEpochMilli().toString(),
+                "idle_expires_at_ms" to absolute.toEpochMilli().toString(),
+                "absolute_expires_at_ms" to absolute.toEpochMilli().toString(),
+                "rotation" to "0",
+                "revoked" to "0"
+            )
+        ).block()
+        template.expireAt(oldFamily.familyKey, absolute).block()
+        val operationId = UUID.randomUUID()
+        template.opsForValue().set(
+            codec.deletedUserMarkerKey(USER_ID),
+            operationId.toString(),
+            Duration.ofMinutes(5)
+        ).block()
+
+        assertThat(store.revokeAccount(USER_ID, operationId).block()).isZero()
+        assertThat(template.hasKey(oldFamily.familyKey).block()).isTrue()
+
+        val rotation = rotate(
+            oldFamily,
+            successor,
+            UUID.randomUUID(),
+            cipher.encrypt(successor.rawToken),
+            now.plusMillis(1)
+        )
+        assertThat(rotation.outcome).isEqualTo(RefreshRotationOutcome.ROTATED)
+        assertThat(store.revoke(successor, "user-unavailable").block()).isTrue()
+        assertThat(template.hasKey(oldFamily.familyKey).block()).isFalse()
+        assertThat(template.hasKey(codec.consumedKey(oldFamily)).block()).isFalse()
+    }
+
     private fun createFamily(
         now: Instant,
         userId: UUID = USER_ID
@@ -229,6 +399,7 @@ class RedisRefreshSessionStoreIntegrationTest {
         private lateinit var cipher: RefreshRetryCipher
         private lateinit var store: RedisRefreshSessionStore
         private lateinit var secondStore: RedisRefreshSessionStore
+        private lateinit var markerStore: DeletionMarkerStore
 
         @BeforeAll
         @JvmStatic
@@ -246,6 +417,17 @@ class RedisRefreshSessionStoreIntegrationTest {
             cipher = RefreshRetryCipher(properties)
             store = RedisRefreshSessionStore(template, properties, codec)
             secondStore = RedisRefreshSessionStore(template, properties, codec)
+            markerStore = DeletionMarkerStore(
+                template,
+                codec,
+                properties,
+                JwtProperties(
+                    secret = "integration-jwt-secret-that-is-at-least-thirty-two-bytes",
+                    expirySeconds = 900,
+                    issuer = "duit-test",
+                    audience = "duit-test"
+                )
+            )
         }
 
         @AfterAll

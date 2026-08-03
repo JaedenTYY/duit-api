@@ -17,7 +17,10 @@ import java.util.UUID
 class GmailExtractionServiceTest {
     private val repository = mockk<GmailRepository>()
     private val transactionService = mockk<TransactionService>()
-    private val service = GmailExtractionService(repository, transactionService)
+    private val deletionGuard = mockk<com.duit.privacy.DeletionGuard>() {
+        every { ensureActive(any()) } returns Mono.empty()
+    }
+    private val service = GmailExtractionService(repository, transactionService, deletionGuard)
 
     @Test
     fun `confirm creates categorisation and anomaly enabled imported transaction`() {
