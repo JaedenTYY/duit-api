@@ -78,6 +78,7 @@ app:
     idle-timeout: ${REFRESH_SESSION_IDLE_TIMEOUT:7d}
     absolute-timeout: ${REFRESH_SESSION_ABSOLUTE_TIMEOUT:30d}
     duplicate-retry-window: ${REFRESH_DUPLICATE_RETRY_WINDOW:30s}
+    max-active-families: ${REFRESH_MAX_ACTIVE_FAMILIES:10}
     redis-timeout: ${REFRESH_SESSION_REDIS_TIMEOUT:500ms}
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
     cookie:
@@ -213,6 +214,42 @@ app:
         refill-period: ${RATE_LIMIT_AUTHENTICATED_REFILL_PERIOD:1m}
         failure-mode: FAIL_OPEN
         identity-strategy: USER
+      privacy-export-user:
+        capacity: ${RATE_LIMIT_PRIVACY_EXPORT_CAPACITY:2}
+        refill-tokens: ${RATE_LIMIT_PRIVACY_EXPORT_REFILL_TOKENS:2}
+        refill-period: ${RATE_LIMIT_PRIVACY_EXPORT_REFILL_PERIOD:1h}
+        daily-quota: ${RATE_LIMIT_PRIVACY_EXPORT_DAILY_QUOTA:5}
+        concurrency-limit: ${RATE_LIMIT_PRIVACY_EXPORT_USER_CONCURRENCY:1}
+        global-concurrency-limit: ${RATE_LIMIT_PRIVACY_EXPORT_GLOBAL_CONCURRENCY:1}
+        concurrency-lease-duration: ${RATE_LIMIT_PRIVACY_EXPORT_LEASE:30m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
+      privacy-delete-user-ip:
+        capacity: ${RATE_LIMIT_PRIVACY_DELETE_CAPACITY:2}
+        refill-tokens: ${RATE_LIMIT_PRIVACY_DELETE_REFILL_TOKENS:2}
+        refill-period: ${RATE_LIMIT_PRIVACY_DELETE_REFILL_PERIOD:1h}
+        concurrency-limit: ${RATE_LIMIT_PRIVACY_DELETE_CONCURRENCY:1}
+        concurrency-lease-duration: ${RATE_LIMIT_PRIVACY_DELETE_LEASE:10m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER_AND_RESOURCE
+      gmail-disconnect-user:
+        capacity: ${RATE_LIMIT_GMAIL_DISCONNECT_CAPACITY:3}
+        refill-tokens: ${RATE_LIMIT_GMAIL_DISCONNECT_REFILL_TOKENS:3}
+        refill-period: ${RATE_LIMIT_GMAIL_DISCONNECT_REFILL_PERIOD:1h}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
+  privacy:
+    export-root: ${PRIVACY_EXPORT_ROOT:/tmp/duit-privacy-exports}
+    export-page-size: ${PRIVACY_EXPORT_PAGE_SIZE:500}
+    export-buffer-size: ${PRIVACY_EXPORT_BUFFER_SIZE:65536}
+    maximum-zip-bytes: ${PRIVACY_EXPORT_MAXIMUM_ZIP_BYTES:524288000}
+    stale-export-age: ${PRIVACY_EXPORT_STALE_AGE:24h}
+    lifecycle-cleanup-interval: ${PRIVACY_LIFECYCLE_CLEANUP_INTERVAL:1h}
+    deletion-lease-duration: ${PRIVACY_DELETION_LEASE_DURATION:10m}
+    gmail-revocation-timeout: ${PRIVACY_GMAIL_REVOCATION_TIMEOUT:5s}
+    guest-bill-retention: ${PRIVACY_GUEST_BILL_RETENTION:30d}
+    application-version: ${APP_VERSION:0.0.1-SNAPSHOT}
+    application-commit: ${APP_COMMIT:unknown}
   anomaly:
     algorithm: ${APP_ANOMALY_ALGORITHM:streaming-half-space-trees}
     zone-id: ${APP_ANOMALY_ZONE_ID:Asia/Kuala_Lumpur}

@@ -6,6 +6,7 @@ import com.duit.auth.AuthOriginValidationWebFilter
 import com.duit.auth.RefreshCookieManager
 import com.duit.auth.RefreshSessionProperties
 import com.duit.auth.SessionSecurityMetrics
+import com.duit.privacy.DeletionMarkerStore
 import com.duit.ratelimit.ClientIpResolver
 import com.duit.ratelimit.RateLimitCoordinator
 import com.duit.ratelimit.RateLimitErrorWriter
@@ -46,6 +47,7 @@ class SecurityConfig(
     private val rateLimitErrorWriter: RateLimitErrorWriter,
     private val refreshSessionProperties: RefreshSessionProperties,
     private val sessionSecurityMetrics: SessionSecurityMetrics,
+    private val deletionMarkerStore: DeletionMarkerStore,
     @Value("\${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}")
     corsAllowedOrigins: String,
     environment: Environment
@@ -143,7 +145,12 @@ class SecurityConfig(
                     mono { jwtService.isTokenBlocked(validatedToken.jti) }
                         .onErrorReturn(true)
                         .flatMap { blocked ->
-                            if (blocked) Mono.empty()
+                            if (blocked) Mono.just(true)
+                            else deletionMarkerStore.isMarked(validatedToken.userId)
+                                .onErrorReturn(true)
+                        }
+                        .flatMap { unavailable ->
+                            if (unavailable) Mono.empty()
                             else Mono.just(
                                 UsernamePasswordAuthenticationToken(
                                     validatedToken.userId,
@@ -207,10 +214,14 @@ class SecurityConfig(
 
     private fun refreshCsrfMatcher(): ServerWebExchangeMatcher =
         ServerWebExchangeMatcher { exchange ->
-            if (
-                exchange.request.method == org.springframework.http.HttpMethod.POST &&
-                exchange.request.path.value() in setOf("/auth/refresh", "/auth/logout")
-            ) {
+            val method = exchange.request.method
+            val path = exchange.request.path.value()
+            if ((method == org.springframework.http.HttpMethod.POST && path in setOf(
+                    "/auth/refresh",
+                    "/auth/logout",
+                    "/privacy/export",
+                    "/privacy/delete-account"
+                )) || (method == org.springframework.http.HttpMethod.DELETE && path == "/gmail/disconnect")) {
                 ServerWebExchangeMatcher.MatchResult.match()
             } else {
                 ServerWebExchangeMatcher.MatchResult.notMatch()

@@ -20,6 +20,7 @@ import kotlinx.coroutines.reactor.awaitSingleOrNull
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.UUID
+import com.duit.privacy.DeletionGuard
 
 @Service
 class ReceiptService(
@@ -34,6 +35,7 @@ class ReceiptService(
     private val categoryResolutionService: MerchantCategoryResolutionService,
     private val preferenceService: UserMerchantCategoryPreferenceService,
     private val anomalyDetectionService: AnomalyDetectionService,
+    private val deletionGuard: DeletionGuard,
     @Value("\${receipt.max-image-bytes:10485760}") private val maxImageBytes: Int = 10 * 1024 * 1024,
     @Value("\${receipt.allowed-content-types:image/jpeg,image/png,image/webp}") allowedContentTypes: String = "image/jpeg,image/png,image/webp"
 ) {
@@ -48,6 +50,7 @@ class ReceiptService(
     private val roundingMode = RoundingMode.HALF_UP
 
     suspend fun processReceipt(userId: UUID, imageBytes: ByteArray, contentType: String): ReceiptExtractionResponse {
+        deletionGuard.ensureActiveSuspend(userId)
         validateReceiptImage(imageBytes, contentType)
 
         if (aiExtractionService.isMockMode()) {
@@ -64,6 +67,7 @@ class ReceiptService(
         val extractedData = aiExtractionService.extract(ocrResult.text, ocrResult.confidence)
 
         // STEP 3: Persist
+        deletionGuard.ensureActiveSuspend(userId)
         val extraction = receiptExtractionRepository.save(
             ReceiptExtraction(
                 userId = userId,
@@ -99,6 +103,7 @@ class ReceiptService(
 
     @Transactional
     suspend fun confirmExtraction(userId: UUID, request: ConfirmExtractionRequest): TransactionResponse {
+        deletionGuard.ensureActiveSuspend(userId)
         val extraction = receiptExtractionRepository.findByIdAndUserId(request.extractionId, userId)
             ?: throw ReceiptProcessingException("Extraction not found")
 
@@ -143,6 +148,7 @@ class ReceiptService(
             categorisation.isAutomaticCategory()
         }
 
+        deletionGuard.ensureActiveSuspend(userId)
         val transaction = transactionRepository.save(
             Transaction(
                 userId = userId,
@@ -219,14 +225,14 @@ class ReceiptService(
         contentType: String
     ): ReceiptExtractionResponse {
         logger.warn(
-            "Mock receipt extraction is enabled; using mock receipt data for userId={}, contentType={}, bytes={}",
-            userId,
+            "Mock receipt extraction is enabled; using mock receipt data contentType={}, bytes={}",
             contentType,
             imageBytes.size
         )
 
         val extractedData = aiExtractionService.extract(MockAiExtractionProvider.MOCK_RECEIPT_TEXT, 0.99)
 
+        deletionGuard.ensureActiveSuspend(userId)
         val extraction = receiptExtractionRepository.save(
             ReceiptExtraction(
                 userId = userId,

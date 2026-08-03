@@ -27,8 +27,10 @@ class AuthOriginValidationWebFilter(
     }
 
     private fun requiresValidation(exchange: ServerWebExchange): Boolean =
-        exchange.request.method == HttpMethod.POST &&
-            exchange.request.path.value() in PROTECTED_PATHS
+        exchange.request.path.value().let { path ->
+            (exchange.request.method == HttpMethod.POST && path in PROTECTED_POST_PATHS) ||
+                (exchange.request.method == HttpMethod.DELETE && path in PROTECTED_DELETE_PATHS)
+        }
 
     private fun requestOrigin(exchange: ServerWebExchange): String? {
         exchange.request.headers.getFirst(HttpHeaders.ORIGIN)
@@ -54,6 +56,12 @@ class AuthOriginValidationWebFilter(
 
     companion object {
         private const val MAXIMUM_HEADER_LENGTH = 512
-        private val PROTECTED_PATHS = setOf("/auth/refresh", "/auth/logout")
+        private val PROTECTED_POST_PATHS = setOf(
+            "/auth/refresh",
+            "/auth/logout",
+            "/privacy/export",
+            "/privacy/delete-account"
+        )
+        private val PROTECTED_DELETE_PATHS = setOf("/gmail/disconnect")
     }
 }
