@@ -15,4 +15,3 @@ deletion from an external provider.
 Security issues should follow [`SECURITY.md`](SECURITY.md). Do not submit
 passwords, tokens, financial documents, exported ZIP files, or OAuth
 credentials in an issue or report.
-
