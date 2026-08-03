@@ -35,8 +35,8 @@ class QwenAiExtractionProvider(
                 .bodyValue(buildChatCompletionRequest(ocrText, ocrConfidence))
                 .retrieve()
                 .awaitBody<QwenChatCompletionResponse>()
-        } catch (e: Exception) {
-            throw ReceiptProcessingException("Qwen API error: ${e.message}")
+        } catch (_: Exception) {
+            throw ReceiptProcessingException("Qwen API request failed")
         }
 
         return parseChatCompletionResponse(response)
@@ -57,8 +57,8 @@ class QwenAiExtractionProvider(
             ?: throw ReceiptProcessingException("Qwen response did not contain a message")
         val payload = try {
             objectMapper.readValue<QwenReceiptPayload>(content)
-        } catch (e: Exception) {
-            throw ReceiptProcessingException("Failed to parse Qwen extraction response: ${e.message}")
+        } catch (_: Exception) {
+            throw ReceiptProcessingException("Qwen extraction response was invalid")
         }
 
         val items = payload.items.map {

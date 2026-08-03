@@ -7,9 +7,11 @@ import com.duit.transaction.TransactionService
 import kotlinx.coroutines.reactor.mono
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.reactive.TransactionalOperator
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.util.UUID
+import com.duit.privacy.DeletionGuard
 
 @Service
 class GmailConnectionService(
@@ -17,7 +19,11 @@ class GmailConnectionService(
     private val providerService: GmailMessageProviderService,
     private val stateService: GmailOAuthStateService,
     private val oauthClient: GoogleGmailOAuthClient,
-    private val encryptionService: GmailTokenEncryptionService
+    private val encryptionService: GmailTokenEncryptionService,
+    private val revocationService: GmailProviderRevocationService,
+    private val transactionalOperator: TransactionalOperator,
+    private val privacyMetrics: GmailPrivacyMetrics,
+    private val deletionGuard: DeletionGuard
 ) {
     fun status(userId: UUID): Mono<GmailStatusResponse> =
         repository.findConnection(userId)
@@ -43,6 +49,7 @@ class GmailConnectionService(
             )
 
     fun connect(userId: UUID): Mono<GmailConnectResponse> =
+        deletionGuard.ensureActive(userId).then(Mono.defer {
         if (providerService.providerName == "mock") {
             repository.saveConnection(
                 userId,
@@ -59,6 +66,7 @@ class GmailConnectionService(
                     )
                 }
         }
+        })
 
     fun completeGoogleConnection(code: String, state: String): Mono<Void> {
         if (providerService.providerName != "google") {
@@ -66,7 +74,7 @@ class GmailConnectionService(
         }
         return stateService.consume(state)
             .flatMap { userId ->
-                oauthClient.exchangeCode(code)
+                deletionGuard.ensureActive(userId).then(oauthClient.exchangeCode(code))
                     .flatMap tokens@{ tokens ->
                         val refreshToken = tokens.refreshToken
                             ?: return@tokens Mono.error<GmailConnection>(
@@ -94,25 +102,43 @@ class GmailConnectionService(
             .then()
     }
 
-    fun disconnect(userId: UUID): Mono<Void> =
-        repository.findConnection(userId)
+    fun disconnect(
+        userId: UUID,
+        request: GmailDisconnectRequest
+    ): Mono<GmailDisconnectResponse> =
+        deletionGuard.ensureActive(userId).then(repository.findConnection(userId))
             .flatMap { connection ->
                 val revoke = if (
                     providerService.providerName == "google" &&
                     connection.encryptedRefreshToken != null
                 ) {
-                    val refreshToken = encryptionService.decrypt(connection.encryptedRefreshToken)
-                    oauthClient.revoke(refreshToken).onErrorResume { Mono.empty() }
+                    Mono.defer {
+                        revocationService.revokeEncrypted(connection.encryptedRefreshToken)
+                    }
                 } else {
-                    Mono.empty()
+                    Mono.just(GmailRevocationOutcome.NOT_APPLICABLE)
                 }
-                revoke.then(repository.disconnect(userId)).thenReturn(true)
+                persistDisconnect(userId, request.deleteExtractions)
+                    .then(revoke)
+                    .thenReturn(true)
             }
-            .defaultIfEmpty(false)
-            .flatMap { disconnected ->
-                if (disconnected) Mono.empty()
-                else repository.disconnect(userId)
+            .switchIfEmpty(
+                Mono.defer { persistDisconnect(userId, request.deleteExtractions).thenReturn(true) }
+            )
+            .thenReturn(GmailDisconnectResponse(disconnected = true))
+
+    private fun persistDisconnect(userId: UUID, deleteExtractions: Boolean): Mono<Void> {
+        val work = repository.disconnect(userId).then(
+            if (deleteExtractions) repository.deleteExtractions(userId).then()
+            else Mono.empty()
+        )
+        return transactionalOperator.transactional(work)
+            .doOnSuccess { privacyMetrics.localPersistence("success") }
+            .onErrorMap { error ->
+                privacyMetrics.localPersistence("failure")
+                GmailLocalPersistenceException(error)
             }
+    }
 }
 
 private enum class SyncOutcome { CREATED, DUPLICATE, IGNORED }
@@ -122,10 +148,11 @@ class GmailSyncService(
     private val repository: GmailRepository,
     private val messageProviderService: GmailMessageProviderService,
     private val parsingService: EmailReceiptParsingService,
-    private val categoryResolutionService: MerchantCategoryResolutionService
+    private val categoryResolutionService: MerchantCategoryResolutionService,
+    private val deletionGuard: DeletionGuard
 ) {
     fun sync(userId: UUID): Mono<GmailSyncResponse> =
-        repository.findConnection(userId)
+        deletionGuard.ensureActive(userId).then(repository.findConnection(userId))
             .filter { it.status == GmailConnectionStatus.connected }
             .switchIfEmpty(Mono.error(GmailConnectionException("Connect Gmail before syncing")))
             .flatMapMany { connection -> messageProviderService.messages(connection) }
@@ -145,13 +172,13 @@ class GmailSyncService(
                                         )
                                     }
                                         .flatMap { categorisation ->
-                                            repository.insertExtraction(
+                                            deletionGuard.ensureActive(userId).then(repository.insertExtraction(
                                                 userId,
                                                 message,
                                                 parsed,
                                                 categorisation.categoryId,
                                                 categorisation.confidence?.name
-                                            )
+                                            ))
                                         }
                                 }
                                 .map { created ->
@@ -177,7 +204,8 @@ class GmailSyncService(
 @Service
 class GmailExtractionService(
     private val repository: GmailRepository,
-    private val transactionService: TransactionService
+    private val transactionService: TransactionService,
+    private val deletionGuard: DeletionGuard
 ) {
     fun list(
         userId: UUID,
@@ -191,7 +219,7 @@ class GmailExtractionService(
         extractionId: UUID,
         request: ConfirmEmailExtractionRequest
     ): Mono<EmailExtractionResponse> =
-        repository.findExtractionForUpdate(userId, extractionId)
+        deletionGuard.ensureActive(userId).then(repository.findExtractionForUpdate(userId, extractionId))
             .switchIfEmpty(Mono.error(GmailExtractionNotFoundException("Email extraction not found")))
             .flatMap { extraction ->
                 when (extraction.status) {
@@ -237,7 +265,7 @@ class GmailExtractionService(
 
     @Transactional
     fun skip(userId: UUID, extractionId: UUID): Mono<EmailExtractionResponse> =
-        repository.findExtractionForUpdate(userId, extractionId)
+        deletionGuard.ensureActive(userId).then(repository.findExtractionForUpdate(userId, extractionId))
             .switchIfEmpty(Mono.error(GmailExtractionNotFoundException("Email extraction not found")))
             .flatMap { extraction ->
                 when (extraction.status) {

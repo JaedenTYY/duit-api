@@ -43,8 +43,8 @@ class PdfStatementTextExtractor {
                 PDFTextStripper().getText(document).trim()
             }
         }.subscribeOn(Schedulers.boundedElastic())
-            .onErrorMap { error ->
-                StatementValidationException("Unable to extract text from PDF: ${error.message}")
+            .onErrorMap {
+                StatementValidationException("Unable to extract text from PDF")
             }
 }
 

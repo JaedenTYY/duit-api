@@ -31,12 +31,12 @@ class ClaudeAiExtractionProvider(
         val firstResponseText = requestClaude(buildMessagesRequest(ocrText, ocrConfidence))
         return try {
             parseExtraction(firstResponseText)
-        } catch (firstError: Exception) {
-            val retryResponseText = requestClaude(buildJsonRepairRequest(ocrText, ocrConfidence, firstResponseText, firstError.message))
+        } catch (_: Exception) {
+            val retryResponseText = requestClaude(buildJsonRepairRequest(ocrText, ocrConfidence, firstResponseText, null))
             try {
                 parseExtraction(retryResponseText)
-            } catch (retryError: Exception) {
-                throw ReceiptProcessingException("Failed to parse Claude extraction response after retry: ${retryError.message}")
+            } catch (_: Exception) {
+                throw ReceiptProcessingException("Claude extraction response was invalid after retry")
             }
         }
     }
@@ -51,8 +51,8 @@ class ClaudeAiExtractionProvider(
                 .bodyValue(request)
                 .retrieve()
                 .awaitBody<AnthropicResponse>()
-        } catch (e: Exception) {
-            throw ReceiptProcessingException("Claude API error: ${e.message}")
+        } catch (_: Exception) {
+            throw ReceiptProcessingException("Claude API request failed")
         }
         return response.content.firstOrNull()?.text
             ?: throw ReceiptProcessingException("Claude response did not contain extraction text")

@@ -92,8 +92,8 @@ async def perform_ocr(
             return process_with_google_vision(contents)
         else:
             return process_with_tesseract(contents, options, psm)
-    except Exception as e:
-        logger.error(f"OCR processing failed: {str(e)}")
+    except Exception:
+        logger.error("OCR processing failed engine=%s reason=provider_error", OCR_ENGINE)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to process image"
@@ -165,8 +165,8 @@ def process_with_tesseract(contents: bytes, options: PreprocessOptions, psm: int
             confidence=round(avg_confidence / 100.0, 2),
             provider="tesseract"
         )
-    except Exception as e:
-        logger.error(f"Tesseract error: {str(e)}")
+    except Exception:
+        logger.error("Tesseract processing failed reason=engine_error")
         raise
 
 def preprocess_image(image: Image.Image, options: PreprocessOptions) -> Image.Image:
@@ -241,7 +241,7 @@ def process_with_google_vision(contents: bytes) -> OcrResponse:
         response = client.document_text_detection(image=image)
         
         if response.error.message:
-            raise Exception(response.error.message)
+            raise RuntimeError("Google Vision returned an OCR error")
             
         texts = response.text_annotations
         if not texts:
@@ -258,6 +258,6 @@ def process_with_google_vision(contents: bytes) -> OcrResponse:
             confidence=round(confidence, 2),
             provider="google-vision"
         )
-    except Exception as e:
-        logger.error(f"Google Vision error: {str(e)}")
+    except Exception:
+        logger.error("Google Vision processing failed reason=provider_error")
         raise

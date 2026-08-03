@@ -38,12 +38,12 @@ class GeminiAiExtractionProvider(
         val firstResponseText = requestGemini(buildGenerateContentRequest(ocrText, ocrConfidence))
         return try {
             parseExtraction(firstResponseText, ocrConfidence)
-        } catch (firstError: Exception) {
-            val retryResponseText = requestGemini(buildJsonRepairRequest(ocrText, ocrConfidence, firstResponseText, firstError.message))
+        } catch (_: Exception) {
+            val retryResponseText = requestGemini(buildJsonRepairRequest(ocrText, ocrConfidence, firstResponseText, null))
             try {
                 parseExtraction(retryResponseText, ocrConfidence)
-            } catch (retryError: Exception) {
-                throw ReceiptProcessingException("Failed to parse Gemini extraction response after retry: ${retryError.message}")
+            } catch (_: Exception) {
+                throw ReceiptProcessingException("Gemini extraction response was invalid after retry")
             }
         }
     }

@@ -23,6 +23,7 @@ import com.duit.ratelimit.RateLimitCoordinator
 import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
 import com.duit.ratelimit.RateLimitSubjectTypes
+import jakarta.validation.Valid
 
 @RestController
 @RequestMapping("/gmail")
@@ -66,8 +67,13 @@ class GmailController(
     }
 
     @DeleteMapping("/disconnect")
-    fun disconnect(@AuthenticationPrincipal userId: UUID): Mono<Void> =
-        connectionService.disconnect(userId)
+    fun disconnect(
+        @AuthenticationPrincipal userId: UUID,
+        @Valid @RequestBody(required = false) request: GmailDisconnectRequest?,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<GmailDisconnectResponse>> =
+        connectionService.disconnect(userId, request ?: GmailDisconnectRequest())
+            .map { it.toApiResponse(exchange) }
 
     @PostMapping("/sync")
     fun sync(

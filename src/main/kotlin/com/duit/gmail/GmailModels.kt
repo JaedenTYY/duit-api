@@ -3,6 +3,7 @@ package com.duit.gmail
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
+import jakarta.validation.constraints.NotNull
 
 const val GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 
@@ -91,6 +92,15 @@ data class GmailSyncResponse(
     val ignoredCount: Int
 )
 
+data class GmailDisconnectRequest(
+    @field:NotNull
+    val deleteExtractions: Boolean = false
+)
+
+data class GmailDisconnectResponse(
+    val disconnected: Boolean
+)
+
 data class ConfirmEmailExtractionRequest(
     val categoryId: UUID? = null,
     val rememberMerchantCategory: Boolean = false
@@ -117,3 +127,6 @@ class GmailConnectionException(message: String, cause: Throwable? = null) : Runt
 class GmailExtractionNotFoundException(message: String) : RuntimeException(message)
 class GmailExtractionConflictException(message: String) : RuntimeException(message)
 class GmailValidationException(message: String) : RuntimeException(message)
+class GmailLocalPersistenceException(cause: Throwable) :
+    RuntimeException("Local Gmail credential erasure failed", cause)
+class GmailProviderNon2xxException : RuntimeException("Gmail provider revocation returned non-success")

@@ -30,7 +30,7 @@ class GoogleVisionOcrProvider(
                 if (error is ReceiptProcessingException) {
                     error
                 } else {
-                    ReceiptProcessingException("Google Vision OCR failed: ${error.message}")
+                    ReceiptProcessingException("Google Vision OCR request failed")
                 }
             }
             .awaitSingle()
@@ -113,7 +113,7 @@ class GoogleVisionSdkTextDetector(
 
         val path = Path.of(credentialsPath).toAbsolutePath()
         if (!Files.isRegularFile(path)) {
-            throw ReceiptProcessingException("Google Vision credentials file does not exist: $path")
+            throw ReceiptProcessingException("Google Vision credentials file is unavailable")
         }
 
         Files.newInputStream(path).use { input ->
@@ -145,6 +145,6 @@ class GoogleVisionSdkTextDetector(
             return "Google Vision could not read this image. Retake the receipt photo or export it as JPEG, PNG, or WebP."
         }
 
-        return "Google Vision OCR error: $message"
+        return "Google Vision OCR request failed"
     }
 }
