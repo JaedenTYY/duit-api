@@ -7,6 +7,8 @@ import io.mockk.verify
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import reactor.core.publisher.Mono
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Sinks
 import reactor.test.StepVerifier
 import java.time.Clock
 import java.time.Duration
@@ -225,6 +227,79 @@ class RateLimitCoordinatorTest {
         assertThat(meterRegistry.find("duit_concurrency_active").gauge()).isNull()
     }
 
+    @Test
+    fun `slow response body holds same user and global leases and releases after completion`() {
+        val trackingStore = TrackingRateLimitStore(now)
+        val lifecycleCoordinator = lifecycleCoordinator(trackingStore)
+        val first = lifecycleCoordinator.beginAfterRateCheck(
+            ConsumedRateLimitPermit("export", RateLimitSubject(RateLimitSubjectTypes.USER, "user-a"))
+        ).block()!!
+        val slowBody = Sinks.many().unicast().onBackpressureBuffer<String>()
+        val subscription = lifecycleCoordinator.protectResponseBody(first) { slowBody.asFlux() }.subscribe()
+
+        StepVerifier.create(
+            lifecycleCoordinator.beginAfterRateCheck(
+                ConsumedRateLimitPermit("export", RateLimitSubject(RateLimitSubjectTypes.USER, "user-a"))
+            )
+        ).expectErrorSatisfies { error ->
+            assertThat(error).isInstanceOf(RateLimitDeniedException::class.java)
+            assertThat((error as RateLimitDeniedException).kind).isEqualTo(LimitDenialKind.CONCURRENCY)
+        }.verify()
+
+        StepVerifier.create(
+            lifecycleCoordinator.beginAfterRateCheck(
+                ConsumedRateLimitPermit("export", RateLimitSubject(RateLimitSubjectTypes.USER, "user-b"))
+            )
+        ).expectErrorSatisfies { error ->
+            assertThat(error).isInstanceOf(RateLimitDeniedException::class.java)
+            assertThat((error as RateLimitDeniedException).kind).isEqualTo(LimitDenialKind.CONCURRENCY)
+        }.verify()
+
+        assertThat(trackingStore.activeLeaseCount()).isEqualTo(2)
+        slowBody.tryEmitComplete()
+        awaitNoActiveLeases(trackingStore)
+        subscription.dispose()
+
+        val afterCompletion = lifecycleCoordinator.beginAfterRateCheck(
+            ConsumedRateLimitPermit("export", RateLimitSubject(RateLimitSubjectTypes.USER, "user-b"))
+        ).block()!!
+        lifecycleCoordinator.completeProtectedOperation(afterCompletion).block()
+        assertThat(trackingStore.activeLeaseCount()).isZero()
+    }
+
+    @Test
+    fun `response cancellation releases user and global leases`() {
+        val trackingStore = TrackingRateLimitStore(now)
+        val lifecycleCoordinator = lifecycleCoordinator(trackingStore)
+        val protected = lifecycleCoordinator.beginAfterRateCheck(
+            ConsumedRateLimitPermit("export", RateLimitSubject(RateLimitSubjectTypes.USER, "user-a"))
+        ).block()!!
+
+        val subscription = lifecycleCoordinator.protectResponseBody(protected) {
+            Flux.never<String>()
+        }.subscribe()
+        subscription.dispose()
+
+        awaitNoActiveLeases(trackingStore)
+    }
+
+    @Test
+    fun `response streaming failure releases user and global leases`() {
+        val trackingStore = TrackingRateLimitStore(now)
+        val lifecycleCoordinator = lifecycleCoordinator(trackingStore)
+        val protected = lifecycleCoordinator.beginAfterRateCheck(
+            ConsumedRateLimitPermit("export", RateLimitSubject(RateLimitSubjectTypes.USER, "user-a"))
+        ).block()!!
+
+        StepVerifier.create(
+            lifecycleCoordinator.protectResponseBody(protected) {
+                Flux.error<String>(IllegalStateException("stream failed"))
+            }
+        ).expectError(IllegalStateException::class.java).verify()
+
+        assertThat(trackingStore.activeLeaseCount()).isZero()
+    }
+
     private fun assertLocalActiveIsZero() {
         assertThat(
             meterRegistry.get("duit_concurrency_active_local")
@@ -232,6 +307,31 @@ class RateLimitCoordinatorTest {
                 .gauge()
                 .value()
         ).isZero()
+    }
+
+    private fun lifecycleCoordinator(store: RateLimitStore): RateLimitCoordinator {
+        val lifecycleProperties = properties(
+            "export" to policy(
+                dailyQuota = null,
+                concurrencyLimit = 1,
+                globalConcurrencyLimit = 1
+            )
+        )
+        return RateLimitCoordinator(
+            lifecycleProperties,
+            RateLimitIdentityHasher(lifecycleProperties),
+            store,
+            RateLimitMetrics(SimpleMeterRegistry()),
+            Clock.fixed(now, ZoneOffset.UTC)
+        )
+    }
+
+    private fun awaitNoActiveLeases(store: TrackingRateLimitStore) {
+        Flux.interval(Duration.ZERO, Duration.ofMillis(10))
+            .filter { store.activeLeaseCount() == 0 }
+            .next()
+            .timeout(Duration.ofSeconds(2))
+            .block()
     }
 
     private fun allowRate() {
@@ -251,6 +351,7 @@ class RateLimitCoordinatorTest {
     private fun policy(
         dailyQuota: Long? = 3,
         concurrencyLimit: Int? = 1,
+        globalConcurrencyLimit: Int? = null,
         failureMode: RateLimitFailureMode = RateLimitFailureMode.FAIL_CLOSED
     ) = RateLimitPolicyProperties(
         capacity = 5,
@@ -258,7 +359,9 @@ class RateLimitCoordinatorTest {
         refillPeriod = Duration.ofMinutes(1),
         dailyQuota = dailyQuota,
         concurrencyLimit = concurrencyLimit,
+        globalConcurrencyLimit = globalConcurrencyLimit,
         concurrencyLeaseDuration = Duration.ofSeconds(30),
         failureMode = failureMode
     )
+
 }

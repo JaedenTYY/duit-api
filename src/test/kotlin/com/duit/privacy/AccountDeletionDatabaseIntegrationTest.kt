@@ -1,6 +1,14 @@
 package com.duit.privacy
 
+import com.duit.ratelimit.ConcurrencyDecision
+import com.duit.ratelimit.RateLimitIdentityHasher
+import com.duit.ratelimit.RateLimitProperties
+import com.duit.ratelimit.RateLimitStore
+import com.duit.ratelimit.testRateLimitKey
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.reactor.awaitSingle
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -19,6 +27,7 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
 import reactor.core.publisher.Mono
+import java.time.Duration
 import java.util.UUID
 
 @Tag("database-integration")
@@ -33,12 +42,16 @@ class AccountDeletionDatabaseIntegrationTest {
     private lateinit var repository: AccountDeletionRepository
 
     @Autowired
+    private lateinit var exportRepository: PrivacyExportRepository
+
+    @Autowired
     private lateinit var transaction: TransactionalOperator
 
     @BeforeEach
     fun seed() = runBlocking {
         databaseClient.sql("TRUNCATE users CASCADE").fetch().rowsUpdated().awaitSingle()
         databaseClient.sql(SEED_SQL).fetch().rowsUpdated().awaitSingle()
+        Unit
     }
 
     @Test
@@ -72,6 +85,7 @@ class AccountDeletionDatabaseIntegrationTest {
             .isZero()
         assertThat(scalar("SELECT COUNT(*) FROM email_extractions WHERE transaction_id = '$TX_A'"))
             .isZero()
+        Unit
     }
 
     @Test
@@ -83,11 +97,114 @@ class AccountDeletionDatabaseIntegrationTest {
                 repository.deleteGraph(USER_A)
                     .then(Mono.error<AccountDeletionCounts>(IllegalStateException("injected")))
             ).block()
-        }.hasRootCauseMessage("injected")
+        }.isInstanceOf(IllegalStateException::class.java)
+            .hasMessage("injected")
 
         assertThat(userOwnedCounts(USER_A)).isEqualTo(before)
         assertThat(scalar("SELECT COUNT(*) FROM users WHERE id = '$USER_A'"))
             .isEqualTo(1)
+        Unit
+    }
+
+    @Test
+    fun `expired owner bill survives privacy lifecycle cleanup`() = runBlocking {
+        databaseClient.sql(
+            "UPDATE bills SET status = 'expired', expires_at = '2020-01-01T00:00:00Z' WHERE id = '71000000-0000-0000-0000-000000000011'"
+        ).fetch().rowsUpdated().awaitSingle()
+        val before = userOwnedFingerprints(USER_A)
+        val exportService = mockk<PrivacyExportService>()
+        val store = mockk<RateLimitStore>()
+        every { exportService.cleanupStaleFiles() } returns Mono.just(0L)
+        every { store.acquireLease(any(), 1, any(), any()) } returns Mono.just(
+            ConcurrencyDecision(true, 1, Duration.ZERO)
+        )
+        every { store.releaseLease(any(), any()) } returns Mono.just(true)
+        val rateLimitProperties = RateLimitProperties(
+            enabled = true,
+            keySecret = testRateLimitKey("privacy-lifecycle")
+        )
+        val scheduler = PrivacyLifecycleScheduler(
+            exportService,
+            store,
+            RateLimitIdentityHasher(rateLimitProperties),
+            PrivacyProperties()
+        )
+
+        scheduler.cleanupOnce().awaitSingleOrNull()
+
+        assertThat(userOwnedFingerprints(USER_A)).isEqualTo(before)
+        assertThat(scalar("SELECT COUNT(*) FROM bills WHERE id = '71000000-0000-0000-0000-000000000011'"))
+            .isEqualTo(1)
+        assertThat(scalar("SELECT COUNT(*) FROM bill_items WHERE bill_id = '71000000-0000-0000-0000-000000000011'"))
+            .isEqualTo(1)
+        assertThat(scalar("SELECT COUNT(*) FROM bill_participants WHERE bill_id = '71000000-0000-0000-0000-000000000011'"))
+            .isEqualTo(1)
+        Unit
+    }
+
+    @Test
+    fun `statement and bill child export queries stream beyond configured fetch size`() = runBlocking {
+        databaseClient.sql(
+            """
+            INSERT INTO statement_rows(
+                id, upload_id, row_hash, occurred_at, description, merchant_name,
+                amount, currency, direction, categorisation_confidence, status
+            )
+            SELECT gen_random_uuid(), '79000000-0000-0000-0000-000000000019',
+                   lpad(series::text, 64, '0'),
+                   '2026-02-01T00:00:00Z'::timestamptz + (series || ' seconds')::interval,
+                   'Stress row ' || series, 'Stress merchant ' || series,
+                   1.0000, 'MYR', 'debit', 'HIGH', 'pending'
+            FROM generate_series(1, :recordCount) AS series
+            """.trimIndent()
+        ).bind("recordCount", STRESS_CHILD_RECORDS).fetch().rowsUpdated().awaitSingle()
+        databaseClient.sql(
+            """
+            INSERT INTO bill_items(id, bill_id, name, quantity, unit_price, line_total)
+            SELECT gen_random_uuid(), '71000000-0000-0000-0000-000000000011',
+                   'Stress item ' || series, 1.0000, 1.0000, 1.0000
+            FROM generate_series(1, :recordCount) AS series
+            """.trimIndent()
+        ).bind("recordCount", STRESS_CHILD_RECORDS).fetch().rowsUpdated().awaitSingle()
+        databaseClient.sql(
+            """
+            INSERT INTO bill_participants(
+                id, bill_id, display_name, participant_token, subtotal_share,
+                tax_share, service_charge_share, total_owed
+            )
+            SELECT gen_random_uuid(), '71000000-0000-0000-0000-000000000011',
+                   'Stress participant ' || series, 'stress-participant-' || series,
+                   1.0000, 0.0000, 0.0000, 1.0000
+            FROM generate_series(1, :recordCount) AS series
+            """.trimIndent()
+        ).bind("recordCount", STRESS_CHILD_RECORDS).fetch().rowsUpdated().awaitSingle()
+        databaseClient.sql(
+            """
+            WITH items AS (
+                SELECT id, row_number() OVER (ORDER BY name) AS position
+                FROM bill_items
+                WHERE bill_id = '71000000-0000-0000-0000-000000000011' AND name LIKE 'Stress item %'
+            ), participants AS (
+                SELECT id, row_number() OVER (ORDER BY display_name) AS position
+                FROM bill_participants
+                WHERE bill_id = '71000000-0000-0000-0000-000000000011'
+                  AND display_name LIKE 'Stress participant %'
+            )
+            INSERT INTO bill_item_claims(id, participant_id, bill_item_id, allocated_amount)
+            SELECT gen_random_uuid(), participants.id, items.id, 1.0000
+            FROM items JOIN participants USING (position)
+            """.trimIndent()
+        ).fetch().rowsUpdated().awaitSingle()
+
+        assertThat(exportRepository.statementRows(USER_A).count().awaitSingle())
+            .isEqualTo(STRESS_CHILD_RECORDS + 1L)
+        assertThat(exportRepository.billItems(USER_A).count().awaitSingle())
+            .isEqualTo(STRESS_CHILD_RECORDS + 1L)
+        assertThat(exportRepository.billParticipants(USER_A).count().awaitSingle())
+            .isEqualTo(STRESS_CHILD_RECORDS + 1L)
+        assertThat(exportRepository.billItemClaims(USER_A).count().awaitSingle())
+            .isEqualTo(STRESS_CHILD_RECORDS + 1L)
+        Unit
     }
 
     private suspend fun userOwnedCounts(userId: UUID): Map<String, Long> = linkedMapOf(
@@ -156,6 +273,7 @@ class AccountDeletionDatabaseIntegrationTest {
         private val MERCHANT = UUID.fromString("30000000-0000-0000-0000-000000000003")
         private val TX_A = UUID.fromString("40000000-0000-0000-0000-000000000004")
         private val TX_B = UUID.fromString("50000000-0000-0000-0000-000000000005")
+        private const val STRESS_CHILD_RECORDS = 550
 
         private val SEED_SQL = """
             DO ${'$'}seed${'$'}

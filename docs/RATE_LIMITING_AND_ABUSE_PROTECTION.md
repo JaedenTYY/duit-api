@@ -102,6 +102,11 @@ Release removes only the matching owner token. `Mono.usingWhen` releases on
 success, error, or cancellation. TTL expiry recovers capacity after crashes.
 Lease duration is bounded from one second to 30 minutes.
 
+Privacy export transfers its acquired user/global lease handle into the HTTP
+response-body publisher. The leases therefore remain held during password
+verification, archive creation, response streaming and awaited temporary-file
+cleanup, and release only when the body completes, fails or is cancelled.
+
 ## Privacy-safe identities and proxy trust
 
 Keys use HMAC-SHA-256 over `policy : identity type : canonical identity` with

@@ -12,6 +12,10 @@ GDPR or Malaysian PDPA compliance, legal certification, or regulatory
 approval. Online deletion does not immediately rewrite backups or guarantee
 deletion from an external provider.
 
+Bill expiry disables guest access according to the bill-access rules; privacy
+maintenance does not physically delete the owner's bill history. Bills remain
+until an explicit supported bill deletion or account deletion.
+
 Security issues should follow [`SECURITY.md`](SECURITY.md). Do not submit
 passwords, tokens, financial documents, exported ZIP files, or OAuth
 credentials in an issue or report.

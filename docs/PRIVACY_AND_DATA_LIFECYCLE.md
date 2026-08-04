@@ -18,7 +18,7 @@ external provider under that provider's terms.
 | Insights | `insights.user_id` | Account deletion |
 | Anomaly alerts and scores | `anomaly_alerts.user_id`, `anomaly_transaction_scores.user_id` | Account deletion |
 | Receipt extraction | `receipt_extractions.user_id`; `receipt_items.receipt_extraction_id` | Account deletion; item rows cascade from extraction |
-| Bill split | `bills.owner_user_id`; items, participants, claims through the bill | Account deletion or scheduled expired-bill cleanup |
+| Bill split | `bills.owner_user_id`; items, participants, claims through the bill | Explicit bill deletion where supported or account deletion; expiry restricts guest access but does not erase owner history |
 | Payment QR profile | `payment_qr_profiles.user_id` | Account deletion; payload/image reference is sensitive configuration, not a generated payment instruction |
 | Anomaly model | `anomaly_models.user_id` | Account deletion; serialized state is never exported |
 | Statement import | `statement_uploads.user_id`; rows through the upload | User upload deletion or account deletion |
@@ -56,10 +56,15 @@ allowlist is:
 | `manifest.json` | Schema version, UTC generation time, application version/commit, files, counts, interpretation notes, exclusions |
 | `profile.json` | ID, email, full name, preferred currency, active state, created/updated times |
 | `transactions.csv` | Exact monetary values, currency, MYR value/rate, merchant/category display values, description, source, occurred/created times |
-| `receipts.json` | Status, confidence, structured extraction, legacy raw OCR text when present, created time, items |
-| `statement-imports.json` | Filename, status, created/confirmed times, rows, amounts, currency, direction, merchant/description, suggested category display value, confidence, row state |
+| `receipts.json` | Receipt ID, status, confidence, structured extraction, legacy raw OCR text when present, created time |
+| `receipt-items.json` | Item ID, receipt-extraction relationship ID, name, exact quantity/prices and created time |
+| `statement-imports.json` | Upload ID, filename, status, created and confirmed times |
+| `statement-rows.json` | Row/upload relationship IDs, amount, currency, direction, merchant/description, suggested category display value, confidence, row state and timestamps |
 | `gmail.json` | Safe connection metadata and extraction business records; never the encrypted OAuth token |
-| `bills.json` | Bill amounts/status/expiry, items, participants, claims, paid state and allocations; never share/participant tokens |
+| `bills.json` | Bill ID, financial totals, status, expiry and timestamps; never share/participant tokens |
+| `bill-items.json` | Item/bill relationship IDs, name, exact quantity/prices and created time |
+| `bill-participants.json` | Participant/bill relationship IDs, display name, exact allocations, paid state and timestamps; never participant tokens |
+| `bill-item-claims.json` | Claim, bill, participant and item relationship IDs, exact allocated amount and selection time |
 | `insights.json` | Persisted content and period metadata |
 | `anomaly-data.json` | User-facing score results with threshold, decision, cold-start, algorithm/version, title, explanation, processing and linked alert state; plus allowlisted legacy alert score/threshold/status/timestamp records |
 | `merchant-preferences.json` | Merchant/category display values, source and timestamps |
@@ -72,21 +77,28 @@ allowlists and selected SQL columns are used instead of entity serialization. CS
 `@`, tab, or carriage return is prefixed to prevent spreadsheet formula
 interpretation.
 
-Transactions use cursor pagination ordered by `(occurred_at, id)`. Other
-ordered queries use an R2DBC fetch size, and records are written sequentially
-to the ZIP; the complete dataset is not collected in JVM memory. ZIP and
-filesystem operations run on `boundedElastic` because the JDK ZIP API is
-blocking.
+The manifest schema version is 2. Transactions use cursor pagination ordered
+by `(occurred_at, id)`. Other ordered queries use an R2DBC fetch size. Receipt,
+statement and bill children are separate relationship-ID entries rather than
+per-parent `jsonb_agg` values, so every row is serialized sequentially without
+an unbounded nested collection. ZIP and filesystem operations run on
+`boundedElastic` because the JDK ZIP API is blocking.
 
 Defaults are a 500-row page/fetch size, 64 KiB download buffer, 500 MiB maximum
 compressed ZIP size, one concurrent export per user, one concurrent export
 globally, a 24-hour stale age, and hourly distributed cleanup. Files use a platform-generated random name
 under `PRIVACY_EXPORT_ROOT`, owner-only permissions where POSIX permissions are
 available, normalized owner-controlled paths, and no symlink traversal.
+The user and global concurrency leases remain owned from password verification
+through archive generation, response streaming and awaited archive cleanup.
 Creation failure, writing failure, open/stream failure, successful completion,
-client cancellation, and controlled shutdown all remove owned temporary files.
+client cancellation, and controlled shutdown all invoke owned cleanup without
+detached subscriptions. A deletion failure emits only a generic log and the
+low-cardinality `duit_privacy_export_cleanup_failures_total` metric, removes the
+file from the active registry, and leaves it eligible for stale-cleanup retry.
 Scheduled cleanup only matches regular `duit-privacy-*.zip` files directly
-under the configured root; it never recursively empties that directory.
+under the configured root; it never recursively empties that directory and
+never deletes bills or other PostgreSQL records.
 
 ## Account deletion state machine
 
@@ -214,13 +226,14 @@ legacy V1–V11 values remain personal data and are included in export/deletion.
 | Gmail encrypted refresh token | Until disconnect, reconnection replacement, or account deletion |
 | Gmail extraction records | Until optional destructive disconnect or account deletion |
 | Transactions created from Gmail | Retained on disconnect; deleted only with account deletion or explicit transaction behavior |
+| Bills and bill history | Retained after expiry; removed only by explicit supported bill deletion or account deletion |
 | Receipt image / statement PDF | Request-memory lifetime only; no application raw-file persistence |
 | Export ZIP | Download lifetime; failed/cancelled/completed stream cleanup; matching stale files after 24 hours by default |
 | Refresh family and consumed set | Configured absolute family timeout, 30 days by default |
 | Duplicate refresh retry value | 30 seconds by default, encrypted |
 | Gmail OAuth state | 10 minutes and one-time consumption |
 | Deletion marker | Maximum of refresh absolute timeout and access-token lifetime plus skew |
-| Expired guest bill data | Access expires at `bills.expires_at`; physical cleanup after an additional 30 days by default |
+| Expired guest bill access | Guest access is denied according to `bills.expires_at`; expiry does not physically delete the bill, items, participants or claims |
 | Rate/quota/lease Redis data | Policy-derived bounded TTL; leases also expire after their configured duration |
 | PostgreSQL backups | Operator-defined external retention; not synchronously changed by account deletion |
 
@@ -252,5 +265,6 @@ legacy V1–V11 values remain personal data and are included in export/deletion.
   an explicit timeout rely on lower-level client/network defaults; this is an
   operational hardening gap, not a hidden guarantee.
 - There is no user-facing device/family management history.
-- Guest participant data is controlled by the bill owner and scheduled expiry;
-  a guest has no standalone Duit account deletion endpoint.
+- Guest participant data is controlled by the bill owner. Bill expiry restricts
+  guest access without erasing owner history; a guest has no standalone Duit
+  account deletion endpoint.
