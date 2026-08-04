@@ -3,7 +3,6 @@ package com.duit.privacy
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.stereotype.Repository
 import reactor.core.publisher.Mono
-import java.time.Instant
 import java.util.UUID
 
 data class AccountDeletionReferences(
@@ -62,17 +61,6 @@ class AccountDeletionRepository(
                         else Mono.error(PrivacyConflictException())
                     }
             }
-
-    fun deleteExpiredGuestBills(cutoff: Instant): Mono<Long> =
-        databaseClient.sql(
-            """
-            DELETE FROM bills
-            WHERE expires_at < :cutoff
-            """.trimIndent()
-        )
-            .bind("cutoff", cutoff)
-            .fetch()
-            .rowsUpdated()
 
     private fun deleteOwned(table: String, userId: UUID): Mono<Long> {
         require(table in EXPLICIT_USER_TABLES)

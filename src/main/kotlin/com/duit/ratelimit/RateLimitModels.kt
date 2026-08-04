@@ -2,6 +2,7 @@ package com.duit.ratelimit
 
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class RateLimitSubject(
     val type: String,
@@ -47,6 +48,14 @@ data class AcquiredLease(
     val ownerToken: String,
     val policyName: String
 )
+
+class ProtectedRateLimitOperation internal constructor(
+    internal val leases: List<AcquiredLease>,
+    internal val policyName: String,
+    internal val measured: Boolean
+) {
+    internal val completed = AtomicBoolean(false)
+}
 
 enum class LimitDenialKind {
     RATE,

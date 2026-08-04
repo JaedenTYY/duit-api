@@ -43,8 +43,17 @@ data class ExportReceipt(
     val confidence: String,
     val extractedData: JsonNode,
     val rawOcrText: String,
-    val createdAt: Instant,
-    val items: JsonNode
+    val createdAt: Instant
+)
+
+data class ExportReceiptItem(
+    val id: UUID,
+    val receiptExtractionId: UUID,
+    val name: String,
+    val quantity: BigDecimal,
+    val unitPrice: BigDecimal,
+    val lineTotal: BigDecimal,
+    val createdAt: Instant
 )
 
 data class ExportStatement(
@@ -52,8 +61,22 @@ data class ExportStatement(
     val fileName: String,
     val status: String,
     val createdAt: Instant,
-    val confirmedAt: Instant?,
-    val rows: JsonNode
+    val confirmedAt: Instant?
+)
+
+data class ExportStatementRow(
+    val id: UUID,
+    val uploadId: UUID,
+    val occurredAt: Instant,
+    val description: String,
+    val merchantName: String,
+    val amount: BigDecimal,
+    val currency: String,
+    val direction: String,
+    val suggestedCategory: String?,
+    val categorisationConfidence: String?,
+    val status: String,
+    val createdAt: Instant
 )
 
 data class ExportGmailConnection(
@@ -91,10 +114,39 @@ data class ExportBill(
     val totalAmount: BigDecimal,
     val expiresAt: Instant,
     val createdAt: Instant,
-    val updatedAt: Instant,
-    val items: JsonNode,
-    val participants: JsonNode,
-    val claims: JsonNode
+    val updatedAt: Instant
+)
+
+data class ExportBillItem(
+    val id: UUID,
+    val billId: UUID,
+    val name: String,
+    val quantity: BigDecimal,
+    val unitPrice: BigDecimal,
+    val lineTotal: BigDecimal,
+    val createdAt: Instant
+)
+
+data class ExportBillParticipant(
+    val id: UUID,
+    val billId: UUID,
+    val displayName: String,
+    val subtotalShare: BigDecimal,
+    val taxShare: BigDecimal,
+    val serviceChargeShare: BigDecimal,
+    val totalOwed: BigDecimal,
+    val paid: Boolean,
+    val joinedAt: Instant,
+    val updatedAt: Instant
+)
+
+data class ExportBillItemClaim(
+    val id: UUID,
+    val billId: UUID,
+    val participantId: UUID,
+    val billItemId: UUID,
+    val allocatedAmount: BigDecimal,
+    val selectedAt: Instant
 )
 
 data class ExportInsight(
@@ -209,41 +261,64 @@ class PrivacyExportRepository(
 
     fun receipts(userId: UUID): Flux<ExportReceipt> = databaseClient.sql(
         """
-        SELECT r.id, r.status, r.confidence, r.extracted_data, r.raw_ocr_text, r.created_at,
-               COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                    'id', i.id, 'name', i.name, 'quantity', i.quantity,
-                    'unitPrice', i.unit_price, 'lineTotal', i.line_total,
-                    'createdAt', i.created_at) ORDER BY i.created_at, i.id)
-                 FROM receipt_items i WHERE i.receipt_extraction_id = r.id), '[]'::jsonb) AS items
+        SELECT r.id, r.status, r.confidence, r.extracted_data, r.raw_ocr_text, r.created_at
         FROM receipt_extractions r WHERE r.user_id = :userId
         ORDER BY r.created_at ASC, r.id ASC
         """.trimIndent()
     ).bind("userId", userId).fetchSized().map { row, _ ->
         ExportReceipt(
             uuid(row, "id"), text(row, "status"), text(row, "confidence"), json(row, "extracted_data"),
-            text(row, "raw_ocr_text"), instant(row, "created_at"), json(row, "items")
+            text(row, "raw_ocr_text"), instant(row, "created_at")
+        )
+    }.all()
+
+    fun receiptItems(userId: UUID): Flux<ExportReceiptItem> = databaseClient.sql(
+        """
+        SELECT i.id, i.receipt_extraction_id, i.name, i.quantity, i.unit_price,
+               i.line_total, i.created_at
+        FROM receipt_items i
+        JOIN receipt_extractions r ON r.id = i.receipt_extraction_id
+        WHERE r.user_id = :userId
+        ORDER BY r.created_at ASC, r.id ASC, i.created_at ASC, i.id ASC
+        """.trimIndent()
+    ).bind("userId", userId).fetchSized().map { row, _ ->
+        ExportReceiptItem(
+            uuid(row, "id"), uuid(row, "receipt_extraction_id"), text(row, "name"),
+            decimal(row, "quantity"), decimal(row, "unit_price"), decimal(row, "line_total"),
+            instant(row, "created_at")
         )
     }.all()
 
     fun statements(userId: UUID): Flux<ExportStatement> = databaseClient.sql(
         """
-        SELECT u.id, u.file_name, u.status, u.created_at, u.confirmed_at,
-               COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                    'id', r.id, 'occurredAt', r.occurred_at, 'description', r.description,
-                    'merchantName', r.merchant_name, 'amount', r.amount, 'currency', r.currency,
-                    'direction', r.direction, 'suggestedCategory', c.name,
-                    'categorisationConfidence', r.categorisation_confidence,
-                    'status', r.status, 'createdAt', r.created_at)
-                    ORDER BY r.occurred_at, r.id)
-                 FROM statement_rows r LEFT JOIN categories c ON c.id = r.suggested_category_id
-                 WHERE r.upload_id = u.id), '[]'::jsonb) AS rows
+        SELECT u.id, u.file_name, u.status, u.created_at, u.confirmed_at
         FROM statement_uploads u WHERE u.user_id = :userId
         ORDER BY u.created_at ASC, u.id ASC
         """.trimIndent()
     ).bind("userId", userId).fetchSized().map { row, _ ->
         ExportStatement(
             uuid(row, "id"), text(row, "file_name"), text(row, "status"), instant(row, "created_at"),
-            nullableInstant(row, "confirmed_at"), json(row, "rows")
+            nullableInstant(row, "confirmed_at")
+        )
+    }.all()
+
+    fun statementRows(userId: UUID): Flux<ExportStatementRow> = databaseClient.sql(
+        """
+        SELECT r.id, r.upload_id, r.occurred_at, r.description, r.merchant_name, r.amount,
+               r.currency, r.direction, c.name AS suggested_category,
+               r.categorisation_confidence, r.status, r.created_at
+        FROM statement_rows r
+        JOIN statement_uploads u ON u.id = r.upload_id
+        LEFT JOIN categories c ON c.id = r.suggested_category_id
+        WHERE u.user_id = :userId
+        ORDER BY u.created_at ASC, u.id ASC, r.occurred_at ASC, r.id ASC
+        """.trimIndent()
+    ).bind("userId", userId).fetchSized().map { row, _ ->
+        ExportStatementRow(
+            uuid(row, "id"), uuid(row, "upload_id"), instant(row, "occurred_at"),
+            text(row, "description"), text(row, "merchant_name"), decimal(row, "amount"),
+            text(row, "currency"), text(row, "direction"), nullableText(row, "suggested_category"),
+            nullableText(row, "categorisation_confidence"), text(row, "status"), instant(row, "created_at")
         )
     }.all()
 
@@ -279,24 +354,7 @@ class PrivacyExportRepository(
     fun bills(userId: UUID): Flux<ExportBill> = databaseClient.sql(
         """
         SELECT b.id, b.merchant_name, b.status, b.currency, b.subtotal, b.tax_amount,
-               b.service_charge, b.total_amount, b.expires_at, b.created_at, b.updated_at,
-               COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                    'id', i.id, 'name', i.name, 'quantity', i.quantity,
-                    'unitPrice', i.unit_price, 'lineTotal', i.line_total,
-                    'createdAt', i.created_at) ORDER BY i.created_at, i.id)
-                 FROM bill_items i WHERE i.bill_id = b.id), '[]'::jsonb) AS items,
-               COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                    'id', p.id, 'displayName', p.display_name, 'subtotalShare', p.subtotal_share,
-                    'taxShare', p.tax_share, 'serviceChargeShare', p.service_charge_share,
-                    'totalOwed', p.total_owed, 'paid', p.is_paid,
-                    'joinedAt', p.joined_at, 'updatedAt', p.updated_at) ORDER BY p.joined_at, p.id)
-                 FROM bill_participants p WHERE p.bill_id = b.id), '[]'::jsonb) AS participants,
-               COALESCE((SELECT jsonb_agg(jsonb_build_object(
-                    'id', cl.id, 'participantId', cl.participant_id, 'billItemId', cl.bill_item_id,
-                    'allocatedAmount', cl.allocated_amount, 'selectedAt', cl.selected_at)
-                    ORDER BY cl.selected_at, cl.id)
-                 FROM bill_item_claims cl JOIN bill_participants p ON p.id = cl.participant_id
-                 WHERE p.bill_id = b.id), '[]'::jsonb) AS claims
+               b.service_charge, b.total_amount, b.expires_at, b.created_at, b.updated_at
         FROM bills b WHERE b.owner_user_id = :userId ORDER BY b.created_at ASC, b.id ASC
         """.trimIndent()
     ).bind("userId", userId).fetchSized().map { row, _ ->
@@ -304,7 +362,55 @@ class PrivacyExportRepository(
             uuid(row, "id"), nullableText(row, "merchant_name"), text(row, "status"), text(row, "currency"),
             decimal(row, "subtotal"), decimal(row, "tax_amount"), decimal(row, "service_charge"),
             decimal(row, "total_amount"), instant(row, "expires_at"), instant(row, "created_at"),
-            instant(row, "updated_at"), json(row, "items"), json(row, "participants"), json(row, "claims")
+            instant(row, "updated_at")
+        )
+    }.all()
+
+    fun billItems(userId: UUID): Flux<ExportBillItem> = databaseClient.sql(
+        """
+        SELECT i.id, i.bill_id, i.name, i.quantity, i.unit_price, i.line_total, i.created_at
+        FROM bill_items i JOIN bills b ON b.id = i.bill_id
+        WHERE b.owner_user_id = :userId
+        ORDER BY b.created_at ASC, b.id ASC, i.created_at ASC, i.id ASC
+        """.trimIndent()
+    ).bind("userId", userId).fetchSized().map { row, _ ->
+        ExportBillItem(
+            uuid(row, "id"), uuid(row, "bill_id"), text(row, "name"), decimal(row, "quantity"),
+            decimal(row, "unit_price"), decimal(row, "line_total"), instant(row, "created_at")
+        )
+    }.all()
+
+    fun billParticipants(userId: UUID): Flux<ExportBillParticipant> = databaseClient.sql(
+        """
+        SELECT p.id, p.bill_id, p.display_name, p.subtotal_share, p.tax_share,
+               p.service_charge_share, p.total_owed, p.is_paid, p.joined_at, p.updated_at
+        FROM bill_participants p JOIN bills b ON b.id = p.bill_id
+        WHERE b.owner_user_id = :userId
+        ORDER BY b.created_at ASC, b.id ASC, p.joined_at ASC, p.id ASC
+        """.trimIndent()
+    ).bind("userId", userId).fetchSized().map { row, _ ->
+        ExportBillParticipant(
+            uuid(row, "id"), uuid(row, "bill_id"), text(row, "display_name"),
+            decimal(row, "subtotal_share"), decimal(row, "tax_share"),
+            decimal(row, "service_charge_share"), decimal(row, "total_owed"),
+            bool(row, "is_paid"), instant(row, "joined_at"), instant(row, "updated_at")
+        )
+    }.all()
+
+    fun billItemClaims(userId: UUID): Flux<ExportBillItemClaim> = databaseClient.sql(
+        """
+        SELECT cl.id, p.bill_id, cl.participant_id, cl.bill_item_id,
+               cl.allocated_amount, cl.selected_at
+        FROM bill_item_claims cl
+        JOIN bill_participants p ON p.id = cl.participant_id
+        JOIN bills b ON b.id = p.bill_id
+        WHERE b.owner_user_id = :userId
+        ORDER BY b.created_at ASC, b.id ASC, cl.selected_at ASC, cl.id ASC
+        """.trimIndent()
+    ).bind("userId", userId).fetchSized().map { row, _ ->
+        ExportBillItemClaim(
+            uuid(row, "id"), uuid(row, "bill_id"), uuid(row, "participant_id"),
+            uuid(row, "bill_item_id"), decimal(row, "allocated_amount"), instant(row, "selected_at")
         )
     }.all()
 

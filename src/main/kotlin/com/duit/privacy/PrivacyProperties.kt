@@ -17,7 +17,6 @@ data class PrivacyProperties(
     val lifecycleCleanupInterval: Duration = Duration.ofHours(1),
     val deletionLeaseDuration: Duration = Duration.ofMinutes(10),
     val gmailRevocationTimeout: Duration = Duration.ofSeconds(5),
-    val guestBillRetention: Duration = Duration.ofDays(30),
     val applicationVersion: String = "0.0.1-SNAPSHOT",
     val applicationCommit: String = "unknown"
 ) {
@@ -43,9 +42,6 @@ data class PrivacyProperties(
         }
         require(gmailRevocationTimeout in Duration.ofSeconds(1)..Duration.ofSeconds(30)) {
             "app.privacy.gmail-revocation-timeout must be between one and thirty seconds"
-        }
-        require(!guestBillRetention.isNegative) {
-            "app.privacy.guest-bill-retention must not be negative"
         }
     }
 }

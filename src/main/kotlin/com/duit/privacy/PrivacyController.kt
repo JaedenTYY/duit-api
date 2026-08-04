@@ -55,21 +55,35 @@ class PrivacyController(
             RateLimitPolicyNames.PRIVACY_EXPORT_USER,
             subject
         )
-        return rateLimitCoordinator.protectAfterRateCheck(permit) {
-            reauthenticationService.requirePasswordReactive(userId, request.currentPassword)
-                .then(exportService.create(userId))
-        }.map { archive ->
-            val headers = HttpHeaders().apply {
-                contentType = ZIP_MEDIA_TYPE
-                contentDisposition = ContentDisposition.attachment().filename(archive.downloadName).build()
-                cacheControl = CacheControl.noStore().headerValue
-                set(HttpHeaders.PRAGMA, "no-cache")
-                set("X-Content-Type-Options", "nosniff")
-            }
-            ResponseEntity.ok()
-                .headers(headers)
-                .body(exportService.streamAndDelete(archive, exchange.response.bufferFactory()))
-        }
+        return Mono.usingWhen(
+            rateLimitCoordinator.beginAfterRateCheck(permit),
+            { protected ->
+                reauthenticationService.requirePasswordReactive(userId, request.currentPassword)
+                    .then(exportService.create(userId))
+                    .map { archive ->
+                        val headers = HttpHeaders().apply {
+                            contentType = ZIP_MEDIA_TYPE
+                            contentDisposition = ContentDisposition.attachment().filename(archive.downloadName).build()
+                            cacheControl = CacheControl.noStore().headerValue
+                            set(HttpHeaders.PRAGMA, "no-cache")
+                            set("X-Content-Type-Options", "nosniff")
+                        }
+                        ResponseEntity.ok()
+                            .headers(headers)
+                            .body(
+                                rateLimitCoordinator.protectResponseBody(protected) {
+                                    exportService.streamAndDelete(archive, exchange.response.bufferFactory())
+                                }
+                            )
+                    }
+            },
+            { _ ->
+                // The response-body publisher now owns the protected operation.
+                Mono.empty<Void>()
+            },
+            { protected, _ -> rateLimitCoordinator.completeProtectedOperation(protected) },
+            { rateLimitCoordinator.completeProtectedOperation(it) }
+        )
     }
 
     @PostMapping("/delete-account")

@@ -2,6 +2,7 @@ package com.duit.privacy
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import jakarta.annotation.PreDestroy
+import org.slf4j.LoggerFactory
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.core.io.buffer.DataBufferFactory
 import org.springframework.core.io.buffer.DataBufferUtils
@@ -10,6 +11,7 @@ import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
 import java.io.FilterOutputStream
+import java.io.IOException
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -45,8 +47,11 @@ class PrivacyExportService(
     private val objectMapper: ObjectMapper,
     private val properties: PrivacyProperties,
     private val deletionGuard: DeletionGuard,
-    private val clock: Clock
+    private val clock: Clock,
+    private val fileOperations: PrivacyExportFileOperations,
+    private val metrics: PrivacyExportMetrics
 ) {
+    private val logger = LoggerFactory.getLogger(javaClass)
     private val activeFiles = Collections.synchronizedSet(mutableSetOf<Path>())
 
     fun create(userId: UUID): Mono<PrivacyExportArchive> = Mono.usingWhen(
@@ -64,17 +69,34 @@ class PrivacyExportService(
     fun streamAndDelete(
         archive: PrivacyExportArchive,
         bufferFactory: DataBufferFactory
-    ): Flux<DataBuffer> = DataBufferUtils.read(
-        archive.path,
-        bufferFactory,
-        properties.exportBufferSize,
-        StandardOpenOption.READ
-    ).doFinally { delete(archive.path).subscribe() }
+    ): Flux<DataBuffer> = Flux.usingWhen(
+        Mono.just(archive.path),
+        { path ->
+            DataBufferUtils.read(
+                path,
+                bufferFactory,
+                properties.exportBufferSize,
+                StandardOpenOption.READ
+            )
+        },
+        ::delete,
+        { path, _ -> delete(path) },
+        ::delete
+    )
 
     fun delete(path: Path): Mono<Void> = io {
-        if (isOwnedExport(path)) Files.deleteIfExists(path)
-        activeFiles.remove(path)
-    }.then()
+        if (isOwnedExport(path)) fileOperations.deleteIfExists(path)
+    }
+        .onErrorResume { error ->
+            if (isExpectedCleanupFailure(error)) {
+                recordCleanupFailure()
+                Mono.empty()
+            } else {
+                Mono.error(error)
+            }
+        }
+        .doFinally { activeFiles.remove(path) }
+        .then()
 
     fun cleanupStaleFiles(): Mono<Long> = io {
         val root = exportRoot()
@@ -88,8 +110,13 @@ class PrivacyExportService(
                     Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) &&
                     Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toInstant().isBefore(cutoff)
                 ) {
-                    Files.deleteIfExists(path)
-                    deleted++
+                    try {
+                        if (fileOperations.deleteIfExists(path)) deleted++
+                    } catch (_: IOException) {
+                        recordCleanupFailure()
+                    } catch (_: SecurityException) {
+                        recordCleanupFailure()
+                    }
                 }
             }
         }
@@ -100,7 +127,15 @@ class PrivacyExportService(
     fun shutdownCleanup() {
         val files = synchronized(activeFiles) { activeFiles.toList() }
         files.forEach { path ->
-            if (isOwnedExport(path)) runCatching { Files.deleteIfExists(path) }
+            if (isOwnedExport(path)) {
+                try {
+                    fileOperations.deleteIfExists(path)
+                } catch (_: IOException) {
+                    recordCleanupFailure()
+                } catch (_: SecurityException) {
+                    recordCleanupFailure()
+                }
+            }
         }
         activeFiles.clear()
     }
@@ -121,9 +156,14 @@ class PrivacyExportService(
             }
             .then(writeTransactions(context, userId, counts, files))
             .then(array(RECEIPTS, repository.receipts(userId)))
+            .then(array(RECEIPT_ITEMS, repository.receiptItems(userId)))
             .then(array(STATEMENTS, repository.statements(userId)))
+            .then(array(STATEMENT_ROWS, repository.statementRows(userId)))
             .then(writeGmail(context, userId, counts, files))
             .then(array(BILLS, repository.bills(userId)))
+            .then(array(BILL_ITEMS, repository.billItems(userId)))
+            .then(array(BILL_PARTICIPANTS, repository.billParticipants(userId)))
+            .then(array(BILL_ITEM_CLAIMS, repository.billItemClaims(userId)))
             .then(array(INSIGHTS, repository.insights(userId)))
             .then(writeAnomalyData(context, userId, counts, files))
             .then(array(PREFERENCES, repository.merchantPreferences(userId)))
@@ -131,7 +171,7 @@ class PrivacyExportService(
             .then(deletionGuard.ensureActive(userId))
             .then(Mono.defer {
                 val manifest = PrivacyExportManifest(
-                    schemaVersion = 1,
+                    schemaVersion = 2,
                     generatedAtUtc = clock.instant(),
                     applicationVersion = properties.applicationVersion,
                     applicationCommit = properties.applicationCommit,
@@ -303,7 +343,15 @@ class PrivacyExportService(
             ZipContext(path, ZipOutputStream(limited)).also { output = null }
         } catch (error: Throwable) {
             runCatching { output?.close() }
-            path?.let { created -> runCatching { Files.deleteIfExists(created) } }
+            path?.let { created ->
+                try {
+                    fileOperations.deleteIfExists(created)
+                } catch (_: IOException) {
+                    recordCleanupFailure()
+                } catch (_: SecurityException) {
+                    recordCleanupFailure()
+                }
+            }
             throw error
         }
     }
@@ -346,6 +394,14 @@ class PrivacyExportService(
         }
     }
 
+    private fun recordCleanupFailure() {
+        metrics.cleanupFailed()
+        logger.warn("privacy export temporary file cleanup failed")
+    }
+
+    private fun isExpectedCleanupFailure(error: Throwable): Boolean =
+        error is IOException || error is SecurityException
+
     private fun <T> io(block: () -> T): Mono<T> = Mono.fromCallable(block).subscribeOn(Schedulers.boundedElastic())
 
     private data class ZipContext(val path: Path, val zip: ZipOutputStream)
@@ -357,9 +413,14 @@ class PrivacyExportService(
         private const val PROFILE = "profile.json"
         private const val TRANSACTIONS = "transactions.csv"
         private const val RECEIPTS = "receipts.json"
+        private const val RECEIPT_ITEMS = "receipt-items.json"
         private const val STATEMENTS = "statement-imports.json"
+        private const val STATEMENT_ROWS = "statement-rows.json"
         private const val GMAIL = "gmail.json"
         private const val BILLS = "bills.json"
+        private const val BILL_ITEMS = "bill-items.json"
+        private const val BILL_PARTICIPANTS = "bill-participants.json"
+        private const val BILL_ITEM_CLAIMS = "bill-item-claims.json"
         private const val INSIGHTS = "insights.json"
         private const val ANOMALIES = "anomaly-data.json"
         private const val PREFERENCES = "merchant-preferences.json"

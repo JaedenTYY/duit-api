@@ -247,7 +247,6 @@ app:
     lifecycle-cleanup-interval: ${PRIVACY_LIFECYCLE_CLEANUP_INTERVAL:1h}
     deletion-lease-duration: ${PRIVACY_DELETION_LEASE_DURATION:10m}
     gmail-revocation-timeout: ${PRIVACY_GMAIL_REVOCATION_TIMEOUT:5s}
-    guest-bill-retention: ${PRIVACY_GUEST_BILL_RETENTION:30d}
     application-version: ${APP_VERSION:0.0.1-SNAPSHOT}
     application-commit: ${APP_COMMIT:unknown}
   anomaly:
