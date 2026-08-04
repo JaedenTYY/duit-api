@@ -27,6 +27,7 @@ class ReceiptServiceLimitsTest {
         categoryResolutionService = mockk<MerchantCategoryResolutionService>(),
         preferenceService = mockk<UserMerchantCategoryPreferenceService>(),
         anomalyDetectionService = mockk<AnomalyDetectionService>(),
+        deletionGuard = mockk(relaxed = true),
         maxImageBytes = maxImageBytes
     )
 

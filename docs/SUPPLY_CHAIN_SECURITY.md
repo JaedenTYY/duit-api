@@ -132,6 +132,10 @@ CI provides:
   final-image scans of the same local images;
 - bounded-retention SBOM, licence, test, and scanner artifacts.
 
+Privacy-export archives are runtime user data, not build artifacts. They are
+never uploaded by CI, included in an SBOM, or retained as workflow artifacts.
+The export and deletion controls add no new runtime dependency or container.
+
 The action-pin script is a second local/CI guard. Scan failures are enforced,
 not `continue-on-error`.
 

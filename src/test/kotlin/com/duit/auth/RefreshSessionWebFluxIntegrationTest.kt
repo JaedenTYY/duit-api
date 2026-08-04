@@ -24,6 +24,22 @@ import java.util.UUID
 import java.util.Date
 import io.jsonwebtoken.Jwts
 import io.jsonwebtoken.security.Keys
+import com.duit.privacy.AccountDeletionCounts
+import com.duit.privacy.AccountDeletionService
+import com.duit.privacy.DeletionMarkerStore
+import com.duit.privacy.PrivacyExportArchive
+import com.duit.privacy.PrivacyExportService
+import com.duit.privacy.PrivacyPostCommitException
+import com.duit.privacy.PrivacyReauthenticationException
+import com.duit.privacy.PrivacyReauthenticationService
+import io.mockk.every
+import org.springframework.core.io.buffer.DefaultDataBufferFactory
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
+import java.nio.file.Path
+import com.duit.gmail.GmailConnectionService
+import com.duit.gmail.GmailDisconnectRequest
+import com.duit.gmail.GmailDisconnectResponse
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -40,6 +56,24 @@ class RefreshSessionWebFluxIntegrationTest {
     @MockkBean
     private lateinit var authService: AuthService
 
+    @MockkBean
+    private lateinit var jwtService: JwtService
+
+    @MockkBean
+    private lateinit var deletionMarkerStore: DeletionMarkerStore
+
+    @MockkBean
+    private lateinit var exportService: PrivacyExportService
+
+    @MockkBean
+    private lateinit var reauthenticationService: PrivacyReauthenticationService
+
+    @MockkBean
+    private lateinit var accountDeletionService: AccountDeletionService
+
+    @MockkBean
+    private lateinit var gmailConnectionService: GmailConnectionService
+
     @Autowired
     private lateinit var corsConfigurationSource: CorsConfigurationSource
 
@@ -53,6 +87,33 @@ class RefreshSessionWebFluxIntegrationTest {
         coEvery { authService.refresh("original-refresh", refreshRequestId) } returns
             session("successor-refresh")
         coEvery { authService.logout(any(), any()) } returns Unit
+        every { jwtService.validateAccessToken(PRIVACY_ACCESS_TOKEN) } returns ValidatedAccessToken(
+            userId = userId,
+            jti = "privacy-access-jti",
+            issuedAt = Instant.now().minusSeconds(60),
+            expiresAt = Instant.now().plusSeconds(900),
+            acceptedUntil = Instant.now().plusSeconds(930)
+        )
+        coEvery { jwtService.isTokenBlocked("privacy-access-jti") } returns false
+        every { deletionMarkerStore.isMarked(any()) } returns Mono.just(false)
+        every { reauthenticationService.requirePasswordReactive(userId, any()) } returns Mono.just(
+            User(
+                id = userId,
+                email = "user@example.test",
+                passwordHash = "not-returned",
+                fullName = "Example User"
+            )
+        )
+        every { exportService.create(userId) } returns Mono.just(
+            PrivacyExportArchive(Path.of("/tmp/unused-test-export.zip"), "duit-personal-data.zip")
+        )
+        every { exportService.streamAndDelete(any(), any()) } returns Flux.just(
+            DefaultDataBufferFactory.sharedInstance.wrap("PK-test-zip".toByteArray())
+        )
+        coEvery { accountDeletionService.delete(userId, any(), any()) } returns
+            AccountDeletionCounts(1, 1, 1, 1, 1)
+        every { gmailConnectionService.disconnect(userId, any()) } returns
+            Mono.just(GmailDisconnectResponse(disconnected = true))
     }
 
     @Test
@@ -244,6 +305,177 @@ class RefreshSessionWebFluxIntegrationTest {
             .expectHeader().valueEquals(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true")
     }
 
+    @Test
+    fun `privacy export requires bearer CSRF and approved origin and returns no-store ZIP`() {
+        val csrf = csrf()
+        client.post()
+            .uri("/privacy/export")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .bodyValue(mapOf("currentPassword" to "password"))
+            .exchange()
+            .expectStatus().isUnauthorized
+
+        client.post()
+            .uri("/privacy/export")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $PRIVACY_ACCESS_TOKEN")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .bodyValue(mapOf("currentPassword" to "password"))
+            .exchange()
+            .expectStatus().isForbidden
+
+        val result = client.post()
+            .uri("/privacy/export")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $PRIVACY_ACCESS_TOKEN")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .bodyValue(mapOf("currentPassword" to "password"))
+            .exchange()
+            .expectStatus().isOk
+            .expectHeader().contentType("application/zip")
+            .expectHeader().valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+            .expectHeader().valueEquals(HttpHeaders.PRAGMA, "no-cache")
+            .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
+            .expectBody()
+            .returnResult()
+
+        assertThat(body(result)).isEqualTo("PK-test-zip")
+        assertThat(result.responseHeaders.getFirst(RequestCorrelation.HEADER_NAME)).isNotBlank()
+    }
+
+    @Test
+    fun `privacy export password failure is a correlated JSON envelope before response commitment`() {
+        every {
+            reauthenticationService.requirePasswordReactive(userId, "wrong-password")
+        } returns Mono.error(PrivacyReauthenticationException())
+        val csrf = csrf()
+        val result = client.post()
+            .uri("/privacy/export")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $PRIVACY_ACCESS_TOKEN")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .bodyValue(mapOf("currentPassword" to "wrong-password"))
+            .exchange()
+            .expectStatus().isForbidden
+            .expectHeader().contentTypeCompatibleWith("application/json")
+            .expectBody()
+            .returnResult()
+
+        val requestId = requireNotNull(result.responseHeaders.getFirst(RequestCorrelation.HEADER_NAME))
+        assertThat(body(result)).contains("ERR_PRIVACY_REAUTH_403").contains(requestId)
+    }
+
+    @Test
+    fun `account deletion requires origin and CSRF then clears session cookies without logout`() {
+        val csrf = csrf()
+        val result = client.post()
+            .uri("/privacy/delete-account")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $PRIVACY_ACCESS_TOKEN")
+            .header(HttpHeaders.REFERER, "$ALLOWED_ORIGIN/settings/privacy")
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .cookie("duit-refresh", "original-refresh")
+            .bodyValue(
+                mapOf(
+                    "currentPassword" to "password",
+                    "confirmationPhrase" to "DELETE MY ACCOUNT"
+                )
+            )
+            .exchange()
+            .expectStatus().isOk
+            .expectBody()
+            .returnResult()
+
+        assertThat(result.responseCookies["duit-refresh"]?.firstOrNull()?.maxAge?.seconds).isZero()
+        assertThat(result.responseCookies[RefreshCookieManager.CSRF_COOKIE_NAME]?.firstOrNull()?.maxAge?.seconds).isZero()
+        coVerify(exactly = 1) {
+            accountDeletionService.delete(userId, "password", "DELETE MY ACCOUNT")
+        }
+        coVerify(exactly = 0) { authService.logout(any(), any()) }
+    }
+
+    @Test
+    fun `post-commit deletion failure still clears browser session cookies`() {
+        coEvery { accountDeletionService.delete(userId, any(), any()) } throws
+            PrivacyPostCommitException(IllegalStateException("session cleanup failed"))
+        val csrf = csrf()
+
+        val result = client.post()
+            .uri("/privacy/delete-account")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $PRIVACY_ACCESS_TOKEN")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .cookie("duit-refresh", "original-refresh")
+            .bodyValue(
+                mapOf(
+                    "currentPassword" to "password",
+                    "confirmationPhrase" to "DELETE MY ACCOUNT"
+                )
+            )
+            .exchange()
+            .expectStatus().isEqualTo(HttpStatus.SERVICE_UNAVAILABLE)
+            .expectBody()
+            .returnResult()
+
+        assertThat(result.responseCookies["duit-refresh"]?.firstOrNull()?.maxAge?.seconds).isZero()
+        assertThat(result.responseCookies[RefreshCookieManager.CSRF_COOKIE_NAME]?.firstOrNull()?.maxAge?.seconds).isZero()
+        assertThat(body(result)).contains("ERR_PRIVACY_SERVICE_503")
+    }
+
+    @Test
+    fun `deletion marker rejects an otherwise valid outstanding access token`() {
+        every { deletionMarkerStore.isMarked(userId) } returns Mono.just(true)
+
+        client.get()
+            .uri("/transactions")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $PRIVACY_ACCESS_TOKEN")
+            .exchange()
+            .expectStatus().isUnauthorized
+    }
+
+    @Test
+    fun `destructive Gmail disconnect requires CSRF and approved origin while OPTIONS remains functional`() {
+        val csrf = csrf()
+        client.method(org.springframework.http.HttpMethod.DELETE)
+            .uri("/gmail/disconnect")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $PRIVACY_ACCESS_TOKEN")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .bodyValue(GmailDisconnectRequest(deleteExtractions = true))
+            .exchange()
+            .expectStatus().isForbidden
+
+        client.method(org.springframework.http.HttpMethod.DELETE)
+            .uri("/gmail/disconnect")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $PRIVACY_ACCESS_TOKEN")
+            .header(HttpHeaders.ORIGIN, "https://attacker.example")
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .bodyValue(GmailDisconnectRequest(deleteExtractions = true))
+            .exchange()
+            .expectStatus().isForbidden
+
+        client.method(org.springframework.http.HttpMethod.DELETE)
+            .uri("/gmail/disconnect")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer $PRIVACY_ACCESS_TOKEN")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(RefreshCookieManager.CSRF_HEADER_NAME, csrf.token)
+            .cookie(RefreshCookieManager.CSRF_COOKIE_NAME, csrf.cookie)
+            .bodyValue(GmailDisconnectRequest(deleteExtractions = true))
+            .exchange()
+            .expectStatus().isOk
+
+        client.options()
+            .uri("/gmail/disconnect")
+            .header(HttpHeaders.ORIGIN, ALLOWED_ORIGIN)
+            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "DELETE")
+            .exchange()
+            .expectStatus().isOk
+    }
+
     private fun csrf(): CsrfFixture {
         val cors = corsConfigurationSource.getCorsConfiguration(
             MockServerWebExchange.from(MockServerHttpRequest.get("/auth/csrf").build())
@@ -318,5 +550,6 @@ class RefreshSessionWebFluxIntegrationTest {
 
     companion object {
         private const val ALLOWED_ORIGIN = "http://localhost:3000"
+        private const val PRIVACY_ACCESS_TOKEN = "privacy-valid-token"
     }
 }

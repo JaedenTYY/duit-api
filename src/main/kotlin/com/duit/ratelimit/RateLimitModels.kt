@@ -2,6 +2,7 @@ package com.duit.ratelimit
 
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class RateLimitSubject(
     val type: String,
@@ -48,6 +49,14 @@ data class AcquiredLease(
     val policyName: String
 )
 
+class ProtectedRateLimitOperation internal constructor(
+    internal val leases: List<AcquiredLease>,
+    internal val policyName: String,
+    internal val measured: Boolean
+) {
+    internal val completed = AtomicBoolean(false)
+}
+
 enum class LimitDenialKind {
     RATE,
     QUOTA,
@@ -84,6 +93,9 @@ object RateLimitPolicyNames {
     const val GUEST_WRITE_IP = "guest-write-ip"
     const val GUEST_WRITE_TOKEN_IP = "guest-write-token-ip"
     const val AUTHENTICATED_FALLBACK = "authenticated-fallback"
+    const val PRIVACY_EXPORT_USER = "privacy-export-user"
+    const val PRIVACY_DELETE_USER_IP = "privacy-delete-user-ip"
+    const val GMAIL_DISCONNECT_USER = "gmail-disconnect-user"
 
     val REQUIRED_BUILT_INS = setOf(
         LOGIN_IP,
@@ -102,7 +114,10 @@ object RateLimitPolicyNames {
         GUEST_READ_TOKEN_IP,
         GUEST_WRITE_IP,
         GUEST_WRITE_TOKEN_IP,
-        AUTHENTICATED_FALLBACK
+        AUTHENTICATED_FALLBACK,
+        PRIVACY_EXPORT_USER,
+        PRIVACY_DELETE_USER_IP,
+        GMAIL_DISCONNECT_USER
     )
 }
 

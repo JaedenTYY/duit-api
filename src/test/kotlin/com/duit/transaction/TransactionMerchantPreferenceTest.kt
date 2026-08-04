@@ -36,7 +36,8 @@ class TransactionMerchantPreferenceTest {
         merchantRepository,
         resolutionService,
         preferenceService,
-        anomalyDetectionService
+        anomalyDetectionService,
+        mockk(relaxed = true)
     )
 
     @Test

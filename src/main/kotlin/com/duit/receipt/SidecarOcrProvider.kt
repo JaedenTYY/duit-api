@@ -27,8 +27,8 @@ class SidecarOcrProvider(
                 .body(BodyInserters.fromMultipartData(bodyBuilder.build()))
                 .retrieve()
                 .awaitBody<OcrResponse>()
-        } catch (e: Exception) {
-            throw ReceiptProcessingException("OCR service unavailable: ${e.message}")
+        } catch (_: Exception) {
+            throw ReceiptProcessingException("OCR service request failed")
         }
 
         if (ocrResponse.text.isBlank()) {

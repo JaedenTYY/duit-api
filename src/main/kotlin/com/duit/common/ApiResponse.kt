@@ -93,6 +93,12 @@ enum class ErrorCode {
     ERR_GMAIL_002,
     ERR_GMAIL_003,
     ERR_GMAIL_004,
+    ERR_GMAIL_DISCONNECT_500,
+    ERR_PRIVACY_REAUTH_403,
+    ERR_PRIVACY_CONFIRMATION_400,
+    ERR_PRIVACY_CONFLICT_409,
+    ERR_PRIVACY_EXPORT_TOO_LARGE_413,
+    ERR_PRIVACY_SERVICE_503,
     ERR_MERCHANT_001,
     ERR_MERCHANT_002,
     ERR_MERCHANT_003,
@@ -229,6 +235,20 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         ErrorCode.ERR_AUTH_SESSION_SERVICE_503,
         "Session service is temporarily unavailable"
     )
+
+    @ExceptionHandler(com.duit.auth.RefreshSessionLimitException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleRefreshSessionLimit(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.auth.RefreshSessionLimitException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_AUTH_003, "Maximum active browser sessions reached")
+
+    @ExceptionHandler(com.duit.auth.DeletedUserSessionException::class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
+    fun handleDeletedUserSession(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.auth.DeletedUserSessionException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_AUTH_REFRESH_401, "Session unavailable. Please sign in again.")
 
     @ExceptionHandler(IllegalArgumentException::class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
@@ -373,6 +393,50 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         @Suppress("UNUSED_PARAMETER") ex: com.duit.gmail.GmailValidationException,
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_GMAIL_004, "Invalid eReceipt")
+
+    @ExceptionHandler(com.duit.gmail.GmailLocalPersistenceException::class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    fun handleGmailLocalPersistence(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.gmail.GmailLocalPersistenceException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_GMAIL_DISCONNECT_500, "Gmail disconnection did not complete")
+
+    @ExceptionHandler(com.duit.privacy.PrivacyReauthenticationException::class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    fun handlePrivacyReauthentication(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.privacy.PrivacyReauthenticationException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_PRIVACY_REAUTH_403, "Current password is incorrect")
+
+    @ExceptionHandler(com.duit.privacy.PrivacyConfirmationException::class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    fun handlePrivacyConfirmation(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.privacy.PrivacyConfirmationException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_PRIVACY_CONFIRMATION_400, "Account deletion confirmation is invalid")
+
+    @ExceptionHandler(
+        com.duit.privacy.PrivacyConflictException::class,
+        com.duit.privacy.AccountDeletionInProgressException::class
+    )
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handlePrivacyConflict(ex: Exception, exchange: ServerWebExchange) =
+        apiError(exchange, ErrorCode.ERR_PRIVACY_CONFLICT_409, "A privacy operation is already in progress")
+
+    @ExceptionHandler(com.duit.privacy.PrivacyExportTooLargeException::class)
+    @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
+    fun handlePrivacyExportTooLarge(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.privacy.PrivacyExportTooLargeException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_PRIVACY_EXPORT_TOO_LARGE_413, "Personal data export exceeds the configured limit")
+
+    @ExceptionHandler(
+        com.duit.privacy.PrivacyInfrastructureUnavailableException::class,
+        com.duit.privacy.PrivacyPostCommitException::class
+    )
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    fun handlePrivacyUnavailable(ex: Exception, exchange: ServerWebExchange) =
+        apiError(exchange, ErrorCode.ERR_PRIVACY_SERVICE_503, "Privacy service is temporarily unavailable")
 
     @ExceptionHandler(com.duit.merchant.MerchantNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)

@@ -128,6 +128,38 @@ class RateLimitWebFilter(
                 )
             )
         }
+        if (method == HttpMethod.POST && path == "/privacy/export") {
+            return authenticatedSelection(
+                exchange,
+                RateLimitPolicyNames.PRIVACY_EXPORT_USER,
+                recordPermit = true
+            )
+        }
+        if (method == HttpMethod.POST && path == "/privacy/delete-account") {
+            return exchange.getPrincipal<Authentication>()
+                .mapNotNull { authentication ->
+                    (authentication.principal as? UUID)?.let { userId ->
+                        listOf(
+                            PolicySelection(
+                                RateLimitPolicyNames.PRIVACY_DELETE_USER_IP,
+                                RateLimitSubject(
+                                    RateLimitSubjectTypes.USER_AND_RESOURCE,
+                                    "${userId.toString().lowercase()}|$ip"
+                                ),
+                                recordPermit = true
+                            )
+                        )
+                    }
+                }
+                .defaultIfEmpty(emptyList())
+        }
+        if (method == HttpMethod.DELETE && path == "/gmail/disconnect") {
+            return authenticatedSelection(
+                exchange,
+                RateLimitPolicyNames.GMAIL_DISCONNECT_USER,
+                recordPermit = false
+            )
+        }
         if (path.startsWith("/guest/bills/")) {
             val shareToken = path.removePrefix("/guest/bills/").substringBefore('/')
             val policies = if (method == HttpMethod.GET) {
@@ -202,8 +234,11 @@ class RateLimitWebFilter(
     private fun isSpecialized(path: String, method: HttpMethod?): Boolean =
         (method == HttpMethod.POST && path in setOf(
             "/insights/generate",
-            "/gmail/sync"
+            "/gmail/sync",
+            "/privacy/export",
+            "/privacy/delete-account"
         )) ||
+            (method == HttpMethod.DELETE && path == "/gmail/disconnect") ||
             (method == HttpMethod.GET && path == "/merchants/categorise")
 
     private fun specializedUploadPolicy(path: String, method: HttpMethod?): String? {

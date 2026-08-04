@@ -1,8 +1,10 @@
 package com.duit.merchant
 
+import com.duit.privacy.DeletionGuard
 import com.duit.transaction.Transaction
 import com.duit.transaction.TransactionService
 import com.duit.transaction.UpdateTransactionRequest
+import com.ninjasquad.springmockk.MockkBean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -55,6 +57,9 @@ class MerchantCategoryPreferenceIntegrationTest {
 
     @Autowired
     private lateinit var transactionService: TransactionService
+
+    @MockkBean(relaxed = true)
+    private lateinit var deletionGuard: DeletionGuard
 
     @Autowired
     private lateinit var databaseClient: DatabaseClient

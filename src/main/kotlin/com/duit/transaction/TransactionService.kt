@@ -21,6 +21,7 @@ import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneOffset
 import java.util.UUID
+import com.duit.privacy.DeletionGuard
 
 @Service
 class TransactionService(
@@ -30,7 +31,8 @@ class TransactionService(
     private val merchantRepository: MerchantRepository,
     private val categoryResolutionService: MerchantCategoryResolutionService,
     private val preferenceService: UserMerchantCategoryPreferenceService,
-    private val anomalyDetectionService: AnomalyDetectionService
+    private val anomalyDetectionService: AnomalyDetectionService,
+    private val deletionGuard: DeletionGuard
 ) {
     private val moneyScale = 4
     private val rateScale = 6
@@ -72,6 +74,7 @@ class TransactionService(
 
     @Transactional
     suspend fun createTransaction(userId: UUID, request: CreateTransactionRequest): TransactionResponse {
+        deletionGuard.ensureActiveSuspend(userId)
         val fxRate = when {
             request.currency == "MYR" -> BigDecimal.ONE.setScale(rateScale, roundingMode)
             request.fxRate != null -> request.fxRate.setScale(rateScale, roundingMode)
@@ -122,6 +125,7 @@ class TransactionService(
             source = "manual"
         )
 
+        deletionGuard.ensureActiveSuspend(userId)
         val saved = transactionRepository.save(transaction)
         if (request.rememberMerchantCategory && merchant?.id != null && finalCategoryId != null) {
             preferenceService.upsert(
@@ -146,6 +150,7 @@ class TransactionService(
         rememberMerchantCategory: Boolean = false,
         preferenceSource: UserMerchantCategoryPreferenceSource? = null
     ): TransactionResponse {
+        deletionGuard.ensureActiveSuspend(userId)
         val merchant = merchantService.findOrCreate(
             userId,
             merchantName,
@@ -178,6 +183,7 @@ class TransactionService(
             occurredAt = occurredAt,
             source = "import"
         )
+        deletionGuard.ensureActiveSuspend(userId)
         val saved = transactionRepository.save(transaction)
         if (rememberMerchantCategory && merchant.id != null && finalCategoryId != null) {
             preferenceService.upsert(
@@ -195,6 +201,7 @@ class TransactionService(
 
     @Transactional
     suspend fun updateTransaction(userId: UUID, transactionId: UUID, request: UpdateTransactionRequest): TransactionResponse {
+        deletionGuard.ensureActiveSuspend(userId)
         val existing = transactionRepository.findByIdAndUserId(transactionId, userId)
             ?: throw TransactionNotFoundException("Transaction not found or access denied")
 
@@ -221,6 +228,7 @@ class TransactionService(
             occurredAt = request.occurredAt ?: existing.occurredAt
         )
 
+        deletionGuard.ensureActiveSuspend(userId)
         val saved = transactionRepository.save(updated)
         if (request.rememberMerchantCategory && existing.merchantId != null) {
             val categoryId = newCategoryId

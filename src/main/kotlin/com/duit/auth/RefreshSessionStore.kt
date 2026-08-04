@@ -30,6 +30,8 @@ interface RefreshSessionStore {
         presented: RefreshTokenMaterial,
         reason: String
     ): Mono<Boolean>
+
+    fun revokeAccount(userId: UUID, operationId: UUID): Mono<Int>
 }
 
 @Component
@@ -47,15 +49,33 @@ class RedisRefreshSessionStore(
     ): Mono<Boolean> =
         execute(
             CREATE_SCRIPT,
-            listOf(token.familyKey, tokenCodec.consumedKey(token)),
+            listOf(
+                token.familyKey,
+                tokenCodec.consumedKey(token),
+                tokenCodec.deletedUserMarkerKey(userId),
+                tokenCodec.userFamilyIndexKey(userId)
+            ),
             listOf(
                 userId.toString(),
                 token.tokenDigest,
                 issuedAt.toEpochMilli().toString(),
                 idleExpiresAt.toEpochMilli().toString(),
-                absoluteExpiresAt.toEpochMilli().toString()
+                absoluteExpiresAt.toEpochMilli().toString(),
+                properties.maxActiveFamilies.toString(),
+                tokenCodec.userFamilyIndexKey(userId),
+                tokenCodec.deletedUserMarkerKey(userId)
             )
-        ).map { it == "CREATED" }
+        ).map { result ->
+            when (result) {
+                "CREATED" -> true
+                "COLLISION" -> false
+                "SESSION_LIMIT" -> throw RefreshSessionLimitException()
+                "USER_DELETED" -> throw DeletedUserSessionException()
+                else -> throw RefreshSessionUnavailableException(
+                    IllegalStateException("Unexpected refresh-session create result")
+                )
+            }
+        }
 
     override fun rotate(
         presented: RefreshTokenMaterial,
@@ -94,6 +114,31 @@ class RedisRefreshSessionStore(
             listOf(presented.tokenDigest, reason)
         ).map { it == "REVOKED" || it == "ALREADY_REVOKED" }
 
+    override fun revokeAccount(userId: UUID, operationId: UUID): Mono<Int> =
+        redisTemplate.execute(
+            REVOKE_ACCOUNT_SCRIPT,
+            listOf(
+                tokenCodec.deletedUserMarkerKey(userId),
+                tokenCodec.userFamilyIndexKey(userId)
+            ),
+            listOf(operationId.toString())
+        )
+            .single()
+            .timeout(properties.redisTimeout)
+            .map { result ->
+                if (result < 0) {
+                    throw AccountSessionRevocationException("Deletion marker ownership changed")
+                }
+                result.toInt()
+            }
+            .onErrorMap { error ->
+                when (error) {
+                    is RefreshSessionUnavailableException,
+                    is AccountSessionRevocationException -> error
+                    else -> RefreshSessionUnavailableException(error)
+                }
+            }
+
     private fun execute(
         script: DefaultRedisScript<String>,
         keys: List<String>,
@@ -129,6 +174,26 @@ class RedisRefreshSessionStore(
     companion object {
         private val CREATE_SCRIPT = DefaultRedisScript(
             """
+            if redis.call('EXISTS', KEYS[3]) == 1 then
+              return 'USER_DELETED'
+            end
+            local now = tonumber(ARGV[3])
+            local members = redis.call('ZRANGE', KEYS[4], 0, -1)
+            for _, member in ipairs(members) do
+              if redis.call('EXISTS', member) == 0 then
+                redis.call('ZREM', KEYS[4], member)
+              else
+                local expires = redis.call('HGET', member, 'absolute_expires_at_ms')
+                if expires and tonumber(expires) <= now then
+                  redis.call('DEL', member .. ':consumed')
+                  redis.call('DEL', member)
+                  redis.call('ZREM', KEYS[4], member)
+                end
+              end
+            end
+            if redis.call('ZCARD', KEYS[4]) >= tonumber(ARGV[6]) then
+              return 'SESSION_LIMIT'
+            end
             if redis.call('EXISTS', KEYS[1]) == 1 then
               return 'COLLISION'
             end
@@ -139,10 +204,16 @@ class RedisRefreshSessionStore(
               'last_used_ms', ARGV[3],
               'idle_expires_at_ms', ARGV[4],
               'absolute_expires_at_ms', ARGV[5],
+              'user_index_key', ARGV[7],
+              'deletion_marker_key', ARGV[8],
               'rotation', '0',
               'revoked', '0')
             redis.call('PEXPIREAT', KEYS[1], ARGV[5])
-            redis.call('PEXPIREAT', KEYS[2], ARGV[5])
+            redis.call('ZADD', KEYS[4], ARGV[5], KEYS[1])
+            local latest = redis.call('ZREVRANGE', KEYS[4], 0, 0, 'WITHSCORES')
+            if latest[2] then
+              redis.call('PEXPIREAT', KEYS[4], latest[2])
+            end
             return 'CREATED'
             """.trimIndent(),
             String::class.java
@@ -150,19 +221,32 @@ class RedisRefreshSessionStore(
 
         private val ROTATE_SCRIPT = DefaultRedisScript(
             """
+            local function cleanup_family(reason)
+              local index = redis.call('HGET', KEYS[1], 'user_index_key')
+              if index then
+                redis.call('ZREM', index, KEYS[1])
+                if redis.call('ZCARD', index) == 0 then redis.call('DEL', index) end
+              end
+              redis.call('DEL', KEYS[2])
+              redis.call('DEL', KEYS[1])
+              return reason
+            end
             if redis.call('EXISTS', KEYS[1]) == 0 then
               return 'INVALID'
             end
+            local marker = redis.call('HGET', KEYS[1], 'deletion_marker_key')
+            if marker and redis.call('EXISTS', marker) == 1 then
+              return cleanup_family('REVOKED')
+            end
             if redis.call('HGET', KEYS[1], 'revoked') == '1' then
-              return 'REVOKED'
+              return cleanup_family('REVOKED')
             end
 
             local now = tonumber(ARGV[5])
             local idle = tonumber(redis.call('HGET', KEYS[1], 'idle_expires_at_ms'))
             local absolute = tonumber(redis.call('HGET', KEYS[1], 'absolute_expires_at_ms'))
             if now >= absolute or now >= idle then
-              redis.call('HSET', KEYS[1], 'revoked', '1', 'revoked_reason', 'expired')
-              return 'EXPIRED'
+              return cleanup_family('EXPIRED')
             end
 
             local current = redis.call('HGET', KEYS[1], 'current_digest')
@@ -192,8 +276,7 @@ class RedisRefreshSessionStore(
                 local current_idle = redis.call('HGET', KEYS[1], 'idle_expires_at_ms')
                 return table.concat({'DUPLICATE', user, cached, current_idle, tostring(absolute)}, '|')
               end
-              redis.call('HSET', KEYS[1], 'revoked', '1', 'revoked_reason', 'replay')
-              return 'REPLAY'
+              return cleanup_family('REPLAY')
             end
             return 'INVALID'
             """.trimIndent(),
@@ -202,20 +285,47 @@ class RedisRefreshSessionStore(
 
         private val REVOKE_SCRIPT = DefaultRedisScript(
             """
+            local function cleanup_family(result)
+              local index = redis.call('HGET', KEYS[1], 'user_index_key')
+              if index then
+                redis.call('ZREM', index, KEYS[1])
+                if redis.call('ZCARD', index) == 0 then redis.call('DEL', index) end
+              end
+              redis.call('DEL', KEYS[2])
+              redis.call('DEL', KEYS[1])
+              return result
+            end
             if redis.call('EXISTS', KEYS[1]) == 0 then
               return 'UNKNOWN'
             end
             if redis.call('HGET', KEYS[1], 'revoked') == '1' then
-              return 'ALREADY_REVOKED'
+              return cleanup_family('ALREADY_REVOKED')
             end
             local current = redis.call('HGET', KEYS[1], 'current_digest')
             if current == ARGV[1] or redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then
-              redis.call('HSET', KEYS[1], 'revoked', '1', 'revoked_reason', ARGV[2])
-              return 'REVOKED'
+              return cleanup_family('REVOKED')
             end
             return 'UNKNOWN'
             """.trimIndent(),
             String::class.java
+        )
+
+        private val REVOKE_ACCOUNT_SCRIPT = DefaultRedisScript(
+            """
+            if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+              return -1
+            end
+            local members = redis.call('ZRANGE', KEYS[2], 0, -1)
+            local count = 0
+            for _, family in ipairs(members) do
+              redis.call('DEL', family .. ':consumed')
+              redis.call('DEL', family)
+              count = count + 1
+            end
+            redis.call('DEL', KEYS[2])
+            return count
+            """.trimIndent(),
+            Long::class.java
         )
     }
 }

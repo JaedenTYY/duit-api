@@ -46,3 +46,7 @@ class InvalidRefreshSessionException(
 
 class RefreshSessionUnavailableException(cause: Throwable) :
     RuntimeException("Refresh-session storage is unavailable", cause)
+
+class RefreshSessionLimitException : RuntimeException("Maximum active browser sessions reached")
+class DeletedUserSessionException : RuntimeException("Account is unavailable")
+class AccountSessionRevocationException(message: String) : RuntimeException(message)

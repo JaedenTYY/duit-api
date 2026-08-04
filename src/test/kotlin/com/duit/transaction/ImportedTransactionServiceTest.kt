@@ -39,7 +39,8 @@ class ImportedTransactionServiceTest {
         merchantRepository,
         categoryResolutionService,
         preferenceService,
-        anomalyDetectionService
+        anomalyDetectionService,
+        mockk(relaxed = true)
     )
 
     @Test

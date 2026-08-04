@@ -168,9 +168,13 @@ class GoogleGmailOAuthClient(
         return webClient.post()
             .uri("https://oauth2.googleapis.com/revoke")
             .body(BodyInserters.fromFormData(form))
-            .retrieve()
-            .toBodilessEntity()
-            .then()
+            .exchangeToMono { response ->
+                if (response.statusCode().is2xxSuccessful) {
+                    response.releaseBody()
+                } else {
+                    response.releaseBody().then(Mono.error(GmailProviderNon2xxException()))
+                }
+            }
     }
 
     private fun requireConfigured() {

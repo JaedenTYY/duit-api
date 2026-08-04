@@ -26,3 +26,11 @@ Never include JWTs, refresh cookies, CSRF tokens, Redis session records, or
 provider keys in a report. A suspected refresh replay or session-family
 compromise should contain only timestamps, safe reproduction steps, and
 correlated `X-Request-ID` values.
+
+Never attach a personal-data export, password, receipt/statement image, Gmail
+message body, payment QR payload, or provider response body to a public report.
+Privacy-sensitive routes require the current password, narrow CSRF and exact
+Origin/Referer validation, and fail-closed Redis abuse controls. See
+[`docs/PRIVACY_AND_DATA_LIFECYCLE.md`](docs/PRIVACY_AND_DATA_LIFECYCLE.md) for
+the verified deletion graph, session invalidation model, and residual backup,
+provider, and catastrophic-Redis-loss limitations.

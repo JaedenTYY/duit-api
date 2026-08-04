@@ -24,7 +24,14 @@ class AuthServiceTest {
     private val userRepository = mockk<UserRepository>()
     private val jwtService = mockk<JwtService>()
     private val refreshSessionService = mockk<RefreshSessionService>(relaxed = true)
-    private val service = AuthService(userRepository, jwtService, refreshSessionService, clock)
+    private val passwordEncoder = BCryptPasswordEncoder(4)
+    private val service = AuthService(
+        userRepository,
+        jwtService,
+        refreshSessionService,
+        passwordEncoder,
+        clock
+    )
     private val testPassword = listOf("correct", "horse").joinToString("-")
 
     @Test
@@ -52,7 +59,7 @@ class AuthServiceTest {
 
     @Test
     fun `login returns the exact same issuance expiry contract as registration`() = runBlocking {
-        val savedUser = user(passwordHash = BCryptPasswordEncoder().encode(testPassword))
+        val savedUser = user(passwordHash = passwordEncoder.encode(testPassword))
         val issued = issuedToken()
         coEvery { userRepository.findByEmail("person@example.test") } returns savedUser
         coEvery { refreshSessionService.start(savedUser) } returns refreshSession(issued)
@@ -103,6 +110,7 @@ class AuthServiceTest {
             userRepository,
             localJwtService,
             refreshSessionService,
+            passwordEncoder,
             Clock.fixed(now, ZoneOffset.UTC)
         )
 
@@ -125,6 +133,7 @@ class AuthServiceTest {
             userRepository,
             localJwtService,
             refreshSessionService,
+            passwordEncoder,
             Clock.fixed(currentTime, ZoneOffset.UTC)
         )
         val validated = validatedToken(nominalExpiry, acceptedUntil)

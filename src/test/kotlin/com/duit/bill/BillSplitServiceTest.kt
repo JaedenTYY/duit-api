@@ -104,7 +104,8 @@ class BillSplitServiceTest {
             objectMapper = jacksonObjectMapper(),
             categoryResolutionService = mockCategoryResolutionService,
             preferenceService = mockk(),
-            anomalyDetectionService = mockk()
+            anomalyDetectionService = mockk(),
+            deletionGuard = mockk(relaxed = true)
         )
         coEvery {
             mockCategoryResolutionService.resolveByMerchantName(

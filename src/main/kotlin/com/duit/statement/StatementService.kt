@@ -13,6 +13,7 @@ import reactor.core.publisher.Mono
 import java.util.UUID
 import com.duit.ratelimit.RateLimitCoordinator
 import com.duit.ratelimit.ConsumedRateLimitPermit
+import com.duit.privacy.DeletionGuard
 
 @Service
 class StatementService(
@@ -23,7 +24,8 @@ class StatementService(
     private val parsingService: StatementParsingService,
     private val hashingService: StatementHashingService,
     private val categoryResolutionService: MerchantCategoryResolutionService,
-    private val rateLimitCoordinator: RateLimitCoordinator
+    private val rateLimitCoordinator: RateLimitCoordinator,
+    private val deletionGuard: DeletionGuard
 ) {
     fun upload(
         userId: UUID,
@@ -36,7 +38,7 @@ class StatementService(
         pdfValidator.validate(fileName, contentType, bytes)
         val fileHash = hashingService.fileHash(bytes)
 
-        return repository.findUploadByHash(userId, fileHash)
+        return deletionGuard.ensureActive(userId).then(repository.findUploadByHash(userId, fileHash))
             .flatMap(::withRows)
             .switchIfEmpty(
                 rateLimitCoordinator.protectAfterRateCheck(permit) {
@@ -71,7 +73,9 @@ class StatementService(
                             }
                         }
                         .flatMap { rows ->
-                            persistenceService.saveDraft(userId, fileName, fileHash, rows)
+                            deletionGuard.ensureActive(userId).then(
+                                persistenceService.saveDraft(userId, fileName, fileHash, rows)
+                            )
                                 .onErrorResume(DuplicateKeyException::class.java) {
                                     repository.findUploadByHash(userId, fileHash)
                                 }
@@ -158,7 +162,8 @@ class StatementService(
 @Service
 class StatementImportService(
     private val repository: StatementRepository,
-    private val transactionService: TransactionService
+    private val transactionService: TransactionService,
+    private val deletionGuard: DeletionGuard
 ) {
     @Transactional
     fun confirm(
@@ -174,7 +179,7 @@ class StatementImportService(
             return Mono.error(StatementValidationException("Statement row selection is invalid"))
         }
 
-        return repository.findUploadForUpdate(userId, uploadId)
+        return deletionGuard.ensureActive(userId).then(repository.findUploadForUpdate(userId, uploadId))
             .switchIfEmpty(Mono.error(StatementNotFoundException("Statement upload not found")))
             .flatMap { upload ->
                 repository.findRows(upload.id, lock = true).collectList()

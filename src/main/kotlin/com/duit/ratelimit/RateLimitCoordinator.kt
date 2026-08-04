@@ -115,6 +115,41 @@ class RateLimitCoordinator(
         return protectAfterRate(permit.policyName, policy, key, operation)
     }
 
+    fun beginAfterRateCheck(
+        permit: ConsumedRateLimitPermit
+    ): Mono<ProtectedRateLimitOperation> {
+        if (!properties.enabled) {
+            return Mono.just(
+                ProtectedRateLimitOperation(emptyList(), permit.policyName, measured = false)
+            )
+        }
+        properties.validateSubject(permit.policyName, permit.subject)
+        val policy = properties.policy(permit.policyName)
+        val key = identityHasher.redisIdentity(permit.policyName, permit.subject)
+        return beginProtectedOperation(permit.policyName, policy, key)
+    }
+
+    fun completeProtectedOperation(operation: ProtectedRateLimitOperation): Mono<Void> {
+        if (!operation.completed.compareAndSet(false, true)) return Mono.empty()
+        return releaseLeases(operation.leases)
+            .doFinally {
+                if (operation.measured) {
+                    metrics.protectedOperationFinished(operation.policyName)
+                }
+            }
+    }
+
+    fun <T> protectResponseBody(
+        operation: ProtectedRateLimitOperation,
+        body: () -> Flux<T>
+    ): Flux<T> = Flux.usingWhen(
+        Mono.just(operation),
+        { Flux.defer(body) },
+        ::completeProtectedOperation,
+        { protected, _ -> completeProtectedOperation(protected) },
+        ::completeProtectedOperation
+    )
+
     suspend fun <T> protectAfterRateCheckSuspend(
         permit: ConsumedRateLimitPermit,
         operation: suspend () -> T
@@ -128,6 +163,22 @@ class RateLimitCoordinator(
         key: String,
         operation: () -> Mono<T>
     ): Mono<T> =
+        beginProtectedOperation(policyName, policy, key)
+            .flatMap { protected ->
+                Mono.usingWhen(
+                    Mono.just(protected),
+                    { Mono.defer(operation) },
+                    ::completeProtectedOperation,
+                    { operationState, _ -> completeProtectedOperation(operationState) },
+                    ::completeProtectedOperation
+                )
+            }
+
+    private fun beginProtectedOperation(
+        policyName: String,
+        policy: RateLimitPolicyProperties,
+        key: String
+    ): Mono<ProtectedRateLimitOperation> =
         previewQuota(policyName, policy, key)
             .flatMap { quota ->
                 if (!quota.allowed) {
@@ -135,21 +186,14 @@ class RateLimitCoordinator(
                 } else {
                     acquireLeases(policyName, policy, key)
                         .flatMap { leases ->
-                            Mono.defer {
-                                metrics.protectedOperationStarted(policyName)
-                                Mono.usingWhen(
-                                    Mono.just(leases),
-                                    {
-                                        consumeQuota(policyName, policy, key)
-                                            .then(Mono.defer(operation))
-                                    },
-                                    ::releaseLeases,
-                                    { acquired, _ -> releaseLeases(acquired) },
-                                    ::releaseLeases
-                                ).doFinally {
-                                    metrics.protectedOperationFinished(policyName)
+                            consumeQuota(policyName, policy, key)
+                                .then(Mono.fromSupplier {
+                                    metrics.protectedOperationStarted(policyName)
+                                    ProtectedRateLimitOperation(leases, policyName, measured = true)
+                                })
+                                .onErrorResume { error ->
+                                    releaseLeases(leases).then(Mono.error(error))
                                 }
-                            }
                         }
                 }
             }

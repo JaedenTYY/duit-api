@@ -50,6 +50,9 @@ class ReceiptControllerIntegrationTest {
     private lateinit var jwtService: JwtService
 
     @MockkBean
+    private lateinit var deletionMarkerStore: com.duit.privacy.DeletionMarkerStore
+
+    @MockkBean
     private lateinit var receiptExtractionRepository: ReceiptExtractionRepository
 
     @MockkBean
@@ -80,6 +83,7 @@ class ReceiptControllerIntegrationTest {
             acceptedUntil = Instant.parse("2026-07-28T00:00:30Z")
         )
         coEvery { jwtService.isTokenBlocked("receipt-integration-jti") } returns false
+        every { deletionMarkerStore.isMarked(any()) } returns reactor.core.publisher.Mono.just(false)
 
         coEvery { receiptExtractionRepository.save(any()) } answers {
             firstArg<ReceiptExtraction>().copy(id = extractionId)

@@ -64,3 +64,23 @@ def test_preprocess_query_overrides_preset_steps():
     assert options.deskew is True
     assert options.upscale is True
     assert options.denoise is True
+
+def test_provider_failure_log_does_not_include_provider_error_body(monkeypatch, caplog):
+    sensitive_provider_body = "provider-body-with-account@example.test"
+
+    def fail_ocr(*_args, **_kwargs):
+        raise RuntimeError(sensitive_provider_body)
+
+    monkeypatch.setattr(ocr_main, "process_with_tesseract", fail_ocr)
+    img = Image.new("RGB", (100, 30), color=(255, 255, 255))
+    image_bytes = io.BytesIO()
+    img.save(image_bytes, format="JPEG")
+    image_bytes.seek(0)
+
+    response = client.post(
+        "/ocr?preprocess=none",
+        files={"file": ("receipt.jpg", image_bytes, "image/jpeg")},
+    )
+
+    assert response.status_code == 500
+    assert sensitive_provider_body not in caplog.text

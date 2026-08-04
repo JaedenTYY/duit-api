@@ -16,11 +16,15 @@ class GmailSyncServiceTest {
     private val providerService = mockk<GmailMessageProviderService>()
     private val parsingService = mockk<EmailReceiptParsingService>()
     private val categoryResolutionService = mockk<MerchantCategoryResolutionService>()
+    private val deletionGuard = mockk<com.duit.privacy.DeletionGuard>() {
+        every { ensureActive(any()) } returns Mono.empty()
+    }
     private val service = GmailSyncService(
         repository,
         providerService,
         parsingService,
-        categoryResolutionService
+        categoryResolutionService,
+        deletionGuard
     )
 
     @Test

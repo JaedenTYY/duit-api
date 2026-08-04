@@ -26,7 +26,8 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY --from=build --chown=duit:duit /workspace/duit-api.jar /app/duit-api.jar
-RUN install -d -o duit -g duit -m 0750 /app/uploads/assets
+RUN install -d -o duit -g duit -m 0750 /app/uploads/assets \
+    && install -d -o duit -g duit -m 0700 /app/privacy-exports
 
 ENV JAVA_TOOL_OPTIONS="-XX:InitialRAMPercentage=20.0 -XX:MaxRAMPercentage=60.0 -XX:MaxMetaspaceSize=192m -XX:MaxDirectMemorySize=128m -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError" \
     LANG=C.UTF-8
