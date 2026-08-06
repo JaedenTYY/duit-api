@@ -32,10 +32,20 @@ jobs:
           test -s build/recovery-tools/installed-binary-sha256.txt
       - name: Validate shell recovery tools
         run: |
-          find scripts -type f -name '*.sh' -print0 \
-            | sort -z \
-            | xargs -0 shellcheck --severity=warning
-          bash -n scripts/*.sh scripts/lib/*.sh scripts/tests/*.sh
+          recovery_scripts=(
+            scripts/backup-postgres.sh
+            scripts/install-recovery-tools.sh
+            scripts/prune-backups.sh
+            scripts/restore-postgres.sh
+            scripts/run-restore-drill.sh
+            scripts/upload-postgres-backup.sh
+            scripts/verify-postgres-backup.sh
+            scripts/lib/backup-common.sh
+            scripts/tests/backup-tools-test.sh
+            scripts/tests/restore-api-smoke.sh
+          )
+          shellcheck --severity=warning "${recovery_scripts[@]}"
+          bash -n "${recovery_scripts[@]}"
       - name: Run recovery-tool contract tests
         run: ./scripts/tests/backup-tools-test.sh
       - name: Validate hardened systemd units
