@@ -35,6 +35,7 @@ source_volume="duit-restore-source-data-${RESTORE_DRILL_RUN_ID}"
 target_volume="duit-restore-target-data-${RESTORE_DRILL_RUN_ID}"
 drill_root="${RESTORE_DRILL_REPORT_ROOT}/${RESTORE_DRILL_RUN_ID}"
 backup_root="${drill_root}/artifacts"
+plaintext_staging_root="${drill_root}/plaintext-staging"
 key_root="${drill_root}/keys"
 report_path="${drill_root}/restore-drill-report.json"
 started_epoch="$(date -u +%s)"
@@ -70,6 +71,7 @@ ensure_private_directory "${RESTORE_DRILL_REPORT_ROOT}"
 mkdir -- "${drill_root}"
 chmod 0700 -- "${drill_root}"
 ensure_private_directory "${backup_root}"
+ensure_private_directory "${plaintext_staging_root}"
 ensure_private_directory "${key_root}"
 
 database_password="$(openssl rand -hex 24)"
@@ -152,6 +154,7 @@ docker exec -i "${source_postgres}" psql --username=duit --dbname=duit \
 
 backup_started="$(date -u +%s)"
 BACKUP_ROOT="${backup_root}" \
+BACKUP_STAGING_ROOT="${plaintext_staging_root}" \
 BACKUP_LOCK_PATH="${backup_root}/.recovery-operation.lock" \
 BACKUP_SOURCE_ENVIRONMENT=ci-synthetic \
 BACKUP_SOURCE_CONTAINER="${source_postgres}" \
@@ -176,10 +179,19 @@ BACKUP_LOCK_PATH="${backup_root}/.recovery-operation.lock" \
 BACKUP_SIGNING_PUBLIC_KEY="${key_root}/manifest-signing-public.pem" \
 "${SCRIPT_DIR}/verify-postgres-backup.sh" "${generation_directory}" "${marker_path}" >/dev/null
 
-cleanup_container "${source_api}"
-cleanup_container "${source_postgres}"
-cleanup_volume "${source_volume}"
-cleanup_container "${source_redis}"
+docker rm --force "${source_api}" >/dev/null
+if docker inspect --type container "${source_api}" >/dev/null 2>&1; then
+    recovery_fail "${DUIT_STAGE_RESTORE}" validation "${DUIT_EXIT_VALIDATION}"
+fi
+docker rm --force "${source_postgres}" >/dev/null
+if docker inspect --type container "${source_postgres}" >/dev/null 2>&1; then
+    recovery_fail "${DUIT_STAGE_RESTORE}" validation "${DUIT_EXIT_VALIDATION}"
+fi
+docker volume rm "${source_volume}" >/dev/null
+if docker volume inspect "${source_volume}" >/dev/null 2>&1; then
+    recovery_fail "${DUIT_STAGE_RESTORE}" validation "${DUIT_EXIT_VALIDATION}"
+fi
+docker rm --force "${source_redis}" >/dev/null
 source_destroyed=true
 
 docker volume create --label "duit.recovery.drill=${RESTORE_DRILL_RUN_ID}" "${target_volume}" >/dev/null
@@ -196,12 +208,17 @@ docker run --detach \
     --name "${target_redis}" \
     --network "${network}" \
     "${REDIS_IMAGE}" redis-server --save '' --appendonly no >/dev/null
-for attempt in {1..60}; do
+stable_readiness_count=0
+for attempt in {1..90}; do
     if docker exec "${target_postgres}" pg_isready -U duit -d postgres >/dev/null 2>&1 \
+        && postgres_exec "${target_postgres}" duit postgres "SELECT 1;" >/dev/null 2>&1 \
         && [[ "$(docker exec "${target_redis}" redis-cli ping 2>/dev/null)" == PONG ]]; then
-        break
+        stable_readiness_count=$((stable_readiness_count + 1))
+        [[ "${stable_readiness_count}" -ge 3 ]] && break
+    else
+        stable_readiness_count=0
     fi
-    [[ "${attempt}" -lt 60 ]] || recovery_fail "${DUIT_STAGE_TARGET_VALIDATION}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
+    [[ "${attempt}" -lt 90 ]] || recovery_fail "${DUIT_STAGE_TARGET_VALIDATION}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
     sleep 2
 done
 [[ "$(docker exec "${target_redis}" redis-cli dbsize)" == 0 ]] || \
@@ -233,6 +250,7 @@ RESTORE_JDBC_URL="jdbc:postgresql://${RESTORE_DRILL_JDBC_HOST}:${target_host_por
 RESTORE_ASSERTIONS_SQL="${SCRIPT_DIR}/tests/fixtures/restore-drill-assertions.sql" \
 RESTORE_SMOKE_COMMAND="${SCRIPT_DIR}/tests/restore-api-smoke.sh" \
 RESTORE_REPORT_ROOT="${drill_root}" \
+RESTORE_STAGING_ROOT="${plaintext_staging_root}" \
 RESTORE_METRICS_FILE="${drill_root}/negative-target.prom" \
 RESTORE_LOCK_PATH="${backup_root}/.recovery-operation.lock" \
 RESTORE_SAFETY_RESERVE_BYTES=1073741824 \
@@ -260,14 +278,83 @@ RESTORE_JDBC_URL="jdbc:postgresql://${RESTORE_DRILL_JDBC_HOST}:${target_host_por
 RESTORE_ASSERTIONS_SQL="${SCRIPT_DIR}/tests/fixtures/restore-drill-assertions.sql" \
 RESTORE_SMOKE_COMMAND="${SCRIPT_DIR}/tests/restore-api-smoke.sh" \
 RESTORE_REPORT_ROOT="${drill_root}" \
+RESTORE_STAGING_ROOT="${plaintext_staging_root}" \
 RESTORE_LOCK_PATH="${backup_root}/.recovery-operation.lock" \
 RESTORE_SAFETY_RESERVE_BYTES=1073741824 \
 "${SCRIPT_DIR}/restore-postgres.sh" "${generation_directory}" "${marker_path}" >/dev/null
 restore_finished="$(date -u +%s)"
 
+staging_report_root="${drill_root}/staging-restore"
+ensure_private_directory "${staging_report_root}"
+smoke_sentinel="${drill_root}/staging-smoke-was-invoked"
+set +e
+RESTORE_SMOKE_SENTINEL="${smoke_sentinel}" \
+RESTORE_SIGNING_PUBLIC_KEY="${key_root}/manifest-signing-public.pem" \
+RESTORE_AGE_IDENTITY_FILE="${key_root}/archive-identity.txt" \
+RESTORE_TARGET_CONTAINER="${target_postgres}" \
+RESTORE_TARGET_USER=duit \
+RESTORE_TARGET_DATABASE=duit_staging \
+RESTORE_TARGET_ENVIRONMENT=staging \
+RESTORE_TARGET_SOCKET=/var/run/postgresql \
+RESTORE_TARGET_PORT=5432 \
+RESTORE_EXPECTED_CLUSTER_FINGERPRINT="${target_fingerprint}" \
+RESTORE_TARGET_MODE=create \
+RESTORE_DESTRUCTIVE_CONFIRMATION=RESTORE-duit_staging \
+RESTORE_DATABASE_PASSWORD="${database_password}" \
+RESTORE_JDBC_URL="jdbc:postgresql://${RESTORE_DRILL_JDBC_HOST}:${target_host_port}/duit_staging" \
+RESTORE_ASSERTIONS_SQL="${SCRIPT_DIR}/tests/fixtures/restore-drill-assertions.sql" \
+RESTORE_SMOKE_COMMAND="${SCRIPT_DIR}/tests/sentinel-smoke.sh" \
+RESTORE_REPORT_ROOT="${staging_report_root}" \
+RESTORE_STAGING_ROOT="${plaintext_staging_root}" \
+RESTORE_LOCK_PATH="${backup_root}/.recovery-operation.lock" \
+RESTORE_SAFETY_RESERVE_BYTES=1073741824 \
+"${SCRIPT_DIR}/restore-postgres.sh" "${generation_directory}" "${marker_path}" >/dev/null 2>&1
+staging_restore_exit=$?
+set -e
+[[ "${staging_restore_exit}" == "${DUIT_EXIT_PRIVACY_BLOCKED}" ]] || \
+    recovery_fail "${DUIT_STAGE_PRIVACY_RECONCILIATION}" validation "${DUIT_EXIT_VALIDATION}"
+[[ ! -e "${smoke_sentinel}" ]] || \
+    recovery_fail "${DUIT_STAGE_PRIVACY_RECONCILIATION}" validation "${DUIT_EXIT_VALIDATION}"
+staging_restore_report="${staging_report_root}/${backup_id}.restore.json"
+jq --exit-status '
+  .status == "database_recovery_passed" and
+  .database_recovery_passed and
+  .privacy_reconciliation == "blocked" and
+  (.production_service_exposure | not) and
+  .exit_code == 50
+' "${staging_restore_report}" >/dev/null || \
+    recovery_fail "${DUIT_STAGE_PRIVACY_RECONCILIATION}" validation "${DUIT_EXIT_VALIDATION}"
+
+manifest_flyway_history="$(jq -r '[.database.flyway_history[] | (.version + ":" + (.checksum | tostring))] | join(",")' \
+    "${generation_directory}/${backup_id}.manifest.json")"
+target_server_version_num="$(postgres_exec "${target_postgres}" duit postgres "SHOW server_version_num;")"
+wrong_jdbc_output="${drill_root}/wrong-jdbc-target.out"
+set +e
+RECOVERY_JDBC_URL="jdbc:postgresql://${RESTORE_DRILL_JDBC_HOST}:${target_host_port}/duit_staging" \
+RECOVERY_JDBC_USER=duit \
+RECOVERY_JDBC_PASSWORD="${database_password}" \
+RECOVERY_EXPECTED_DATABASE=duit_restored \
+RECOVERY_EXPECTED_CLUSTER_FINGERPRINT="${target_fingerprint}" \
+RECOVERY_EXPECTED_SERVER_MAJOR="$((target_server_version_num / 10000))" \
+RECOVERY_EXPECTED_FLYWAY_HISTORY="${manifest_flyway_history}" \
+"${PROJECT_DIR}/gradlew" --no-daemon --quiet recoveryFlywayValidate >"${wrong_jdbc_output}" 2>&1
+wrong_jdbc_exit=$?
+set -e
+[[ "${wrong_jdbc_exit}" -ne 0 ]] || \
+    recovery_fail "${DUIT_STAGE_TARGET_VALIDATION}" validation "${DUIT_EXIT_VALIDATION}"
+grep -Fq '{"schema_version":1,"stage":"target_validation","status":"failed","category":"safety","exit_code":43}' \
+    "${wrong_jdbc_output}" || \
+    recovery_fail "${DUIT_STAGE_TARGET_VALIDATION}" validation "${DUIT_EXIT_VALIDATION}"
+rm -f -- "${wrong_jdbc_output}"
+
 [[ "${source_destroyed}" == true ]] || recovery_fail "${DUIT_STAGE_COMPLETE}" validation "${DUIT_EXIT_VALIDATION}"
 [[ "$(docker exec "${target_redis}" redis-cli dbsize)" == 0 ]] || \
     recovery_fail "${DUIT_STAGE_COMPLETE}" validation "${DUIT_EXIT_VALIDATION}"
+if find "${plaintext_staging_root}" -maxdepth 1 -type f \
+    \( -name 'duit-backup-plaintext-*.dump.partial' -o -name 'duit-restore-plaintext-*.dump.partial' \) \
+    -print -quit | grep -q .; then
+    recovery_fail "${DUIT_STAGE_COMPLETE}" validation "${DUIT_EXIT_VALIDATION}"
+fi
 
 completed_epoch="$(date -u +%s)"
 raw_report="${report_path}.raw"
@@ -294,6 +381,9 @@ jq --null-input \
       shared_data_assertions: 2,
       application_smoke: "passed",
       wrong_cluster_fingerprint_rejected: true,
+      wrong_jdbc_database_rejected: true,
+      staging_smoke_blocked_by_privacy_gate: true,
+      plaintext_staging_empty: true,
       redis_recovery: "fresh-empty-state",
       privacy_reconciliation: "synthetic-not-applicable",
       production_service_exposure: false,

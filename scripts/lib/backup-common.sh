@@ -41,7 +41,8 @@ readonly DUIT_STAGE_RETENTION=retention
 readonly DUIT_STAGE_COMPLETE=complete
 
 DUIT_RECOVERY_LOCK_OWNED=0
-DUIT_RECOVERY_LOCK_DIRECTORY=
+DUIT_RECOVERY_LOCK_FILE=
+DUIT_RECOVERY_LOCK_KEEPER_PID=
 
 recovery_event() {
     local stage="$1"
@@ -154,39 +155,193 @@ ensure_private_directory() {
     chmod 0700 -- "${path}"
     [[ -d "${path}" && ! -L "${path}" ]] || \
         recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+    [[ "$(path_owner_uid "${path}")" == "$(id -u)" ]] || \
+        recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+}
+
+path_owner_uid() {
+    local path="$1"
+    if stat -c '%u' -- "${path}" >/dev/null 2>&1; then
+        stat -c '%u' -- "${path}"
+    else
+        stat -f '%u' -- "${path}"
+    fi
+}
+
+normalized_directory() {
+    local path="$1"
+    [[ -d "${path}" && ! -L "${path}" ]] || \
+        recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+    (CDPATH='' cd -P -- "${path}" && pwd)
+}
+
+safe_remove_owned_regular() {
+    local expected_root="$1"
+    local candidate="$2"
+    local normalized_root normalized_parent
+
+    [[ "${DUIT_RECOVERY_LOCK_OWNED}" -eq 1 ]] || \
+        recovery_fail "${DUIT_STAGE_LOCK}" safety "${DUIT_EXIT_SAFETY}"
+    [[ -e "${candidate}" || -L "${candidate}" ]] || return 0
+    [[ -f "${candidate}" && ! -L "${candidate}" ]] || \
+        recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+    [[ "$(path_owner_uid "${candidate}")" == "$(id -u)" ]] || \
+        recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+    normalized_root="$(normalized_directory "${expected_root}")"
+    normalized_parent="$(normalized_directory "$(dirname -- "${candidate}")")"
+    [[ "${normalized_parent}" == "${normalized_root}" ]] || \
+        recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+    rm -f -- "${candidate}"
+}
+
+cleanup_abandoned_plaintext() {
+    local staging_root="$1"
+    local kind="$2"
+    local candidate basename
+    local -a candidates=()
+
+    [[ "${DUIT_RECOVERY_LOCK_OWNED}" -eq 1 ]] || \
+        recovery_fail "${DUIT_STAGE_LOCK}" safety "${DUIT_EXIT_SAFETY}"
+    ensure_private_directory "${staging_root}"
+    shopt -s nullglob
+    case "${kind}" in
+        backup) candidates=("${staging_root}"/duit-backup-plaintext-*.dump.partial) ;;
+        restore) candidates=("${staging_root}"/duit-restore-plaintext-*.dump.partial) ;;
+        *) recovery_fail "${DUIT_STAGE_PREFLIGHT}" configuration "${DUIT_EXIT_CONFIGURATION}" ;;
+    esac
+    shopt -u nullglob
+
+    for candidate in "${candidates[@]}"; do
+        basename="$(basename -- "${candidate}")"
+        case "${kind}" in
+            backup)
+                [[ "${basename}" =~ ^duit-backup-plaintext-duit-pg-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}[.]dump[.]partial$ ]] || \
+                    recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+                ;;
+            restore)
+                [[ "${basename}" =~ ^duit-restore-plaintext-duit-pg-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}-restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}[.]dump[.]partial$ ]] || \
+                    recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+                ;;
+        esac
+        safe_remove_owned_regular "${staging_root}" "${candidate}"
+    done
+}
+
+cleanup_legacy_plaintext() {
+    local root="$1"
+    local kind="$2"
+    local candidate basename
+    local -a candidates=()
+
+    [[ "${DUIT_RECOVERY_LOCK_OWNED}" -eq 1 ]] || \
+        recovery_fail "${DUIT_STAGE_LOCK}" safety "${DUIT_EXIT_SAFETY}"
+    ensure_private_directory "${root}"
+    shopt -s nullglob
+    case "${kind}" in
+        backup) candidates=("${root}"/.partial-duit-pg-*/duit-pg-*.dump.partial) ;;
+        restore) candidates=("${root}"/.duit-pg-*.dump.partial.*) ;;
+        *) recovery_fail "${DUIT_STAGE_PREFLIGHT}" configuration "${DUIT_EXIT_CONFIGURATION}" ;;
+    esac
+    shopt -u nullglob
+
+    for candidate in "${candidates[@]}"; do
+        basename="$(basename -- "${candidate}")"
+        case "${kind}" in
+            backup)
+                [[ "${basename}" =~ ^duit-pg-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}[.]dump[.]partial$ ]] || \
+                    recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+                [[ "$(basename -- "$(dirname -- "${candidate}")")" == ".partial-${basename%.dump.partial}" ]] || \
+                    recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+                [[ -d "$(dirname -- "${candidate}")" && ! -L "$(dirname -- "${candidate}")" ]] || \
+                    recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+                [[ "$(path_owner_uid "$(dirname -- "${candidate}")")" == "$(id -u)" ]] || \
+                    recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+                safe_remove_owned_regular "$(dirname -- "${candidate}")" "${candidate}"
+                ;;
+            restore)
+                [[ "${basename}" =~ ^[.]duit-pg-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}[.]dump[.]partial[.][0-9]+$ ]] || \
+                    recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+                safe_remove_owned_regular "${root}" "${candidate}"
+                ;;
+        esac
+    done
 }
 
 acquire_recovery_lock() {
     local lock_path="$1"
     local wait_seconds="${2:-30}"
     local started="${SECONDS}"
-    local lock_parent
+    local lock_parent lock_basename lock_keeper_pid lock_signal lock_status lock_random poll
 
     require_uint lock_wait_seconds "${wait_seconds}"
     lock_parent="$(dirname -- "${lock_path}")"
     ensure_private_directory "${lock_parent}"
+    lock_basename="$(basename -- "${lock_path}")"
+    [[ "${lock_basename}" =~ ^[a-zA-Z0-9._-]{1,128}$ ]] || \
+        recovery_fail "${DUIT_STAGE_LOCK}" safety "${DUIT_EXIT_SAFETY}"
     [[ ! -L "${lock_path}" ]] || \
         recovery_fail "${DUIT_STAGE_LOCK}" safety "${DUIT_EXIT_SAFETY}"
-
-    while ! mkdir -- "${lock_path}" 2>/dev/null; do
+    if [[ ! -e "${lock_path}" ]]; then
+        (umask 077 && : > "${lock_path}")
+    fi
+    [[ -f "${lock_path}" && ! -L "${lock_path}" ]] || \
+        recovery_fail "${DUIT_STAGE_LOCK}" safety "${DUIT_EXIT_SAFETY}"
+    [[ "$(path_owner_uid "${lock_path}")" == "$(id -u)" ]] || \
+        recovery_fail "${DUIT_STAGE_LOCK}" safety "${DUIT_EXIT_SAFETY}"
+    chmod 0600 -- "${lock_path}"
+    require_command perl
+    while true; do
+        lock_random="$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+        lock_status="${lock_parent}/.duit-lock-status-$$-${lock_random}"
+        perl -MFcntl=:flock -e '
+          my ($path, $status, $parent) = @ARGV;
+          open(my $lock, ">>", $path) or exit 2;
+          my $state = flock($lock, LOCK_EX | LOCK_NB) ? "acquired" : "busy";
+          open(my $result, ">", $status) or exit 2;
+          chmod(0600, $status);
+          print {$result} "$state\n";
+          close($result);
+          exit 1 if $state eq "busy";
+          while (getppid() == $parent) { select(undef, undef, undef, 0.1); }
+        ' "${lock_path}" "${lock_status}" "$$" &
+        lock_keeper_pid=$!
+        lock_signal=
+        for poll in {1..100}; do
+            if [[ -f "${lock_status}" && ! -L "${lock_status}" ]]; then
+                lock_signal="$(tr -d '\n' < "${lock_status}")"
+                break
+            fi
+            kill -0 "${lock_keeper_pid}" 2>/dev/null || break
+            sleep 0.01
+        done
+        if [[ -e "${lock_status}" ]]; then
+            [[ -f "${lock_status}" && ! -L "${lock_status}" \
+                && "$(path_owner_uid "${lock_status}")" == "$(id -u)" ]] || \
+                recovery_fail "${DUIT_STAGE_LOCK}" safety "${DUIT_EXIT_SAFETY}"
+            rm -f -- "${lock_status}"
+        fi
+        if [[ "${lock_signal}" == acquired ]]; then
+            DUIT_RECOVERY_LOCK_KEEPER_PID="${lock_keeper_pid}"
+            break
+        fi
+        wait "${lock_keeper_pid}" 2>/dev/null || true
         if ((SECONDS - started >= wait_seconds)); then
             recovery_fail "${DUIT_STAGE_LOCK}" busy "${DUIT_EXIT_BUSY}"
         fi
         sleep 1
     done
-
-    chmod 0700 -- "${lock_path}"
-    printf '%s\n' "$$" > "${lock_path}/owner.pid"
-    chmod 0600 -- "${lock_path}/owner.pid"
-    DUIT_RECOVERY_LOCK_DIRECTORY="${lock_path}"
+    DUIT_RECOVERY_LOCK_FILE="${lock_path}"
     DUIT_RECOVERY_LOCK_OWNED=1
 }
 
 release_recovery_lock() {
     if [[ "${DUIT_RECOVERY_LOCK_OWNED}" -eq 1 ]]; then
-        [[ -d "${DUIT_RECOVERY_LOCK_DIRECTORY}" && ! -L "${DUIT_RECOVERY_LOCK_DIRECTORY}" ]] || return 0
-        rm -f -- "${DUIT_RECOVERY_LOCK_DIRECTORY}/owner.pid"
-        rmdir -- "${DUIT_RECOVERY_LOCK_DIRECTORY}" 2>/dev/null || true
+        if [[ "${DUIT_RECOVERY_LOCK_KEEPER_PID}" =~ ^[0-9]+$ ]]; then
+            kill -TERM "${DUIT_RECOVERY_LOCK_KEEPER_PID}" 2>/dev/null || true
+            wait "${DUIT_RECOVERY_LOCK_KEEPER_PID}" 2>/dev/null || true
+        fi
+        DUIT_RECOVERY_LOCK_FILE=
+        DUIT_RECOVERY_LOCK_KEEPER_PID=
         DUIT_RECOVERY_LOCK_OWNED=0
     fi
 }
@@ -197,6 +352,44 @@ load_recovery_tool_lock() {
     require_regular_file "${lock_file}"
     # shellcheck disable=SC1090
     source "${lock_file}"
+}
+
+resolved_command_path() {
+    local command_name="$1"
+    local command_path
+    require_command "${command_name}"
+    command_path="$(command -v "${command_name}")"
+    perl -MCwd=abs_path -e '
+      my $resolved = abs_path($ARGV[0]);
+      defined($resolved) && -f $resolved or exit 1;
+      print $resolved;
+    ' "${command_path}" || \
+        recovery_fail "${DUIT_STAGE_PREFLIGHT}" safety "${DUIT_EXIT_SAFETY}"
+}
+
+verify_locked_executable() {
+    local command_name="$1"
+    local expected_sha256="$2"
+    local resolved_path
+    [[ "${expected_sha256}" =~ ^[0-9a-f]{64}$ ]] || \
+        recovery_fail "${DUIT_STAGE_PREFLIGHT}" configuration "${DUIT_EXIT_CONFIGURATION}"
+    resolved_path="$(resolved_command_path "${command_name}")"
+    [[ "$(sha256_file "${resolved_path}")" == "${expected_sha256}" ]] || \
+        recovery_fail "${DUIT_STAGE_PREFLIGHT}" authenticity "${DUIT_EXIT_AUTHENTICITY}"
+}
+
+assert_stable_database_metadata() {
+    local before_path="$1"
+    local after_path="$2"
+    local before_canonical after_canonical
+    require_regular_file "${before_path}"
+    require_regular_file "${after_path}"
+    before_canonical="$(jq --compact-output --sort-keys . "${before_path}")" || \
+        recovery_fail "${DUIT_STAGE_DUMP}" integrity "${DUIT_EXIT_INTEGRITY}"
+    after_canonical="$(jq --compact-output --sort-keys . "${after_path}")" || \
+        recovery_fail "${DUIT_STAGE_DUMP}" integrity "${DUIT_EXIT_INTEGRITY}"
+    [[ "${before_canonical}" == "${after_canonical}" ]] || \
+        recovery_fail "${DUIT_STAGE_DUMP}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
 }
 
 verify_recovery_tool_versions() {
@@ -216,6 +409,9 @@ verify_recovery_tool_versions() {
         recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
     [[ "${azcopy_version}" == "${AZCOPY_VERSION}" ]] || \
         recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
+    verify_locked_executable age "${AGE_BINARY_SHA256}"
+    verify_locked_executable jq "${JQ_BINARY_SHA256}"
+    verify_locked_executable azcopy "${AZCOPY_BINARY_SHA256}"
     openssl version | grep -Eq '^OpenSSL 3\.' || \
         recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
 }
@@ -321,7 +517,9 @@ verify_artifact_set() {
         --arg canonical_json "${CANONICAL_JSON_ALGORITHM}" \
         --arg encryption "${ARCHIVE_ENCRYPTION_ALGORITHM}" \
         --arg signature "${MANIFEST_SIGNATURE_ALGORITHM}" \
-        --arg checksum "${CHECKSUM_ALGORITHM}" '
+        --arg checksum "${CHECKSUM_ALGORITHM}" \
+        --arg age_binary_sha256 "${AGE_BINARY_SHA256}" \
+        --arg jq_binary_sha256 "${JQ_BINARY_SHA256}" '
       .schema_version == 1 and
       .backup_id == $backup_id and
       .algorithms.canonical_json == $canonical_json and
@@ -329,11 +527,18 @@ verify_artifact_set() {
       .algorithms.manifest_signature == $signature and
       .algorithms.checksum == $checksum and
       .tools.age_version == "1.3.1" and
+      .tools.age_binary_sha256 == $age_binary_sha256 and
       .tools.jq_version == "1.8.2" and
+      .tools.jq_binary_sha256 == $jq_binary_sha256 and
       (.tools.openssl_version | startswith("OpenSSL 3.")) and
       (.tools.openssl_binary_sha256 | test("^[0-9a-f]{64}$")) and
+      (.source.pg_dump_binary_sha256 | test("^[0-9a-f]{64}$")) and
+      (.source.pg_restore_binary_sha256 | test("^[0-9a-f]{64}$")) and
+      (.source.metadata_snapshot_sha256 | test("^[0-9a-f]{64}$")) and
+      .source.metadata_stability == "verified-before-and-after-pg-dump" and
       .database.flyway_required_level == 11 and
       ([.database.flyway_history[].version] == ["1","2","3","4","5","6","7","8","9","10","11"]) and
+      all(.database.flyway_history[]; .success == true) and
       (.database.required_extensions | has("pgcrypto") and has("timescaledb") and has("vector")) and
       (.archive.sha256 | test("^[0-9a-f]{64}$")) and
       (.archive.plaintext_sha256 | test("^[0-9a-f]{64}$"))
@@ -367,6 +572,14 @@ verify_artifact_set() {
       .backup_id == $backup_id and
       .status == "passed" and
       .failure_category == "none"
+    ' "${VERIFIED_REPORT_PATH}" >/dev/null || \
+        recovery_fail "${DUIT_STAGE_ARTIFACT_VERIFICATION}" integrity "${DUIT_EXIT_INTEGRITY}"
+    jq --exit-status --argjson manifest "$(cat "${VERIFIED_MANIFEST_PATH}")" '
+      .checks.metadata_stability == "passed-before-and-after-pg-dump" and
+      .runtime_tools.age_binary_sha256 == $manifest.tools.age_binary_sha256 and
+      .runtime_tools.jq_binary_sha256 == $manifest.tools.jq_binary_sha256 and
+      .runtime_tools.pg_dump_binary_sha256 == $manifest.source.pg_dump_binary_sha256 and
+      .runtime_tools.pg_restore_binary_sha256 == $manifest.source.pg_restore_binary_sha256
     ' "${VERIFIED_REPORT_PATH}" >/dev/null || \
         recovery_fail "${DUIT_STAGE_ARTIFACT_VERIFICATION}" integrity "${DUIT_EXIT_INTEGRITY}"
 

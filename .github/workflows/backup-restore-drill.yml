@@ -40,14 +40,20 @@ jobs:
             scripts/run-restore-drill.sh
             scripts/upload-postgres-backup.sh
             scripts/verify-postgres-backup.sh
+            scripts/lib/azure-upload-common.sh
             scripts/lib/backup-common.sh
+            scripts/tests/azure-upload-idempotency-test.sh
             scripts/tests/backup-tools-test.sh
+            scripts/tests/fake-azcopy.sh
             scripts/tests/restore-api-smoke.sh
+            scripts/tests/sentinel-smoke.sh
           )
           shellcheck --severity=warning "${recovery_scripts[@]}"
           bash -n "${recovery_scripts[@]}"
       - name: Run recovery-tool contract tests
-        run: ./scripts/tests/backup-tools-test.sh
+        run: |
+          ./scripts/tests/backup-tools-test.sh
+          ./scripts/tests/azure-upload-idempotency-test.sh
       - name: Validate hardened systemd units
         run: systemd-analyze verify ops/systemd/duit-postgres-backup.service ops/systemd/duit-postgres-backup.timer
 
@@ -102,6 +108,9 @@ jobs:
             .flyway_validation == "passed-v1-v11" and
             .extension_validation == "passed" and
             .application_smoke == "passed" and
+            .wrong_jdbc_database_rejected and
+            .staging_smoke_blocked_by_privacy_gate and
+            .plaintext_staging_empty and
             .redis_recovery == "fresh-empty-state" and
             (.production_service_exposure | not)
           ' "$DRILL_REPORT"

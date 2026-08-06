@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(CDPATH='' cd -- "${SCRIPT_DIR}/.." && pwd)"
@@ -29,6 +30,7 @@ RESTORE_DATABASE_EXPANSION_PERCENT="${RESTORE_DATABASE_EXPANSION_PERCENT:-150}"
 RESTORE_ARCHIVE_EXPANSION_PERCENT="${RESTORE_ARCHIVE_EXPANSION_PERCENT:-500}"
 RESTORE_SAFETY_RESERVE_BYTES="${RESTORE_SAFETY_RESERVE_BYTES:-5368709120}"
 RESTORE_REPORT_ROOT="${RESTORE_REPORT_ROOT:-${PROJECT_DIR}/build/reports/recovery}"
+RESTORE_STAGING_ROOT="${RESTORE_STAGING_ROOT:-${TMPDIR:-/tmp}/duit-recovery-restore-staging}"
 RESTORE_METRICS_FILE="${RESTORE_METRICS_FILE:-${RESTORE_REPORT_ROOT}/duit-restore.prom}"
 RESTORE_LOCK_PATH="${RESTORE_LOCK_PATH:-$(dirname -- "${generation_directory:-.}")/.recovery-operation.lock}"
 RESTORE_LOCK_WAIT_SECONDS="${RESTORE_LOCK_WAIT_SECONDS:-30}"
@@ -44,6 +46,9 @@ failure_category=none
 archive_toc=
 filtered_toc=
 container_restore_list=
+runtime_age_sha256=unknown
+runtime_jq_sha256=unknown
+runtime_pg_restore_sha256=unknown
 
 write_restore_report() {
     local status="$1"
@@ -68,6 +73,9 @@ write_restore_report() {
         --arg target_socket "${RESTORE_TARGET_SOCKET:-unknown}" \
         --arg target_port "${RESTORE_TARGET_PORT:-unknown}" \
         --arg cluster_fingerprint "${RESTORE_EXPECTED_CLUSTER_FINGERPRINT:-unknown}" \
+        --arg age_binary_sha256 "${runtime_age_sha256}" \
+        --arg jq_binary_sha256 "${runtime_jq_sha256}" \
+        --arg pg_restore_binary_sha256 "${runtime_pg_restore_sha256}" \
         --arg privacy_status "${privacy_status}" \
         --argjson duration "${duration}" \
         --argjson exposure "${exposure}" \
@@ -92,6 +100,11 @@ write_restore_report() {
             created_by_current_operation: ($created == 1)
           },
           database_recovery_passed: ($database_passed == 1),
+          runtime_tools: {
+            age_binary_sha256: $age_binary_sha256,
+            jq_binary_sha256: $jq_binary_sha256,
+            pg_restore_binary_sha256: $pg_restore_binary_sha256
+          },
           privacy_reconciliation: $privacy_status,
           production_service_exposure: $exposure
         }' > "${raw_report}"
@@ -117,7 +130,7 @@ write_restore_report() {
 cleanup() {
     local exit_code=$?
     if [[ -n "${decrypted_archive}" ]]; then
-        rm -f -- "${decrypted_archive}"
+        safe_remove_owned_regular "${RESTORE_STAGING_ROOT}" "${decrypted_archive}" || true
     fi
     [[ -z "${archive_toc}" ]] || rm -f -- "${archive_toc}"
     [[ -z "${filtered_toc}" ]] || rm -f -- "${filtered_toc}"
@@ -160,14 +173,21 @@ done
 require_uint RESTORE_EXPECTED_CLUSTER_FINGERPRINT "${RESTORE_EXPECTED_CLUSTER_FINGERPRINT}"
 require_regular_file "${RESTORE_SIGNING_PUBLIC_KEY}"
 require_owner_only_file "${RESTORE_AGE_IDENTITY_FILE}"
-require_regular_file "${RESTORE_SMOKE_COMMAND}"
+if [[ "${RESTORE_TARGET_ENVIRONMENT}" =~ ^(ci|development)$ ]]; then
+    require_regular_file "${RESTORE_SMOKE_COMMAND}"
+fi
 [[ -z "${RESTORE_ASSERTIONS_SQL}" ]] || require_regular_file "${RESTORE_ASSERTIONS_SQL}"
 grep -Eq '^AGE-SECRET-KEY-1[023456789ACDEFGHJKLMNPQRSTUVWXYZ]+$' "${RESTORE_AGE_IDENTITY_FILE}" || \
     fail_restore "${DUIT_STAGE_PREFLIGHT}" configuration "${DUIT_EXIT_CONFIGURATION}"
 require_command docker
 verify_recovery_tool_versions
+runtime_age_sha256="$(sha256_file "$(resolved_command_path age)")"
+runtime_jq_sha256="$(sha256_file "$(resolved_command_path jq)")"
 ensure_private_directory "${RESTORE_REPORT_ROOT}"
+ensure_private_directory "${RESTORE_STAGING_ROOT}"
 acquire_recovery_lock "${RESTORE_LOCK_PATH}" "${RESTORE_LOCK_WAIT_SECONDS}"
+cleanup_abandoned_plaintext "${RESTORE_STAGING_ROOT}" restore
+cleanup_legacy_plaintext "${RESTORE_REPORT_ROOT}" restore
 
 current_stage="${DUIT_STAGE_ARTIFACT_VERIFICATION}"
 failure_category=integrity
@@ -184,6 +204,11 @@ docker inspect --type container "${RESTORE_TARGET_CONTAINER}" >/dev/null 2>&1 ||
 target_container_id="$(docker inspect --format '{{.Id}}' "${RESTORE_TARGET_CONTAINER}")"
 [[ "${target_container_id}" =~ ^[0-9a-f]{64}$ ]] || \
     fail_restore "${current_stage}" safety "${DUIT_EXIT_SAFETY}"
+runtime_pg_restore_sha256="$(docker exec "${RESTORE_TARGET_CONTAINER}" sh -c 'sha256sum "$(command -v pg_restore)"' | awk '{print $1}')"
+[[ "${runtime_pg_restore_sha256}" =~ ^[0-9a-f]{64}$ ]] || \
+    fail_restore "${current_stage}" authenticity "${DUIT_EXIT_AUTHENTICITY}"
+[[ "${runtime_pg_restore_sha256}" == "$(jq -r '.source.pg_restore_binary_sha256' "${VERIFIED_MANIFEST_PATH}")" ]] || \
+    fail_restore "${current_stage}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
 actual_socket="$(postgres_exec "${RESTORE_TARGET_CONTAINER}" "${RESTORE_TARGET_USER}" postgres "SHOW unix_socket_directories;")" || \
     fail_restore "${current_stage}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
 actual_port="$(postgres_exec "${RESTORE_TARGET_CONTAINER}" "${RESTORE_TARGET_USER}" postgres "SHOW port;")" || \
@@ -252,7 +277,7 @@ else
 fi
 decrypt_required_free="$((decrypt_upper_bound + RESTORE_SAFETY_RESERVE_BYTES))"
 target_required_free="$((restored_database_upper_bound + RESTORE_SAFETY_RESERVE_BYTES))"
-require_capacity "${RESTORE_REPORT_ROOT}" "${decrypt_required_free}"
+require_capacity "${RESTORE_STAGING_ROOT}" "${decrypt_required_free}"
 target_data_directory="$(postgres_exec "${RESTORE_TARGET_CONTAINER}" "${RESTORE_TARGET_USER}" postgres "SHOW data_directory;")"
 target_free_kib="$(docker exec "${RESTORE_TARGET_CONTAINER}" df -Pk "${target_data_directory}" | awk 'NR == 2 {print $4}')"
 require_uint target_free_kib "${target_free_kib}"
@@ -261,15 +286,15 @@ require_uint target_free_kib "${target_free_kib}"
 
 current_stage="${DUIT_STAGE_DECRYPTION}"
 failure_category=integrity
-decrypted_archive="${RESTORE_REPORT_ROOT}/.${VERIFIED_BACKUP_ID}.dump.partial.$$"
+decrypted_archive="${RESTORE_STAGING_ROOT}/duit-restore-plaintext-${VERIFIED_BACKUP_ID}-${restore_operation_id}.dump.partial"
 age --decrypt --identity "${RESTORE_AGE_IDENTITY_FILE}" \
     --output "${decrypted_archive}" "${VERIFIED_ARCHIVE_PATH}" || \
     fail_restore "${current_stage}" integrity "${DUIT_EXIT_INTEGRITY}"
 chmod 0600 -- "${decrypted_archive}"
 [[ "$(sha256_file "${decrypted_archive}")" == "$(jq -r '.archive.plaintext_sha256' "${VERIFIED_MANIFEST_PATH}")" ]] || \
     fail_restore "${current_stage}" integrity "${DUIT_EXIT_INTEGRITY}"
-archive_toc="${RESTORE_REPORT_ROOT}/.${VERIFIED_BACKUP_ID}.toc.$$"
-filtered_toc="${RESTORE_REPORT_ROOT}/.${VERIFIED_BACKUP_ID}.filtered-toc.$$"
+archive_toc="${RESTORE_STAGING_ROOT}/.${VERIFIED_BACKUP_ID}.toc.$$"
+filtered_toc="${RESTORE_STAGING_ROOT}/.${VERIFIED_BACKUP_ID}.filtered-toc.$$"
 docker exec -i "${RESTORE_TARGET_CONTAINER}" pg_restore --list < "${decrypted_archive}" > "${archive_toc}" || \
     fail_restore "${DUIT_STAGE_ARCHIVE_INSPECTION}" integrity "${DUIT_EXIT_INTEGRITY}"
 [[ "$(grep -c 'fk_anomaly_transaction_scores_transaction_owner' "${archive_toc}")" == 1 ]] || \
@@ -349,11 +374,21 @@ restored_extensions="$(postgres_exec "${RESTORE_TARGET_CONTAINER}" "${RESTORE_TA
 [[ "$(jq --compact-output --sort-keys . <<<"${restored_extensions}")" == \
    "$(jq --compact-output --sort-keys '.database.required_extensions' "${VERIFIED_MANIFEST_PATH}")" ]] || \
     fail_restore "${current_stage}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
+manifest_flyway_history="$(jq -r '[.database.flyway_history[] | (.version + ":" + (.checksum | tostring))] | join(",")' "${VERIFIED_MANIFEST_PATH}")"
+container_flyway_history="$(postgres_exec "${RESTORE_TARGET_CONTAINER}" "${RESTORE_TARGET_USER}" "${RESTORE_TARGET_DATABASE}" \
+    "SELECT string_agg(version || ':' || COALESCE(checksum::text, 'null'), ',' ORDER BY installed_rank) FROM flyway_schema_history WHERE success;")" || \
+    fail_restore "${current_stage}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
+[[ "${container_flyway_history}" == "${manifest_flyway_history}" ]] || \
+    fail_restore "${current_stage}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
 [[ -n "${RESTORE_JDBC_URL}" && -n "${RESTORE_DATABASE_PASSWORD}" ]] || \
     fail_restore "${current_stage}" configuration "${DUIT_EXIT_CONFIGURATION}"
 export RECOVERY_JDBC_URL="${RESTORE_JDBC_URL}"
 export RECOVERY_JDBC_USER="${RESTORE_TARGET_USER}"
 export RECOVERY_JDBC_PASSWORD="${RESTORE_DATABASE_PASSWORD}"
+export RECOVERY_EXPECTED_DATABASE="${RESTORE_TARGET_DATABASE}"
+export RECOVERY_EXPECTED_CLUSTER_FINGERPRINT="${RESTORE_EXPECTED_CLUSTER_FINGERPRINT}"
+export RECOVERY_EXPECTED_SERVER_MAJOR="$((target_server_version_num / 10000))"
+export RECOVERY_EXPECTED_FLYWAY_HISTORY="${manifest_flyway_history}"
 "${PROJECT_DIR}/gradlew" --no-daemon --quiet recoveryFlywayValidate || \
     fail_restore "${current_stage}" validation "${DUIT_EXIT_VALIDATION}"
 
@@ -374,12 +409,6 @@ if [[ -n "${RESTORE_ASSERTIONS_SQL}" ]]; then
         fail_restore "${current_stage}" validation "${DUIT_EXIT_VALIDATION}"
 fi
 
-current_stage="${DUIT_STAGE_APPLICATION_SMOKE}"
-failure_category=validation
-export RESTORED_DATABASE_CONTAINER="${RESTORE_TARGET_CONTAINER}"
-export RESTORED_DATABASE_NAME="${RESTORE_TARGET_DATABASE}"
-"${RESTORE_SMOKE_COMMAND}" || fail_restore "${current_stage}" validation "${DUIT_EXIT_VALIDATION}"
-
 database_recovery_passed=1
 current_stage="${DUIT_STAGE_PRIVACY_RECONCILIATION}"
 if [[ "${RESTORE_TARGET_ENVIRONMENT}" =~ ^(production|staging)$ ]]; then
@@ -387,6 +416,12 @@ if [[ "${RESTORE_TARGET_ENVIRONMENT}" =~ ^(production|staging)$ ]]; then
     recovery_event "${current_stage}" blocked privacy "${DUIT_EXIT_PRIVACY_BLOCKED}" >&2
     exit "${DUIT_EXIT_PRIVACY_BLOCKED}"
 fi
+
+current_stage="${DUIT_STAGE_APPLICATION_SMOKE}"
+failure_category=validation
+export RESTORED_DATABASE_CONTAINER="${RESTORE_TARGET_CONTAINER}"
+export RESTORED_DATABASE_NAME="${RESTORE_TARGET_DATABASE}"
+"${RESTORE_SMOKE_COMMAND}" || fail_restore "${current_stage}" validation "${DUIT_EXIT_VALIDATION}"
 
 current_stage="${DUIT_STAGE_COMPLETE}"
 write_restore_report passed none false synthetic_not_applicable 0

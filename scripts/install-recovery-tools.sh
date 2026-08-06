@@ -62,6 +62,9 @@ export PATH
 verify_recovery_tool_versions
 [[ "$(shellcheck --version | awk '/^version:/ {print $2}')" == "${SHELLCHECK_VERSION}" ]] || \
     recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
+verify_locked_executable age-keygen "${AGE_KEYGEN_BINARY_SHA256}"
+verify_locked_executable age-inspect "${AGE_INSPECT_BINARY_SHA256}"
+verify_locked_executable shellcheck "${SHELLCHECK_BINARY_SHA256}"
 
 {
     for tool in age age-keygen age-inspect jq azcopy shellcheck; do

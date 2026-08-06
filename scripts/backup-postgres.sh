@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 077
 
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(CDPATH='' cd -- "${SCRIPT_DIR}/.." && pwd)"
@@ -8,6 +9,7 @@ source "${SCRIPT_DIR}/lib/backup-common.sh"
 load_recovery_tool_lock "${SCRIPT_DIR}"
 
 BACKUP_ROOT="${BACKUP_ROOT:-${PROJECT_DIR}/backups/postgres}"
+BACKUP_STAGING_ROOT="${BACKUP_STAGING_ROOT:-${TMPDIR:-/tmp}/duit-recovery-backup-staging}"
 BACKUP_LOCK_PATH="${BACKUP_LOCK_PATH:-${BACKUP_ROOT}/.recovery-operation.lock}"
 BACKUP_LOCK_WAIT_SECONDS="${BACKUP_LOCK_WAIT_SECONDS:-30}"
 BACKUP_OBJECT_PREFIX="${BACKUP_OBJECT_PREFIX:-duit-postgres}"
@@ -31,6 +33,9 @@ started_epoch="$(date -u +%s)"
 
 cleanup() {
     local exit_code=$?
+    if [[ -n "${dump_partial}" && -e "${dump_partial}" ]]; then
+        safe_remove_owned_regular "${BACKUP_STAGING_ROOT}" "${dump_partial}" || true
+    fi
     if [[ -n "${partial_directory}" && -d "${partial_directory}" && ! -L "${partial_directory}" ]]; then
         [[ "${partial_directory}" == "${BACKUP_ROOT}/.partial-duit-pg-"* ]] && \
             rm -rf -- "${partial_directory:?}"
@@ -72,7 +77,10 @@ require_command docker
 require_command od
 verify_recovery_tool_versions
 ensure_private_directory "${BACKUP_ROOT}"
+ensure_private_directory "${BACKUP_STAGING_ROOT}"
 acquire_recovery_lock "${BACKUP_LOCK_PATH}" "${BACKUP_LOCK_WAIT_SECONDS}"
+cleanup_abandoned_plaintext "${BACKUP_STAGING_ROOT}" backup
+cleanup_legacy_plaintext "${BACKUP_ROOT}" backup
 
 docker inspect --type container "${BACKUP_SOURCE_CONTAINER}" >/dev/null 2>&1 || \
     recovery_fail "${DUIT_STAGE_PREFLIGHT}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
@@ -103,42 +111,57 @@ age_key_id="$(printf '%s' "${age_recipient}" | openssl dgst -sha256 -r | awk '{p
 rm -f -- "${public_from_private}" "${expected_public_der}" "${actual_public_der}"
 trap - RETURN
 
-migration_versions="$(postgres_exec "${BACKUP_SOURCE_CONTAINER}" "${BACKUP_DATABASE_USER}" "${BACKUP_DATABASE}" \
-    "SELECT string_agg(version, ',' ORDER BY installed_rank) FROM flyway_schema_history WHERE success;")" || \
+capture_source_metadata() {
+    postgres_exec "${BACKUP_SOURCE_CONTAINER}" "${BACKUP_DATABASE_USER}" "${BACKUP_DATABASE}" \
+        "SELECT jsonb_build_object(
+          'database_size_bytes', pg_database_size(current_database()),
+          'postgres_server_version', current_setting('server_version'),
+          'postgres_server_version_num', current_setting('server_version_num'),
+          'cluster_fingerprint', (SELECT system_identifier::text FROM pg_control_system()),
+          'required_extensions', (SELECT jsonb_object_agg(extname, extversion ORDER BY extname) FROM pg_extension WHERE extname IN ('pgcrypto','timescaledb','vector')),
+          'flyway_history', (SELECT jsonb_agg(jsonb_build_object('version', version, 'checksum', checksum, 'success', success) ORDER BY installed_rank) FROM flyway_schema_history)
+        )::text;"
+}
+
+initial_metadata="$(capture_source_metadata)" || \
     recovery_fail "${DUIT_STAGE_PREFLIGHT}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
+metadata_preflight="$(jq --compact-output --sort-keys . <<<"${initial_metadata}")" || \
+    recovery_fail "${DUIT_STAGE_PREFLIGHT}" integrity "${DUIT_EXIT_INTEGRITY}"
+migration_versions="$(jq -r '[.flyway_history[] | select(.success) | .version] | join(",")' <<<"${metadata_preflight}")"
 [[ "${migration_versions}" == 1,2,3,4,5,6,7,8,9,10,11 ]] || \
     recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
-
-extensions_json="$(postgres_exec "${BACKUP_SOURCE_CONTAINER}" "${BACKUP_DATABASE_USER}" "${BACKUP_DATABASE}" \
-    "SELECT jsonb_object_agg(extname, extversion ORDER BY extname)::text FROM pg_extension WHERE extname IN ('pgcrypto','timescaledb','vector');")" || \
-    recovery_fail "${DUIT_STAGE_PREFLIGHT}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
+jq --exit-status '(.flyway_history | length == 11) and all(.flyway_history[]; .success == true)' \
+    <<<"${metadata_preflight}" >/dev/null || \
+    recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
+extensions_json="$(jq --compact-output --sort-keys '.required_extensions' <<<"${metadata_preflight}")"
 [[ "$(jq 'length' <<<"${extensions_json}")" == 3 ]] || \
     recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
 for required_extension in pgcrypto timescaledb vector; do
     jq --exit-status --arg extension "${required_extension}" 'has($extension)' <<<"${extensions_json}" >/dev/null || \
         recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
 done
-
-flyway_json="$(postgres_exec "${BACKUP_SOURCE_CONTAINER}" "${BACKUP_DATABASE_USER}" "${BACKUP_DATABASE}" \
-    "SELECT jsonb_agg(jsonb_build_object('version', version, 'checksum', checksum) ORDER BY installed_rank)::text FROM flyway_schema_history WHERE success;")" || \
-    recovery_fail "${DUIT_STAGE_PREFLIGHT}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
-database_size="$(postgres_exec "${BACKUP_SOURCE_CONTAINER}" "${BACKUP_DATABASE_USER}" "${BACKUP_DATABASE}" \
-    "SELECT pg_database_size(current_database());")" || \
-    recovery_fail "${DUIT_STAGE_PREFLIGHT}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
+flyway_json="$(jq --compact-output --sort-keys '.flyway_history' <<<"${metadata_preflight}")"
+database_size="$(jq -r '.database_size_bytes' <<<"${metadata_preflight}")"
+server_version="$(jq -r '.postgres_server_version' <<<"${metadata_preflight}")"
+server_version_num="$(jq -r '.postgres_server_version_num' <<<"${metadata_preflight}")"
+cluster_fingerprint="$(jq -r '.cluster_fingerprint' <<<"${metadata_preflight}")"
 require_uint database_size "${database_size}"
-server_version="$(postgres_exec "${BACKUP_SOURCE_CONTAINER}" "${BACKUP_DATABASE_USER}" "${BACKUP_DATABASE}" "SHOW server_version;")"
-server_version_num="$(postgres_exec "${BACKUP_SOURCE_CONTAINER}" "${BACKUP_DATABASE_USER}" "${BACKUP_DATABASE}" "SHOW server_version_num;")"
-cluster_fingerprint="$(postgres_exec "${BACKUP_SOURCE_CONTAINER}" "${BACKUP_DATABASE_USER}" "${BACKUP_DATABASE}" \
-    "SELECT system_identifier::text FROM pg_control_system();")" || \
-    recovery_fail "${DUIT_STAGE_PREFLIGHT}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
 require_uint cluster_fingerprint "${cluster_fingerprint}"
 pg_dump_version="$(docker exec "${BACKUP_SOURCE_CONTAINER}" pg_dump --version | sed 's/^pg_dump (PostgreSQL) //')"
+pg_dump_binary_sha256="$(docker exec "${BACKUP_SOURCE_CONTAINER}" sh -c 'sha256sum "$(command -v pg_dump)"' | awk '{print $1}')"
+pg_restore_binary_sha256="$(docker exec "${BACKUP_SOURCE_CONTAINER}" sh -c 'sha256sum "$(command -v pg_restore)"' | awk '{print $1}')"
+[[ "${pg_dump_binary_sha256}" =~ ^[0-9a-f]{64}$ && "${pg_restore_binary_sha256}" =~ ^[0-9a-f]{64}$ ]] || \
+    recovery_fail "${DUIT_STAGE_PREFLIGHT}" authenticity "${DUIT_EXIT_AUTHENTICITY}"
 openssl_version="$(openssl version)"
-openssl_binary_sha256="$(sha256_file "$(command -v openssl)")"
+openssl_binary_sha256="$(sha256_file "$(resolved_command_path openssl)")"
+age_binary_sha256="$(sha256_file "$(resolved_command_path age)")"
+jq_binary_sha256="$(sha256_file "$(resolved_command_path jq)")"
 
 dump_upper_bound="$(ceil_percent "${database_size}" "${BACKUP_DUMP_BOUND_PERCENT}")"
 encrypted_upper_bound="$(age_encrypted_upper_bound "${dump_upper_bound}")"
-backup_required_free="$((dump_upper_bound + encrypted_upper_bound + BACKUP_SAFETY_RESERVE_BYTES))"
+staging_required_free="$((dump_upper_bound + BACKUP_SAFETY_RESERVE_BYTES))"
+backup_required_free="$((encrypted_upper_bound + BACKUP_SAFETY_RESERVE_BYTES))"
+require_capacity "${BACKUP_STAGING_ROOT}" "${staging_required_free}"
 require_capacity "${BACKUP_ROOT}" "${backup_required_free}"
 
 timestamp="$(date -u +'%Y%m%dT%H%M%SZ')"
@@ -157,7 +180,7 @@ manifest_name="${backup_id}.manifest.json"
 signature_name="${backup_id}.manifest.ed25519"
 verification_name="${backup_id}.verification.json"
 marker_name="${backup_id}.complete.json"
-dump_partial="${partial_directory}/${backup_id}.dump.partial"
+dump_partial="${BACKUP_STAGING_ROOT}/duit-backup-plaintext-${backup_id}.dump.partial"
 archive_path="${partial_directory}/${archive_name}"
 manifest_path="${partial_directory}/${manifest_name}"
 signature_path="${partial_directory}/${signature_name}"
@@ -165,6 +188,18 @@ verification_path="${partial_directory}/${verification_name}"
 marker_path="${partial_directory}/${marker_name}"
 
 recovery_event "${DUIT_STAGE_DUMP}" started none 0
+metadata_before_path="${partial_directory}/metadata.before.json"
+metadata_after_path="${partial_directory}/metadata.after.json"
+capture_source_metadata | jq --compact-output --sort-keys . > "${metadata_before_path}" || \
+    recovery_fail "${DUIT_STAGE_DUMP}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
+database_size="$(jq -r '.database_size_bytes' "${metadata_before_path}")"
+require_uint database_size "${database_size}"
+dump_upper_bound="$(ceil_percent "${database_size}" "${BACKUP_DUMP_BOUND_PERCENT}")"
+encrypted_upper_bound="$(age_encrypted_upper_bound "${dump_upper_bound}")"
+staging_required_free="$((dump_upper_bound + BACKUP_SAFETY_RESERVE_BYTES))"
+backup_required_free="$((encrypted_upper_bound + BACKUP_SAFETY_RESERVE_BYTES))"
+require_capacity "${BACKUP_STAGING_ROOT}" "${staging_required_free}"
+require_capacity "${BACKUP_ROOT}" "${backup_required_free}"
 docker exec "${BACKUP_SOURCE_CONTAINER}" pg_dump \
     --username="${BACKUP_DATABASE_USER}" \
     --dbname="${BACKUP_DATABASE}" \
@@ -172,6 +207,17 @@ docker exec "${BACKUP_SOURCE_CONTAINER}" pg_dump \
     --format=custom \
     --compress="${BACKUP_COMPRESSION}" > "${dump_partial}" || \
     recovery_fail "${DUIT_STAGE_DUMP}" backup "${DUIT_EXIT_BACKUP}"
+capture_source_metadata | jq --compact-output --sort-keys . > "${metadata_after_path}" || \
+    recovery_fail "${DUIT_STAGE_DUMP}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
+assert_stable_database_metadata "${metadata_before_path}" "${metadata_after_path}"
+metadata_snapshot_sha256="$(sha256_file "${metadata_before_path}")"
+extensions_json="$(jq --compact-output --sort-keys '.required_extensions' "${metadata_before_path}")"
+flyway_json="$(jq --compact-output --sort-keys '.flyway_history' "${metadata_before_path}")"
+database_size="$(jq -r '.database_size_bytes' "${metadata_before_path}")"
+server_version="$(jq -r '.postgres_server_version' "${metadata_before_path}")"
+server_version_num="$(jq -r '.postgres_server_version_num' "${metadata_before_path}")"
+cluster_fingerprint="$(jq -r '.cluster_fingerprint' "${metadata_before_path}")"
+rm -f -- "${metadata_after_path}"
 [[ -s "${dump_partial}" ]] || recovery_fail "${DUIT_STAGE_DUMP}" backup "${DUIT_EXIT_BACKUP}"
 chmod 0600 -- "${dump_partial}"
 plaintext_size="$(file_size_bytes "${dump_partial}")"
@@ -208,11 +254,16 @@ jq --null-input \
     --arg server_version "${server_version}" \
     --arg server_version_num "${server_version_num}" \
     --arg pg_dump_version "${pg_dump_version}" \
+    --arg pg_dump_binary_sha256 "${pg_dump_binary_sha256}" \
+    --arg pg_restore_binary_sha256 "${pg_restore_binary_sha256}" \
     --arg age_version "${AGE_VERSION}" \
+    --arg age_binary_sha256 "${age_binary_sha256}" \
     --arg jq_version "${JQ_VERSION}" \
+    --arg jq_binary_sha256 "${jq_binary_sha256}" \
     --arg openssl_version "${openssl_version}" \
     --arg openssl_binary_sha256 "${openssl_binary_sha256}" \
     --arg cluster_fingerprint "${cluster_fingerprint}" \
+    --arg metadata_snapshot_sha256 "${metadata_snapshot_sha256}" \
     --arg archive_name "${archive_name}" \
     --arg archive_sha256 "${archive_sha256}" \
     --arg plaintext_sha256 "${plaintext_sha256}" \
@@ -223,6 +274,7 @@ jq --null-input \
     --argjson archive_size "${archive_size}" \
     --argjson dump_upper_bound "${dump_upper_bound}" \
     --argjson encrypted_upper_bound "${encrypted_upper_bound}" \
+    --argjson staging_required_free "${staging_required_free}" \
     --argjson reserve "${BACKUP_SAFETY_RESERVE_BYTES}" \
     --argjson required_free "${backup_required_free}" \
     '{
@@ -238,7 +290,9 @@ jq --null-input \
       key_ids: {age_recipient: $age_key_id, manifest_signing: $signing_key_id},
       tools: {
         age_version: $age_version,
+        age_binary_sha256: $age_binary_sha256,
         jq_version: $jq_version,
+        jq_binary_sha256: $jq_binary_sha256,
         openssl_version: $openssl_version,
         openssl_binary_sha256: $openssl_binary_sha256
       },
@@ -248,8 +302,12 @@ jq --null-input \
         postgres_server_version: $server_version,
         postgres_server_version_num: $server_version_num,
         pg_dump_version: $pg_dump_version,
+        pg_dump_binary_sha256: $pg_dump_binary_sha256,
+        pg_restore_binary_sha256: $pg_restore_binary_sha256,
         cluster_fingerprint: $cluster_fingerprint,
-        database_size_bytes: $database_size
+        database_size_bytes: $database_size,
+        metadata_snapshot_sha256: $metadata_snapshot_sha256,
+        metadata_stability: "verified-before-and-after-pg-dump"
       },
       database: {
         format: "pg_dump-custom-v1",
@@ -268,6 +326,7 @@ jq --null-input \
       capacity_model: {
         dump_upper_bound_bytes: $dump_upper_bound,
         encrypted_upper_bound_bytes: $encrypted_upper_bound,
+        staging_required_free_bytes: $staging_required_free,
         read_back_bytes: $archive_size,
         safety_reserve_bytes: $reserve,
         backup_required_free_bytes: $required_free,
@@ -312,6 +371,10 @@ raw_verification="${partial_directory}/verification.raw.json"
 jq --null-input \
     --arg backup_id "${backup_id}" \
     --arg verified_at "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" \
+    --arg age_binary_sha256 "${age_binary_sha256}" \
+    --arg jq_binary_sha256 "${jq_binary_sha256}" \
+    --arg pg_dump_binary_sha256 "${pg_dump_binary_sha256}" \
+    --arg pg_restore_binary_sha256 "${pg_restore_binary_sha256}" \
     --argjson duration "${duration_seconds}" \
     '{
       schema_version: 1,
@@ -325,7 +388,14 @@ jq --null-input \
         manifest_canonical_json: "passed",
         manifest_signature: "passed",
         extension_inventory: "passed",
-        flyway_v1_v11: "passed"
+        flyway_v1_v11: "passed",
+        metadata_stability: "passed-before-and-after-pg-dump"
+      },
+      runtime_tools: {
+        age_binary_sha256: $age_binary_sha256,
+        jq_binary_sha256: $jq_binary_sha256,
+        pg_dump_binary_sha256: $pg_dump_binary_sha256,
+        pg_restore_binary_sha256: $pg_restore_binary_sha256
       },
       full_restore: "not-performed-by-backup-command",
       failure_category: "none"
@@ -363,8 +433,9 @@ jq --null-input \
 canonicalize_json "${raw_marker}" "${marker_path}"
 rm -f -- "${raw_marker}"
 
-rm -f -- "${dump_partial}"
+safe_remove_owned_regular "${BACKUP_STAGING_ROOT}" "${dump_partial}"
 dump_partial=
+rm -f -- "${metadata_before_path}"
 chmod 0600 -- "${partial_directory}"/*
 mv -- "${partial_directory}" "${generation_directory}"
 partial_directory=
