@@ -237,6 +237,17 @@ jobs:
           mkdir -p build/reports/security
           docker image inspect duit-api:supply-chain --format '{{.Id}}' > build/reports/security/container-image-digest.txt
           docker image inspect duit-ocr:supply-chain --format '{{.Id}}' > build/reports/security/ocr-container-image-digest.txt
+      - name: Release completed smoke and BuildKit disk before Trivy databases
+        run: |
+          docker rm --force \
+            duit-smoke-api \
+            duit-smoke-ocr \
+            duit-smoke-postgres \
+            duit-smoke-redis
+          docker network rm duit-supply-chain-smoke
+          docker buildx prune --all --force
+          docker container prune --force
+          docker system df
       - name: Scan final runtime image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

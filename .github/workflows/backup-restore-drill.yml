@@ -1,0 +1,111 @@
+name: Backup Restore Drill
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "41 2 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-restore-drill-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recovery-tool-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install checksummed recovery tools
+        run: |
+          ./scripts/install-recovery-tools.sh build/recovery-tools
+          echo "$PWD/build/recovery-tools/bin" >> "$GITHUB_PATH"
+      - name: Verify action and recovery-tool pins
+        run: |
+          ./scripts/verify-action-pins.sh
+          test -s build/recovery-tools/installed-binary-sha256.txt
+      - name: Validate shell recovery tools
+        run: |
+          find scripts -type f -name '*.sh' -print0 \
+            | sort -z \
+            | xargs -0 shellcheck --severity=warning
+          bash -n scripts/*.sh scripts/lib/*.sh scripts/tests/*.sh
+      - name: Run recovery-tool contract tests
+        run: ./scripts/tests/backup-tools-test.sh
+      - name: Validate hardened systemd units
+        run: systemd-analyze verify ops/systemd/duit-postgres-backup.service ops/systemd/duit-postgres-backup.timer
+
+  synthetic-destroy-and-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+      - name: Set up Java 21
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          java-version: "21"
+          distribution: temurin
+          cache: gradle
+      - name: Install checksummed recovery tools
+        run: |
+          ./scripts/install-recovery-tools.sh build/recovery-tools
+          echo "$PWD/build/recovery-tools/bin" >> "$GITHUB_PATH"
+      - name: Verify locked dependencies
+        run: |
+          ./gradlew resolveAndLockAll --write-locks
+          git diff --exit-code -- gradle.lockfile
+      - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+      - name: Build restore-drill API image
+        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: duit-api:restore-drill
+          cache-from: type=gha,scope=restore-drill
+          cache-to: type=gha,mode=max,scope=restore-drill
+      - name: Free build cache while retaining the loaded drill image
+        run: |
+          docker buildx prune --all --force
+          docker system df
+      - name: Run synthetic V1-V11 destructive restore drill
+        env:
+          RESTORE_DRILL_RUN_ID: gha-${{ github.run_id }}-${{ github.run_attempt }}
+          RESTORE_DRILL_API_IMAGE: duit-api:restore-drill
+          RESTORE_DRILL_KEEP_ARTIFACTS: "false"
+        run: ./scripts/run-restore-drill.sh
+      - name: Verify machine-readable drill evidence
+        env:
+          DRILL_REPORT: build/reports/recovery/drill/gha-${{ github.run_id }}-${{ github.run_attempt }}/restore-drill-report.json
+        run: |
+          jq --exit-status '
+            .status == "passed" and
+            .data_classification == "synthetic-only" and
+            .source_database_destroyed_before_restore and
+            .flyway_validation == "passed-v1-v11" and
+            .extension_validation == "passed" and
+            .application_smoke == "passed" and
+            .redis_recovery == "fresh-empty-state" and
+            (.production_service_exposure | not)
+          ' "$DRILL_REPORT"
+      - name: Upload non-sensitive synthetic recovery evidence
+        if: always() && hashFiles('build/reports/recovery/drill/**/*.json') != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-api-synthetic-restore-evidence-${{ github.sha }}
+          path: |
+            build/reports/recovery/drill/**/restore-drill-report.json
+            build/reports/recovery/drill/**/*.restore.json
+            build/reports/recovery/drill/**/artifacts/**/*.manifest.json
+            build/reports/recovery/drill/**/artifacts/**/*.verification.json
+            build/reports/recovery/drill/**/artifacts/**/*.complete.json
+            build/reports/recovery/drill/**/*.prom
+          if-no-files-found: warn
+          retention-days: 14
