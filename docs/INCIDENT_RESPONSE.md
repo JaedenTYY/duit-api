@@ -28,12 +28,12 @@ text and Gmail content out of incident channels.
 | Backup corruption | SHA-256, signature, read-back, restore drills | Integrity exit 20/corruption metric | Quarantine; use earlier verified copy | All independent hashes/signature/list/restore pass | Multiple copies may share latent fault |
 | Backup theft | age X25519; storage RBAC/immutability | Azure access logs/alerts | Revoke storage access; rotate impacted keys; investigate | Access review and key-rotation record | Metadata/timing leakage; decryption-key compromise |
 | Backup credential compromise | Managed identity; no SAS/key in repo | Entra/Blob logs | Disable identity, issue new RBAC, inspect objects | New identity tested, object inventory reconciled | Existing copied encrypted objects |
-| Partial upload | Marker-last and overwrite false | Missing marker/read-back failure | Exact cleanup; retry full generation | Four read-backs then marker read-back | Markerless storage cost until cleanup |
+| Partial upload | Marker-last, overwrite false, read-before/write/read-after | Missing marker/read-back failure | Reuse matching objects; never delete conflicts | Four object hashes then marker hash independently pass | Markerless matching-object storage cost |
 | Storage outage | Bounded retry; retain local verified minimum | Upload alert and backup-age metric | Preserve local copy, retry when storage returns | Successful later read-back | Same-VM local copy shares VM failure domain |
 | Disk exhaustion | Explicit preflight formulas and alerts | Capacity exit 13 | Add approved capacity or prune only verified old generations | Preflight/report and newest copies preserved | Sudden growth beyond estimate |
-| Interrupted backup | Atomic partial directory and lock | No generation marker; backup failure metric | Clean exact partial; rerun | New verified generation | Temporary disk consumption |
+| Interrupted backup | Crash-safe kernel lock; private staging; atomic generation | No generation marker; backup failure metric | Next lock owner removes only exact owner-matched plaintext; rerun | SIGKILL contract and new verified generation | Markerless encrypted temporary disk consumption |
 | Interrupted restore | New/empty target and exit-on-error | Restore exit 42/report | Drop operation-created target; create a fresh target | New operation ID and complete report | Explicit-empty target requires manual quarantine |
-| Restore to wrong environment | Socket/port/container/cluster/env/name/phrase checks | Safety exit 12 | Stop; resolve intended target out of band | Exact fingerprint and operation-created proof | Operator can still approve wrong fingerprint |
+| Restore to wrong environment | Container checks plus independent JDBC database/cluster/server binding | Safety/target-validation failure | Stop; resolve intended target out of band | Container and JDBC return the exact expected identity | Operator can still approve wrong fingerprint |
 | Old app on new schema | Compatibility gate and immutable images | Startup/smoke failure | Prefer roll-forward; refuse incompatible rollback | Schema/image compatibility record | Undocumented behavioral incompatibility |
 | New app on old schema | Restore before Flyway validate; migration-disabled smoke | Flyway validation failure | Select correct V1–V11 backup/image | Restored history/checksums pass before startup | Future migration policy needs reassessment |
 | Deleted-account resurrection | Exposure hold and privacy blocker | Reconciliation status is blocked | Do not expose; future external deletion ledger required | Signed high-water reconciliation evidence (not currently possible) | Explicit current architectural blocker |
@@ -57,11 +57,14 @@ text and Gmail content out of incident channels.
    environment and exact target name. Do not target the active production DB.
 5. Run the restore state machine. If it fails, preserve canonical reports and
    discard an operation-created partial database. Never weaken a failed check.
+   A persistent lock file is normal: kernel ownership, not file presence,
+   determines busy state. Never delete it to clear a dead operation.
 6. Start fresh Redis, rotate JWT and refresh keys, and restore configuration and
    secrets from the approved external system. Validate Gmail encryption-key
    compatibility before enabling Gmail work.
-7. Validate API/OCR image health and frontend/API compatibility. Roll forward
-   unless a proven V1–V11-compatible rollback is safer.
+7. Validate database, extensions, Flyway history/checksums and integrity first.
+   Production/staging must record the privacy block and exit 50 before any API
+   smoke or startup command. Validate images only in an isolated approved path.
 8. Keep public exposure false. The current external deletion ledger does not
    exist, so an older production restore remains privacy-blocked. Escalate to
    the product owner/security/legal reviewers; do not override with a local

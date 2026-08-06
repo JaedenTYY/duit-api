@@ -423,6 +423,11 @@ retention, isolated restore state machine, Redis/session invalidation and
 privacy exposure gate. Follow [`INCIDENT_RESPONSE.md`](INCIDENT_RESPONSE.md)
 during an incident.
 
+Set `BACKUP_STAGING_ROOT=/run/duit-backup/plaintext-staging` for the hardened
+timer. Its persistent regular lock file is not stale state; kernel ownership
+automatically releases after process or host failure. Upload retries reuse
+identical objects, reject conflicts and perform no remote rollback deletion.
+
 Azure Blob Storage, managed identity/RBAC, immutability, soft delete,
 lifecycle policy, alert routing, key custody and systemd template installation
 remain manual infrastructure prerequisites. A local backup on this VM is not

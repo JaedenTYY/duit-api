@@ -59,8 +59,10 @@ continuous WAL/PITR capability.
 
 `scripts/recovery-tools.lock` is the source of truth for Linux amd64 tools:
 age 1.3.1, jq 1.8.2, AzCopy 10.31.0, and ShellCheck 0.11.0, each with an
-immutable release URL and lowercase SHA-256. `scripts/install-recovery-tools.sh`
-rejects any mismatch and records installed executable hashes. PostgreSQL tools
+immutable release URL, archive SHA-256, and expected installed executable
+SHA-256. `scripts/install-recovery-tools.sh` rejects either mismatch. Runtime
+operations re-hash resolved executables and record applicable hashes.
+PostgreSQL tools
 come from the digest-pinned TimescaleDB image. GitHub Actions and container
 images are SHA/digest pinned and checked by `scripts/verify-action-pins.sh`.
 The host OS, Docker, Bash, core utilities, Java and OpenSSL remain part of the
@@ -99,6 +101,18 @@ written under an exact `.partial-<id>` directory and atomically renamed only
 after dump list inspection, encryption, manifest signing, and verification.
 Failures clean only that validated partial generation.
 
+Plaintext is written only to owner-only `BACKUP_STAGING_ROOT`, preferably
+`/run/duit-backup/plaintext-staging` on tmpfs, with an exact Duit name. After
+obtaining the global lock, the next operation normalizes the root and removes
+only exact regular files owned by its runtime UID. Symlinks, path escapes,
+unexpected names/types and ownership mismatches fail closed. No configured root
+is recursively emptied.
+
+The bounded lock is a kernel `flock` held by a dedicated keeper process. The
+keeper observes its parent and releases automatically after SIGKILL, OOM,
+service death, power loss or reboot. The persistent lock file carries no busy
+state; live contention still returns fixed exit 11.
+
 The manifest records schema version, UTC time, PostgreSQL server and pg_dump
 versions, application version/commit, source environment identifier, cluster
 system identifier, database size, exact extension versions (`pgcrypto`,
@@ -122,8 +136,9 @@ corresponding write:
 - `dump_bound = ceil(pg_database_size * BACKUP_DUMP_BOUND_PERCENT / 100)`
   (default 120%).
 - `age_bound = dump_bound + ceil(dump_bound / 65536) * 32 + 1 MiB`.
-- `backup_free_required = dump_bound + age_bound + backup_reserve`
-  (default reserve 5 GiB). Both plaintext and encrypted files coexist briefly.
+- `backup_staging_free_required = dump_bound + backup_reserve`.
+- `backup_root_free_required = age_bound + backup_reserve` (default reserve
+  5 GiB). Plaintext and encrypted data are kept in separate configured roots.
 - `upload_readback_free_required = largest_uploaded_object + readback_reserve`
   (default reserve 1 GiB). Read-back is sequential and each verified object is
   removed before the next.
@@ -144,13 +159,16 @@ code 13/category `capacity`.
 2. Configure `/etc/duit/backup.env` from `.env.production.example`; never add
    the age identity/private key.
 3. `scripts/backup-postgres.sh` acquires the bounded generation-wide lock,
-   verifies V1–V11 and all extensions, preflights space, dumps once, validates
-   `pg_restore --list`, encrypts, signs, reports and atomically publishes.
+   verifies V1–V11 and all extensions, preflights space, and captures the full
+   Flyway/checksum, extension, server and cluster metadata in one statement
+   immediately before and after `pg_dump`. Any drift rejects the generation.
+   It then validates `pg_restore --list`, encrypts, signs and publishes.
 4. `scripts/upload-postgres-backup.sh --latest` authenticates only through
    AzCopy managed identity, uploads the four authoritative objects, downloads
    and hashes each, then uploads and reads back the marker last. Retry count is
-   bounded. On failure it attempts exact-object cleanup; if cleanup is denied,
-   markerless objects remain incomplete and are never restorable.
+   bounded. Matching objects are reused, conflicts fail without mutation, and
+   ambiguous client failures are resolved by read-back. No remote object is
+   deleted; failed runs may leave only matching markerless objects for retry.
 5. `scripts/prune-backups.sh` takes the same lock, independently verifies every
    candidate, preserves the newest minimum and daily/weekly/monthly sets, never
    follows a symlink, never touches `.partial-*`, and deletes only five exact
@@ -185,20 +203,23 @@ The state machine is:
 4. Prove the database does not exist and create it in this operation, recording
    an operation-specific database comment; or require the stronger exact-empty
    confirmation and prove an existing target has zero user objects.
-5. Preflight host decryption and target database capacity.
-6. Decrypt using the separately supplied age identity, verify the plaintext
-   SHA-256, and inspect `pg_restore --list` again.
+5. Preflight private staging and target database capacity.
+6. Reclaim only exact abandoned owner-matched plaintext after locking, decrypt
+   in `RESTORE_STAGING_ROOT` (preferably tmpfs), verify its SHA-256, and inspect
+   `pg_restore --list` again.
 7. Create exact extensions, enter `timescaledb_pre_restore()`, restore with
    `--exit-on-error --no-owner --no-privileges`, and complete
    `timescaledb_post_restore()`.
-8. Validate installed extension versions and invoke the repository Flyway API
-   validate-only runner. Restoration happens before Flyway validation. No
-   application starts and no migration can run before the restored schema
-   history/checksums pass.
-9. Validate constraints, the transactions hypertable, optional synthetic
-   assertions, and a version-controlled smoke command. CI starts the API with
-   `SPRING_FLYWAY_ENABLED=false` only after validation.
-10. Write the canonical restore report and delete the plaintext archive.
+8. Compare target-container Flyway versions/checksums with the signed manifest.
+   Pass the exact database, cluster identifier, server major and history to the
+   JDBC validator, which independently re-queries them before
+   `Flyway.validateWithResult()`.
+9. Validate constraints, the transactions hypertable and optional assertions.
+   Production/staging then write `database_recovery_passed` with privacy
+   blocked/exposure false and exit 50 before any smoke command.
+10. Only CI/development may run the version-controlled smoke command. CI uses
+    `SPRING_FLYWAY_ENABLED=false` after validation.
+11. Write the canonical report and remove the exact owner-matched plaintext.
 
 An archive/missing object/checksum failure is `integrity`; a signature/key
 failure is `authenticity`; unsupported PostgreSQL/extension/Flyway state is
