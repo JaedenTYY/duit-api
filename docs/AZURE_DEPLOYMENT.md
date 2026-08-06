@@ -379,8 +379,8 @@ Use the safe deployment script for normal updates:
 ```bash
 cd ~/duit-api
 git fetch origin
-git switch deploy-azure-production
-git pull --ff-only origin deploy-azure-production
+git switch main
+git pull --ff-only origin main
 ./scripts/deploy-production.sh
 ```
 
@@ -415,33 +415,18 @@ docker compose --env-file .env.production -f docker-compose.prod.yml \
 
 ## 10. Backups and restore
 
-Create a timestamped, compressed custom-format dump outside the database
-container:
+Do not run ad hoc `pg_restore --clean` against the live database. Follow
+[`BACKUP_AND_DISASTER_RECOVERY.md`](BACKUP_AND_DISASTER_RECOVERY.md) for the
+checksummed tool installation, age X25519 encryption, Ed25519 manifest
+signature, Azure managed-identity upload/read-back, marker-last protocol,
+retention, isolated restore state machine, Redis/session invalidation and
+privacy exposure gate. Follow [`INCIDENT_RESPONSE.md`](INCIDENT_RESPONSE.md)
+during an incident.
 
-```bash
-cd ~/duit-api
-BACKUP_DIR=~/duit-backups ./scripts/backup-postgres.sh
-ls -lh ~/duit-backups
-```
-
-The script never deletes older backups. Copy backups to encrypted off-VM
-storage and define a reviewed retention process; a backup stored only on the
-same 30 GiB disk is not disaster recovery.
-
-Before a restore, take a fresh backup. A restore is destructive and must match
-the application/migration version. Stop API writes, then restore:
-
-```bash
-docker compose --env-file .env.production -f docker-compose.prod.yml stop api
-docker compose --env-file .env.production -f docker-compose.prod.yml exec -T postgres \
-  sh -c 'exec pg_restore --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --clean --if-exists --no-owner' \
-  < ~/duit-backups/duit-YYYYMMDDTHHMMSSZ.dump
-docker compose --env-file .env.production -f docker-compose.prod.yml up -d api
-curl --fail http://127.0.0.1:8080/actuator/health
-```
-
-Review `pg_restore` output. Do not ignore extension, schema, or ownership
-errors.
+Azure Blob Storage, managed identity/RBAC, immutability, soft delete,
+lifecycle policy, alert routing, key custody and systemd template installation
+remain manual infrastructure prerequisites. A local backup on this VM is not
+off-site and does not satisfy disaster recovery.
 
 ## 11. Rollback
 
@@ -461,13 +446,14 @@ git switch --detach PREVIOUS_COMMIT_SHA
 Return to the deployment branch later:
 
 ```bash
-git switch deploy-azure-production
+git switch main
 ```
 
-Flyway migrations are forward-only. If the newer release ran an incompatible
-database migration, rolling back only the image is insufficient: restore the
-pre-deployment database dump together with the matching application commit.
-Never edit Flyway history manually.
+Flyway migrations are forward-only. Refuse an image rollback that is not
+compatible with the installed schema or current secret/configuration versions.
+Never edit Flyway history or use a database restore as an implicit schema
+rollback. Item 8 leaves the committed schema at V1–V11; see the recovery
+runbook for the full rollback decision gate.
 
 ## 12. Disk, memory, and log maintenance
 

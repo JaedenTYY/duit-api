@@ -320,7 +320,18 @@ Run the backend CI gate locally:
 ./gradlew clean test
 ./gradlew redisIntegrationTest
 ./gradlew databaseIntegrationTest
+./scripts/install-recovery-tools.sh build/recovery-tools
+PATH="$PWD/build/recovery-tools/bin:$PATH" ./scripts/tests/backup-tools-test.sh
 ```
+
+The synthetic destroy-and-restore drill is implemented by
+`scripts/run-restore-drill.sh` and the pinned
+`.github/workflows/backup-restore-drill.yml` workflow. Production backup,
+Azure managed-identity upload, retention, restore safety, Redis invalidation,
+privacy reconciliation and incident controls are documented in
+[`docs/BACKUP_AND_DISASTER_RECOVERY.md`](docs/BACKUP_AND_DISASTER_RECOVERY.md)
+and [`docs/INCIDENT_RESPONSE.md`](docs/INCIDENT_RESPONSE.md). RPO/RTO values in
+that runbook are targets until a timed production-like drill proves them.
 
 For API contract changes, also start the app and inspect:
 
@@ -341,6 +352,7 @@ flowchart LR
     Push["push / pull_request"] --> Tests["unit / Redis / PostgreSQL jobs"]
     Push --> Supply["SBOM + dependency + filesystem + container scans"]
     Push --> CodeQL["CodeQL Java/Kotlin"]
+    Push --> Recovery["synthetic backup / destroy / restore drill"]
 ```
 
 Keeping `./gradlew clean test` green locally is the best predictor that the
