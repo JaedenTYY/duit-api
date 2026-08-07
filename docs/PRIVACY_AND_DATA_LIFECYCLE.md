@@ -237,6 +237,23 @@ legacy V1–V11 values remain personal data and are included in export/deletion.
 | Rate/quota/lease Redis data | Policy-derived bounded TTL; leases also expire after their configured duration |
 | PostgreSQL backups | Operator-defined external retention; not synchronously changed by account deletion |
 
+### Disaster-recovery deletion blocker
+
+An older PostgreSQL backup can contain an account deleted after the snapshot.
+The current Redis deletion marker is TTL-bound and shares the deployed VM
+failure domain; it is not a durable deletion-reconciliation ledger. Item 8
+therefore permits database recovery evidence to pass while leaving privacy
+reconciliation `blocked` and production service exposure `false`.
+
+No external deletion ledger is implemented. A correct future ledger requires
+a different failure domain, HMAC-derived identifiers under a separately
+recoverable key, authenticated/idempotent records, deletion waiting for ledger
+durability, failure-closed behavior, restricted retention/access and a proven
+reconciliation high-water mark. Until that separately reviewed architecture
+exists, operators must not claim deletion-aware restoration or expose an old
+restored production database. See
+[`BACKUP_AND_DISASTER_RECOVERY.md`](BACKUP_AND_DISASTER_RECOVERY.md).
+
 ## Operational runbook
 
 1. Keep `PRIVACY_EXPORT_ROOT` dedicated to Duit, non-symlinked, non-public, and
@@ -265,6 +282,8 @@ legacy V1–V11 values remain personal data and are included in export/deletion.
   an explicit timeout rely on lower-level client/network defaults; this is an
   operational hardening gap, not a hidden guarantee.
 - There is no user-facing device/family management history.
+- There is no disaster-safe external deletion reconciliation source; an older
+  restored production database remains blocked from user exposure.
 - Guest participant data is controlled by the bill owner. Bill expiry restricts
   guest access without erasing owner history; a guest has no standalone Duit
   account deletion endpoint.

@@ -34,3 +34,14 @@ Origin/Referer validation, and fail-closed Redis abuse controls. See
 [`docs/PRIVACY_AND_DATA_LIFECYCLE.md`](docs/PRIVACY_AND_DATA_LIFECYCLE.md) for
 the verified deletion graph, session invalidation model, and residual backup,
 provider, and catastrophic-Redis-loss limitations.
+
+Backup archives, manifests, signatures, completion indexes, restore reports,
+age identities and signing keys are security-sensitive. Never attach them to a
+public report, even when the archive is encrypted. Report only the fixed
+failure stage/category, affected application commit, backup ID when approved
+for the private channel, and non-sensitive timing. Treat signing-key or backup
+producer-host compromise as capable of forging new signed backups; storage
+signatures do not protect against full producer compromise. The recovery trust,
+key-custody and privacy-exposure boundaries are in
+[`docs/BACKUP_AND_DISASTER_RECOVERY.md`](docs/BACKUP_AND_DISASTER_RECOVERY.md)
+and [`docs/INCIDENT_RESPONSE.md`](docs/INCIDENT_RESPONSE.md).

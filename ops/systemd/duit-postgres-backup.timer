@@ -1,0 +1,13 @@
+[Unit]
+Description=Daily Duit verified PostgreSQL backup
+Documentation=file:/opt/duit-api/docs/BACKUP_AND_DISASTER_RECOVERY.md
+
+[Timer]
+OnCalendar=*-*-* 02:17:00 Asia/Kuala_Lumpur
+RandomizedDelaySec=20m
+Persistent=true
+AccuracySec=1m
+Unit=duit-postgres-backup.service
+
+[Install]
+WantedBy=timers.target

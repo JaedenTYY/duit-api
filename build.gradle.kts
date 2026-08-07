@@ -137,6 +137,14 @@ tasks.register<Test>("databaseIntegrationTest") {
     shouldRunAfter(tasks.named("test"))
 }
 
+tasks.register<JavaExec>("recoveryFlywayValidate") {
+    group = "verification"
+    description = "Validates a restored database without running migrations"
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.duit.recovery.RecoveryFlywayValidatorKt")
+}
+
 tasks.register<JavaExec>("evaluateHst") {
     group = "verification"
     description = "Runs the deterministic Streaming Half-Space Trees engineering evaluation"
