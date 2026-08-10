@@ -271,6 +271,18 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_TX_001, "Invalid transaction data")
 
+    @ExceptionHandler(com.duit.financial.FinancialValidationException::class)
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    fun handleFinancialValidation(
+        ex: com.duit.financial.FinancialValidationException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_VALIDATION_001,
+        "Financial validation failed",
+        mapOf(ex.field to ex.reason)
+    )
+
     @ExceptionHandler(com.duit.receipt.ReceiptProcessingException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
     fun handleReceiptProcessing(

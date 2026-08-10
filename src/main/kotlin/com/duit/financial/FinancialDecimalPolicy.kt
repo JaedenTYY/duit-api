@@ -1,0 +1,191 @@
+package com.duit.financial
+
+import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.core.JsonToken
+import com.fasterxml.jackson.databind.DeserializationContext
+import com.fasterxml.jackson.databind.JsonDeserializer
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+enum class SupportedCurrency(val displayScale: Int) {
+    MYR(2),
+    SGD(2),
+    IDR(0),
+    USD(2),
+    THB(2);
+
+    companion object {
+        fun parse(raw: String, field: String = "currency"): SupportedCurrency {
+            val normalized = raw.trim().uppercase()
+            return entries.firstOrNull { it.name == normalized }
+                ?: throw FinancialValidationException(field, "Unsupported currency")
+        }
+    }
+}
+
+data class ValidatedConversion(
+    val amount: BigDecimal,
+    val currency: SupportedCurrency,
+    val fxRate: BigDecimal,
+    val amountMyr: BigDecimal
+)
+
+enum class FinancialTrend { UP, DOWN, STABLE, NEW }
+
+data class PercentageChange(
+    val percentage: BigDecimal?,
+    val trend: FinancialTrend
+)
+
+class FinancialValidationException(
+    val field: String,
+    val reason: String
+) : RuntimeException("$field: $reason")
+
+class StrictDecimalStringDeserializer : JsonDeserializer<String>() {
+    override fun deserialize(parser: JsonParser, context: DeserializationContext): String {
+        if (parser.currentToken != JsonToken.VALUE_STRING) {
+            return context.handleUnexpectedToken(
+                String::class.java,
+                parser
+            ) as String
+        }
+        return parser.text
+    }
+}
+
+object FinancialDecimalPolicy {
+    const val AMOUNT_SCALE = 4
+    const val FX_RATE_SCALE = 6
+    const val PERCENTAGE_SCALE = 1
+    val ROUNDING_MODE: RoundingMode = RoundingMode.HALF_UP
+    val MAX_AMOUNT: BigDecimal = BigDecimal("99999999.9999")
+    val MAX_FX_RATE: BigDecimal = BigDecimal("9999.999999")
+    val MYR_RATE: BigDecimal = BigDecimal("1.000000")
+
+    private val decimalSyntax = Regex("^[0-9]+(?:\\.[0-9]+)?$")
+
+    fun parseAmount(raw: String, field: String = "amount"): BigDecimal =
+        parseDecimal(raw, field, AMOUNT_SCALE, MAX_AMOUNT, positive = true)
+            .setScale(AMOUNT_SCALE, RoundingMode.UNNECESSARY)
+
+    fun validateAmount(value: BigDecimal, field: String = "amount"): BigDecimal =
+        validateDecimal(value, field, AMOUNT_SCALE, MAX_AMOUNT, positive = true)
+            .setScale(AMOUNT_SCALE, RoundingMode.UNNECESSARY)
+
+    fun validateNonNegativeAmount(value: BigDecimal, field: String): BigDecimal =
+        validateDecimal(value, field, AMOUNT_SCALE, MAX_AMOUNT, positive = false)
+            .setScale(AMOUNT_SCALE, RoundingMode.UNNECESSARY)
+
+    fun validateQuantity(value: BigDecimal, field: String = "quantity"): BigDecimal =
+        validateDecimal(value, field, AMOUNT_SCALE, MAX_AMOUNT, positive = true)
+            .setScale(AMOUNT_SCALE, RoundingMode.UNNECESSARY)
+
+    fun parseFxRate(raw: String, field: String = "fxRate"): BigDecimal =
+        parseDecimal(raw, field, FX_RATE_SCALE, MAX_FX_RATE, positive = true)
+            .setScale(FX_RATE_SCALE, RoundingMode.UNNECESSARY)
+
+    fun validateFxRate(value: BigDecimal, field: String = "fxRate"): BigDecimal =
+        validateDecimal(value, field, FX_RATE_SCALE, MAX_FX_RATE, positive = true)
+            .setScale(FX_RATE_SCALE, RoundingMode.UNNECESSARY)
+
+    fun conversion(amountRaw: String, currencyRaw: String, fxRateRaw: String?): ValidatedConversion {
+        val amount = parseAmount(amountRaw)
+        val currency = SupportedCurrency.parse(currencyRaw)
+        val rate = rateFor(currency, fxRateRaw)
+        return conversion(amount, currency, rate)
+    }
+
+    fun conversion(amount: BigDecimal, currency: SupportedCurrency, fxRate: BigDecimal): ValidatedConversion {
+        val normalizedAmount = validateAmount(amount)
+        val normalizedRate = validateFxRate(fxRate)
+        if (currency == SupportedCurrency.MYR && normalizedRate.compareTo(MYR_RATE) != 0) {
+            throw FinancialValidationException("fxRate", "MYR exchange rate must be 1.000000")
+        }
+        return ValidatedConversion(
+            amount = normalizedAmount,
+            currency = currency,
+            fxRate = normalizedRate,
+            amountMyr = normalizedAmount.multiply(normalizedRate).setScale(AMOUNT_SCALE, ROUNDING_MODE)
+        )
+    }
+
+    fun rateFor(currency: SupportedCurrency, fxRateRaw: String?): BigDecimal {
+        if (currency == SupportedCurrency.MYR) {
+            if (fxRateRaw == null) return MYR_RATE
+            val supplied = parseFxRate(fxRateRaw)
+            if (supplied.compareTo(MYR_RATE) != 0) {
+                throw FinancialValidationException("fxRate", "MYR exchange rate must be 1.000000")
+            }
+            return MYR_RATE
+        }
+        return fxRateRaw?.let(::parseFxRate)
+            ?: throw FinancialValidationException("fxRate", "Exchange rate is required for non-MYR currencies")
+    }
+
+    fun percentageChange(current: BigDecimal, previous: BigDecimal): PercentageChange {
+        if (current.signum() < 0 || previous.signum() < 0) {
+            return PercentageChange(null, FinancialTrend.STABLE)
+        }
+        if (previous.signum() == 0) {
+            return if (current.signum() == 0) {
+                PercentageChange(BigDecimal("0.0"), FinancialTrend.STABLE)
+            } else {
+                PercentageChange(null, FinancialTrend.NEW)
+            }
+        }
+        val percentage = current.subtract(previous)
+            .multiply(BigDecimal("100"))
+            .divide(previous, PERCENTAGE_SCALE, ROUNDING_MODE)
+        val trend = when {
+            percentage > BigDecimal("5.0") -> FinancialTrend.UP
+            percentage < BigDecimal("-5.0") -> FinancialTrend.DOWN
+            else -> FinancialTrend.STABLE
+        }
+        return PercentageChange(percentage, trend)
+    }
+
+    fun percentageOf(part: BigDecimal, whole: BigDecimal): BigDecimal =
+        if (part.signum() < 0 || whole.signum() <= 0) {
+            BigDecimal("0.0")
+        } else {
+            part.multiply(BigDecimal("100")).divide(whole, PERCENTAGE_SCALE, ROUNDING_MODE)
+        }
+
+    private fun parseDecimal(
+        raw: String,
+        field: String,
+        maximumScale: Int,
+        maximum: BigDecimal,
+        positive: Boolean
+    ): BigDecimal {
+        val normalized = raw.trim()
+        if (normalized.isEmpty()) throw FinancialValidationException(field, "Value is required")
+        if (!decimalSyntax.matches(normalized)) {
+            throw FinancialValidationException(field, "Use plain decimal notation without signs or separators")
+        }
+        return validateDecimal(BigDecimal(normalized), field, maximumScale, maximum, positive)
+    }
+
+    private fun validateDecimal(
+        value: BigDecimal,
+        field: String,
+        maximumScale: Int,
+        maximum: BigDecimal,
+        positive: Boolean
+    ): BigDecimal {
+        if (value.scale() > maximumScale) {
+            throw FinancialValidationException(field, "Maximum scale is $maximumScale decimal places")
+        }
+        if (positive && value.signum() <= 0) {
+            throw FinancialValidationException(field, "Value must be greater than zero")
+        }
+        if (!positive && value.signum() < 0) {
+            throw FinancialValidationException(field, "Value must not be negative")
+        }
+        if (value > maximum) {
+            throw FinancialValidationException(field, "Value exceeds the supported maximum")
+        }
+        return value
+    }
+}
