@@ -11,6 +11,7 @@ import com.duit.receipt.ReceiptExtractionResponse
 import com.duit.receipt.ReceiptService
 import com.duit.receipt.ReceiptUpload
 import com.duit.receipt.SidecarOcrProvider
+import com.duit.receipt.toResponse
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.mockk.coEvery
 import io.mockk.coJustRun
@@ -308,7 +309,7 @@ class BillSplitServiceTest {
             total = BigDecimal("110.00"),
             paymentMethod = "card",
             confidence = "high"
-        ),
+        ).toResponse(),
         rawOcrText = "receipt text",
         confidence = "high"
     )

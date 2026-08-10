@@ -1,7 +1,10 @@
 package com.duit.transaction
 
 import com.duit.category.CategoryRepository
-import com.duit.category.toResponse
+import com.duit.financial.FinancialDecimalPolicy
+import com.duit.financial.FinancialValidationException
+import com.duit.financial.ReportingPeriodPolicy
+import com.duit.financial.SupportedCurrency
 import com.duit.anomaly.AnomalyDetectionService
 import com.duit.merchant.MerchantService
 import com.duit.merchant.MerchantRepository
@@ -10,34 +13,29 @@ import com.duit.merchant.UserMerchantCategoryPreferenceService
 import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import com.duit.merchant.SemanticCallMode
 import com.duit.merchant.userFacingMessage
-import kotlinx.coroutines.reactor.awaitSingleOrNull
+import kotlinx.coroutines.reactor.awaitSingle
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import java.math.BigDecimal
-import java.math.RoundingMode
 import java.time.Instant
-import java.time.YearMonth
-import java.time.ZoneOffset
 import java.util.UUID
 import com.duit.privacy.DeletionGuard
 
 @Service
 class TransactionService(
     private val transactionRepository: TransactionRepository,
+    private val transactionSummaryRepository: TransactionSummaryRepository,
     private val categoryRepository: CategoryRepository,
     private val merchantService: MerchantService,
     private val merchantRepository: MerchantRepository,
     private val categoryResolutionService: MerchantCategoryResolutionService,
     private val preferenceService: UserMerchantCategoryPreferenceService,
     private val anomalyDetectionService: AnomalyDetectionService,
-    private val deletionGuard: DeletionGuard
+    private val deletionGuard: DeletionGuard,
+    private val reportingPeriodPolicy: ReportingPeriodPolicy
 ) {
-    private val moneyScale = 4
-    private val rateScale = 6
-    private val roundingMode = RoundingMode.HALF_UP
-
     suspend fun getTransactions(
         userId: UUID,
         limit: Int,
@@ -75,14 +73,7 @@ class TransactionService(
     @Transactional
     suspend fun createTransaction(userId: UUID, request: CreateTransactionRequest): TransactionResponse {
         deletionGuard.ensureActiveSuspend(userId)
-        val fxRate = when {
-            request.currency == "MYR" -> BigDecimal.ONE.setScale(rateScale, roundingMode)
-            request.fxRate != null -> request.fxRate.setScale(rateScale, roundingMode)
-            else -> throw InvalidTransactionException("Exchange rate (fxRate) is required for non-MYR currencies")
-        }
-
-        val amount = request.amount.setScale(moneyScale, roundingMode)
-        val amountMyr = amount.multiply(fxRate).setScale(moneyScale, roundingMode)
+        val conversion = FinancialDecimalPolicy.conversion(request.amount, request.currency, request.fxRate)
 
         request.categoryId?.let { preferenceService.requireCategory(it) }
         val merchantLookup = request.merchantName?.let {
@@ -114,10 +105,10 @@ class TransactionService(
 
         val transaction = Transaction(
             userId = userId,
-            amount = amount,
-            currency = request.currency,
-            amountMyr = amountMyr,
-            fxRate = fxRate,
+            amount = conversion.amount,
+            currency = conversion.currency.name,
+            amountMyr = conversion.amountMyr,
+            fxRate = conversion.fxRate,
             merchantId = merchantId,
             categoryId = finalCategoryId,
             description = request.description,
@@ -170,13 +161,13 @@ class TransactionService(
         val finalCategoryId = categoryId ?: categorisation?.categoryId?.takeIf {
             categorisation.isAutomaticCategory()
         }
-        val normalizedAmount = amount.setScale(moneyScale, roundingMode)
+        val normalizedAmount = FinancialDecimalPolicy.validateAmount(amount)
         val transaction = Transaction(
             userId = userId,
             amount = normalizedAmount,
             currency = "MYR",
             amountMyr = normalizedAmount,
-            fxRate = BigDecimal.ONE.setScale(rateScale, roundingMode),
+            fxRate = FinancialDecimalPolicy.MYR_RATE,
             merchantId = merchantId,
             categoryId = finalCategoryId,
             description = description,
@@ -205,24 +196,35 @@ class TransactionService(
         val existing = transactionRepository.findByIdAndUserId(transactionId, userId)
             ?: throw TransactionNotFoundException("Transaction not found or access denied")
 
-        val newAmount = request.amount ?: existing.amount
-        val newCurrency = request.currency ?: existing.currency
-        val newFxRate = if (newCurrency == "MYR") {
-            BigDecimal.ONE.setScale(rateScale, roundingMode)
+        val changesFinancialValue = request.amount != null || request.currency != null || request.fxRate != null
+        val conversion = if (changesFinancialValue) {
+            val amount = request.amount?.let(FinancialDecimalPolicy::parseAmount)
+                ?: FinancialDecimalPolicy.validateAmount(existing.amount)
+            val currency = request.currency?.let(SupportedCurrency::parse)
+                ?: SupportedCurrency.parse(existing.currency)
+            val currencyChanged = currency.name != existing.currency
+            val rate = when {
+                currency == SupportedCurrency.MYR -> FinancialDecimalPolicy.rateFor(currency, request.fxRate)
+                currencyChanged && request.fxRate == null -> throw FinancialValidationException(
+                    "fxRate",
+                    "A new exchange rate is required when changing currency"
+                )
+                request.fxRate != null -> FinancialDecimalPolicy.parseFxRate(request.fxRate)
+                else -> FinancialDecimalPolicy.validateFxRate(existing.fxRate)
+            }
+            FinancialDecimalPolicy.conversion(amount, currency, rate)
         } else {
-            request.fxRate ?: existing.fxRate
+            null
         }
-        
-        val amountMyr = newAmount.multiply(newFxRate).setScale(moneyScale, roundingMode)
 
         request.categoryId?.let { preferenceService.requireCategory(it) }
         val newCategoryId = request.categoryId ?: existing.categoryId
 
         val updated = existing.copy(
-            amount = newAmount.setScale(moneyScale, roundingMode),
-            currency = newCurrency,
-            amountMyr = amountMyr,
-            fxRate = newFxRate.setScale(rateScale, roundingMode),
+            amount = conversion?.amount ?: existing.amount,
+            currency = conversion?.currency?.name ?: existing.currency,
+            amountMyr = conversion?.amountMyr ?: existing.amountMyr,
+            fxRate = conversion?.fxRate ?: existing.fxRate,
             categoryId = newCategoryId,
             description = request.description ?: existing.description,
             occurredAt = request.occurredAt ?: existing.occurredAt
@@ -251,12 +253,9 @@ class TransactionService(
     }
 
     suspend fun getMonthlySummary(userId: UUID, year: Int, month: Int): MonthlySummaryResponse {
-        val yearMonth = YearMonth.of(year, month)
-        val from = yearMonth.atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC)
-        val to = yearMonth.plusMonths(1).atDay(1).atStartOfDay().toInstant(ZoneOffset.UTC)
-
-        val transactions = transactionRepository.findByUserIdInRange(userId, from, to).toList()
-        if (transactions.isEmpty()) {
+        val period = reportingPeriodPolicy.month(year, month)
+        val total = transactionSummaryRepository.total(userId, period.from, period.to).awaitSingle()
+        if (total.transactionCount == 0L) {
             return MonthlySummaryResponse(
                 totalSpend = "0.0000",
                 transactionCount = 0,
@@ -264,32 +263,28 @@ class TransactionService(
             )
         }
 
-        val totalSpend = transactions.sumOf { it.amountMyr }.setScale(moneyScale, roundingMode)
-        val categories = categoryRepository.findAll().toList().associateBy { it.id }
-
-        val byCategory = transactions.groupBy { it.categoryId }
-            .map { (catId, txs) ->
-                val category = categories[catId]
-                val catTotal = txs.sumOf { it.amountMyr }.setScale(moneyScale, roundingMode)
-                val percentage = if (totalSpend > BigDecimal.ZERO) {
-                    catTotal.divide(totalSpend, 4, roundingMode).multiply(BigDecimal("100")).toDouble()
-                } else 0.0
-
+        val totalSpend = total.total.setScale(FinancialDecimalPolicy.AMOUNT_SCALE, FinancialDecimalPolicy.ROUNDING_MODE)
+        val byCategory = transactionSummaryRepository.categoryTotals(userId, period.from, period.to)
+            .map { aggregate ->
                 CategorySummary(
-                    categoryId = catId,
-                    categoryName = category?.name ?: "Other",
-                    categoryIcon = category?.icon,
-                    categoryColor = category?.color,
-                    total = catTotal.toPlainString(),
-                    count = txs.size,
-                    percentage = percentage
+                    categoryId = aggregate.categoryId,
+                    categoryName = aggregate.categoryName,
+                    categoryIcon = aggregate.categoryIcon,
+                    categoryColor = aggregate.categoryColor,
+                    total = aggregate.total.setScale(
+                        FinancialDecimalPolicy.AMOUNT_SCALE,
+                        FinancialDecimalPolicy.ROUNDING_MODE
+                    ).toPlainString(),
+                    count = aggregate.transactionCount.toInt(),
+                    percentage = FinancialDecimalPolicy.percentageOf(aggregate.total, totalSpend).toPlainString()
                 )
             }
-            .sortedByDescending { it.total.toBigDecimal() }
+            .collectList()
+            .awaitSingle()
 
         return MonthlySummaryResponse(
             totalSpend = totalSpend.toPlainString(),
-            transactionCount = transactions.size,
+            transactionCount = total.transactionCount.toInt(),
             byCategory = byCategory
         )
     }

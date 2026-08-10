@@ -114,7 +114,11 @@ class ClaudeAiExtractionProvider(
         if (payload.totalAmount == null) fieldsNeedingReview += "total_amount"
 
         val lineItems = payload.items.map { item ->
-            val quantity = item.quantity?.takeIf { it > 0 } ?: 1
+            val quantity = when {
+                item.quantity == null -> 1.also { fieldsNeedingReview += "items" }
+                item.quantity <= 0 -> throw ReceiptProcessingException("Claude extraction returned an invalid item quantity")
+                else -> item.quantity
+            }
             val linePrice = item.price ?: BigDecimal.ZERO.also { fieldsNeedingReview += "items" }
             val unitPrice = linePrice.divide(BigDecimal(quantity), 4, RoundingMode.HALF_UP)
             LineItem(

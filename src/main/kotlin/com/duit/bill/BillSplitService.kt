@@ -1,6 +1,5 @@
 package com.duit.bill
 
-import com.duit.receipt.ExtractedReceiptData
 import com.duit.receipt.ReceiptService
 import com.duit.receipt.ReceiptUpload
 import kotlinx.coroutines.flow.toList
@@ -45,8 +44,8 @@ class BillSplitService(
         }
 
         val items = receipt.lineItems.map { lineItem ->
-            val quantity = lineItem.qty.money()
-            val unitPrice = lineItem.unitPrice.money()
+            val quantity = lineItem.qty.toBigDecimal().money()
+            val unitPrice = lineItem.unitPrice.toBigDecimal().money()
             val lineTotal = quantity.multiply(unitPrice).money()
             if (lineItem.name.isBlank()) {
                 throw BillValidationException("Receipt item name must not be blank")
@@ -58,10 +57,10 @@ class BillSplitService(
         }
 
         val itemSubtotal = items.sumOf { it.lineTotal }.money()
-        val subtotal = receipt.subtotal?.money() ?: itemSubtotal
-        val taxAmount = receipt.tax?.money() ?: BigDecimal.ZERO.money()
-        val serviceCharge = receipt.serviceCharge?.money() ?: BigDecimal.ZERO.money()
-        val totalAmount = receipt.total.money()
+        val subtotal = receipt.subtotal?.toBigDecimal()?.money() ?: itemSubtotal
+        val taxAmount = receipt.tax?.toBigDecimal()?.money() ?: BigDecimal.ZERO.money()
+        val serviceCharge = receipt.serviceCharge?.toBigDecimal()?.money() ?: BigDecimal.ZERO.money()
+        val totalAmount = receipt.total.toBigDecimal().money()
         if (subtotal <= BigDecimal.ZERO) {
             throw BillValidationException("Bill subtotal must be greater than zero")
         }

@@ -23,6 +23,7 @@ import java.util.UUID
 
 class TransactionMerchantPreferenceTest {
     private val transactionRepository = mockk<TransactionRepository>()
+    private val transactionSummaryRepository = mockk<TransactionSummaryRepository>()
     private val categoryRepository = mockk<CategoryRepository>()
     private val merchantService = mockk<MerchantService>()
     private val merchantRepository = mockk<MerchantRepository>()
@@ -31,13 +32,15 @@ class TransactionMerchantPreferenceTest {
     private val anomalyDetectionService = mockk<AnomalyDetectionService>()
     private val service = TransactionService(
         transactionRepository,
+        transactionSummaryRepository,
         categoryRepository,
         merchantService,
         merchantRepository,
         resolutionService,
         preferenceService,
         anomalyDetectionService,
-        mockk(relaxed = true)
+        mockk(relaxed = true),
+        com.duit.financial.ReportingPeriodPolicy()
     )
 
     @Test
@@ -65,7 +68,7 @@ class TransactionMerchantPreferenceTest {
         val response = service.createTransaction(
             userId,
             CreateTransactionRequest(
-                amount = BigDecimal("20.00"),
+                amount = "20.00",
                 currency = "MYR",
                 categoryId = explicitCategoryId,
                 description = null,
@@ -102,7 +105,7 @@ class TransactionMerchantPreferenceTest {
         service.createTransaction(
             userId,
             CreateTransactionRequest(
-                amount = BigDecimal("20.00"),
+                amount = "20.00",
                 currency = "MYR",
                 categoryId = null,
                 description = null,

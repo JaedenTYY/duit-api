@@ -13,6 +13,7 @@ import com.duit.ratelimit.RateLimitCoordinator
 import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
 import com.duit.ratelimit.RateLimitSubjectTypes
+import jakarta.validation.Valid
 
 @RestController
 @RequestMapping("/receipt")
@@ -47,7 +48,7 @@ class ReceiptController(
     @PostMapping("/confirm")
     suspend fun confirmExtraction(
         @AuthenticationPrincipal userId: UUID,
-        @RequestBody request: ConfirmExtractionRequest,
+        @Valid @RequestBody request: ConfirmExtractionRequest,
         exchange: ServerWebExchange
     ): ApiResponse<TransactionResponse> =
         receiptService.confirmExtraction(userId, request).toApiResponse(exchange)

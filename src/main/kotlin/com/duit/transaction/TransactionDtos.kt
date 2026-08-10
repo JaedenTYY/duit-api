@@ -1,19 +1,27 @@
 package com.duit.transaction
 
-import jakarta.validation.constraints.*
-import java.math.BigDecimal
+import com.duit.financial.StrictDecimalStringDeserializer
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.util.UUID
+import io.swagger.v3.oas.annotations.media.Schema
 
 // ── Request DTOs ────────────────────────────────────────────────────────────
 
 data class CreateTransactionRequest(
-    @field:NotNull(message = "Amount is required")
-    @field:DecimalMin("0.0001", message = "Amount must be positive")
-    val amount: BigDecimal,
+    @field:NotBlank(message = "Amount is required")
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @field:Schema(
+        description = "Positive plain decimal string. Surrounding whitespace is normalized; maximum scale 4 and maximum 99999999.9999.",
+        example = "12.3400"
+    )
+    val amount: String,
 
     @field:NotBlank(message = "Currency is required")
-    @field:Pattern(regexp = "^(MYR|SGD|IDR|USD|THB)$", message = "Unsupported currency")
+    @field:Schema(allowableValues = ["MYR", "SGD", "IDR", "USD", "THB"])
     val currency: String,
 
     val categoryId: UUID?,
@@ -24,7 +32,12 @@ data class CreateTransactionRequest(
     @field:NotNull(message = "Occurred date is required")
     val occurredAt: Instant,
 
-    val fxRate: BigDecimal?,
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @field:Schema(
+        description = "Positive plain decimal string in MYR per source-currency unit; maximum scale 6 and maximum 9999.999999.",
+        example = "3.456789"
+    )
+    val fxRate: String?,
 
     @field:Size(max = 255, message = "Merchant name is too long")
     val merchantName: String?,
@@ -33,10 +46,11 @@ data class CreateTransactionRequest(
 )
 
 data class UpdateTransactionRequest(
-    @field:DecimalMin("0.0001", message = "Amount must be positive")
-    val amount: BigDecimal? = null,
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @field:Schema(description = "Positive plain decimal string with maximum scale 4.", example = "12.3400")
+    val amount: String? = null,
 
-    @field:Pattern(regexp = "^(MYR|SGD|IDR|USD|THB)$", message = "Unsupported currency")
+    @field:Schema(allowableValues = ["MYR", "SGD", "IDR", "USD", "THB"])
     val currency: String? = null,
 
     val categoryId: UUID? = null,
@@ -46,7 +60,9 @@ data class UpdateTransactionRequest(
 
     val occurredAt: Instant? = null,
 
-    val fxRate: BigDecimal? = null,
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @field:Schema(description = "Positive plain decimal string with maximum scale 6.", example = "3.456789")
+    val fxRate: String? = null,
 
     val rememberMerchantCategory: Boolean = false
 )
@@ -98,5 +114,5 @@ data class CategorySummary(
     val categoryColor: String?,
     val total: String,
     val count: Int,
-    val percentage: Double
+    val percentage: String
 )
