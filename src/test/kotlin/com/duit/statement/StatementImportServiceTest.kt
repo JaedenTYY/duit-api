@@ -8,6 +8,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertEquals
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import reactor.test.StepVerifier
@@ -76,6 +77,37 @@ class StatementImportServiceTest {
                 selected.occurredAt,
                 false,
                 UserMerchantCategoryPreferenceSource.STATEMENT_REVIEW
+            )
+        }
+    }
+
+    @Test
+    fun `credit selection fails atomically before any transaction is created`() {
+        val userId = UUID.randomUUID()
+        val uploadId = UUID.randomUUID()
+        val debit = row(uploadId, "Cafe")
+        val credit = row(uploadId, "Employer").copy(direction = StatementDirection.credit)
+        every { repository.findUploadForUpdate(userId, uploadId) } returns Mono.just(upload(userId, uploadId))
+        every { repository.findRows(uploadId, lock = true) } returns Flux.just(debit, credit)
+
+        StepVerifier.create(
+            service.confirm(
+                userId,
+                uploadId,
+                ConfirmStatementRequest(
+                    listOf(ConfirmStatementRow(debit.id), ConfirmStatementRow(credit.id))
+                )
+            )
+        )
+            .expectErrorSatisfies { error ->
+                assertEquals(StatementValidationException::class.java, error.javaClass)
+                assertEquals("Statement credits are not supported for expense import", error.message)
+            }
+            .verify()
+
+        coVerify(exactly = 0) {
+            transactionService.createImportedTransaction(
+                any(), any(), any(), any(), any(), any(), any(), any()
             )
         }
     }

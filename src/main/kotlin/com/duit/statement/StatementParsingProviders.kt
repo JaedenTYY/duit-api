@@ -13,6 +13,9 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
+import com.duit.financial.FinancialDecimalPolicy
+import com.duit.financial.FinancialValidationException
+import com.duit.financial.SupportedCurrency
 
 interface StatementParsingProvider {
     val name: String
@@ -68,11 +71,9 @@ abstract class JsonAiStatementParsingProvider(
             } catch (error: Exception) {
                 throw StatementValidationException("AI statement row ${index + 1} has an invalid date")
             }
-            val amount = row.amount?.takeIf { it > BigDecimal.ZERO }
-                ?: throw StatementValidationException("AI statement row ${index + 1} has an invalid amount")
-            if (amount > BigDecimal("99999999.9999")) {
-                throw StatementValidationException("AI statement row ${index + 1} exceeds the supported amount")
-            }
+            val amount = row.amount ?: throw StatementValidationException(
+                "AI statement row ${index + 1} has an invalid amount"
+            )
             val direction = try {
                 StatementDirection.valueOf(row.direction?.trim()?.lowercase().orEmpty())
             } catch (error: IllegalArgumentException) {
@@ -80,15 +81,21 @@ abstract class JsonAiStatementParsingProvider(
             }
             val description = required(row.description, "description", index, 500)
             val merchant = required(row.merchantName, "merchantName", index, 255)
-            val currency = row.currency?.trim()?.uppercase().orEmpty()
-            if (currency !in SUPPORTED_CURRENCIES) {
+            val normalizedAmount = try {
+                FinancialDecimalPolicy.validateAmount(amount)
+            } catch (error: FinancialValidationException) {
+                throw StatementValidationException("AI statement row ${index + 1} has an invalid amount")
+            }
+            val currency = try {
+                SupportedCurrency.parse(row.currency.orEmpty()).name
+            } catch (error: FinancialValidationException) {
                 throw StatementValidationException("AI statement row ${index + 1} has an unsupported currency")
             }
             StatementDraftRow(
                 occurredAt = date.atTime(LocalTime.NOON).atZone(STATEMENT_ZONE).toInstant(),
                 description = description,
                 merchantName = merchant,
-                amount = amount.setScale(4, java.math.RoundingMode.HALF_UP),
+                amount = normalizedAmount,
                 currency = currency,
                 direction = direction
             )
@@ -125,7 +132,6 @@ abstract class JsonAiStatementParsingProvider(
 
     companion object {
         private val STATEMENT_ZONE = ZoneId.of("Asia/Kuala_Lumpur")
-        private val SUPPORTED_CURRENCIES = setOf("MYR", "SGD", "IDR", "USD", "THB")
     }
 }
 

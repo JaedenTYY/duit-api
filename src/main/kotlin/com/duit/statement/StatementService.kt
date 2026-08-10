@@ -197,15 +197,21 @@ class StatementImportService(
                             selection to row
                         }
 
+                        selectedRows.forEach { (_, row) ->
+                            if (row.direction != StatementDirection.debit) {
+                                throw StatementValidationException(
+                                    "Statement credits are not supported for expense import"
+                                )
+                            }
+                            if (row.currency != "MYR") {
+                                throw StatementValidationException(
+                                    "Only MYR rows can be imported until statement FX rates are available"
+                                )
+                            }
+                        }
+
                         Flux.fromIterable(selectedRows)
                             .concatMap { (selection, row) ->
-                                if (row.currency != "MYR") {
-                                    return@concatMap Mono.error<UUID>(
-                                        StatementValidationException(
-                                            "Only MYR rows can be imported until statement FX rates are available"
-                                        )
-                                    )
-                                }
                                 val categoryId = selection.categoryId
                                     ?: row.suggestedCategoryId.takeIf {
                                         row.categorisationConfidence == "HIGH"

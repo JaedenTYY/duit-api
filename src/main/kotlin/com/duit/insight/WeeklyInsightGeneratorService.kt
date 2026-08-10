@@ -1,12 +1,10 @@
 package com.duit.insight
 
-import org.springframework.beans.factory.annotation.Value
+import com.duit.financial.ReportingPeriodPolicy
 import org.springframework.stereotype.Service
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.time.Clock
-import java.time.LocalDate
-import java.time.ZoneId
 import java.util.Optional
 import java.util.UUID
 
@@ -17,10 +15,8 @@ class WeeklyInsightGeneratorService(
     private val narrativeService: InsightNarrativeService,
     private val contentFactory: WeeklyInsightContentFactory,
     private val clock: Clock,
-    @Value("\${app.insights.zone-id:Asia/Kuala_Lumpur}") zoneId: String
+    private val reportingPeriodPolicy: ReportingPeriodPolicy
 ) {
-    private val insightZone = ZoneId.of(zoneId)
-
     fun generate(userId: UUID): Mono<Insight> =
         aggregate(userId)
             .flatMap { snapshot ->
@@ -43,23 +39,18 @@ class WeeklyInsightGeneratorService(
     fun list(userId: UUID): Flux<Insight> = insightRepository.findByUserId(userId)
 
     internal fun aggregate(userId: UUID): Mono<WeeklySpendingSnapshot> {
-        val periodEnd = LocalDate.now(clock.withZone(insightZone))
-        val periodStart = periodEnd.minusDays(6)
-        val currentFrom = periodStart.atStartOfDay(insightZone).toInstant()
-        val currentTo = periodEnd.plusDays(1).atStartOfDay(insightZone).toInstant()
-        val previousFrom = periodStart.minusDays(7).atStartOfDay(insightZone).toInstant()
-        val previousTo = currentFrom
+        val period = reportingPeriodPolicy.currentWeek(clock)
 
         val core = Mono.zip(
-            aggregationRepository.total(userId, currentFrom, currentTo),
-            aggregationRepository.total(userId, previousFrom, previousTo),
-            aggregationRepository.categoryTotals(userId, currentFrom, currentTo).collectList(),
-            aggregationRepository.categoryTotals(userId, previousFrom, previousTo).collectList(),
-            aggregationRepository.merchantTotals(userId, currentFrom, currentTo).collectList()
+            aggregationRepository.total(userId, period.current.from, period.current.to),
+            aggregationRepository.total(userId, period.previous.from, period.previous.to),
+            aggregationRepository.categoryTotals(userId, period.current.from, period.current.to).collectList(),
+            aggregationRepository.categoryTotals(userId, period.previous.from, period.previous.to).collectList(),
+            aggregationRepository.merchantTotals(userId, period.current.from, period.current.to).collectList()
         )
         val detail = Mono.zip(
-            aggregationRepository.largestTransactions(userId, currentFrom, currentTo).collectList(),
-            aggregationRepository.billSettlementAggregate(userId, currentFrom, currentTo)
+            aggregationRepository.largestTransactions(userId, period.current.from, period.current.to).collectList(),
+            aggregationRepository.billSettlementAggregate(userId, period.current.from, period.current.to)
                 .map { Optional.of(it) }
                 .defaultIfEmpty(Optional.empty())
         )
@@ -68,8 +59,8 @@ class WeeklyInsightGeneratorService(
             val totals = result.t1
             val details = result.t2
             WeeklySpendingSnapshot(
-                periodStart = periodStart,
-                periodEnd = periodEnd,
+                periodStart = period.periodStart,
+                periodEnd = period.periodEnd,
                 current = totals.t1,
                 previous = totals.t2,
                 currentCategories = totals.t3,

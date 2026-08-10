@@ -1,5 +1,7 @@
 package com.duit.insight
 
+import com.duit.financial.FinancialDecimalPolicy
+import com.duit.financial.FinancialTrend
 import org.springframework.stereotype.Component
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -16,10 +18,8 @@ data class InsightNarrative(
 @Component
 class WeeklyInsightContentFactory {
     private val moneyScale = 2
-    private val percentageScale = 1
-
     fun create(snapshot: WeeklySpendingSnapshot, narrative: InsightNarrative): WeeklyInsightContent {
-        val comparison = percentageChange(snapshot.current.total, snapshot.previous.total)
+        val comparison = FinancialDecimalPolicy.percentageChange(snapshot.current.total, snapshot.previous.total)
         val unusualIncreases = unusualIncreases(snapshot)
         val findingBases = unusualIncreases.ifEmpty {
             snapshot.currentCategories.take(3).map {
@@ -30,14 +30,15 @@ class WeeklyInsightContentFactory {
                     categoryName = it.categoryName,
                     currentAmount = money(it.amount),
                     previousAmount = money(previous),
-                    changePercentage = percentageChange(it.amount, previous)
+                    changePercentage = FinancialDecimalPolicy.percentageChange(it.amount, previous).percentage
+                        ?: BigDecimal("0.0")
                 )
             }
         }
 
         val findings = narrative.findings.mapIndexed { index, commentary ->
             val basis = findingBases.getOrNull(index)
-            val change = basis?.changePercentage ?: comparison
+            val change = basis?.changePercentage ?: comparison.percentage ?: BigDecimal("0.0")
             InsightFinding(
                 category = basis?.categoryName ?: "Weekly spending",
                 changePct = change,
@@ -61,17 +62,15 @@ class WeeklyInsightContentFactory {
             summary = narrative.summary,
             totalSpent = money(snapshot.current.total),
             currency = "MYR",
-            comparisonPercentage = comparison,
+            comparisonPercentage = comparison.percentage,
             topCategories = snapshot.currentCategories.take(5).map {
                 InsightCategory(
                     categoryName = it.categoryName,
                     amount = money(it.amount),
                     percentage = if (snapshot.current.total > BigDecimal.ZERO) {
-                        it.amount
-                            .multiply(BigDecimal("100"))
-                            .divide(snapshot.current.total, percentageScale, RoundingMode.HALF_UP)
+                        FinancialDecimalPolicy.percentageOf(it.amount, snapshot.current.total)
                     } else {
-                        BigDecimal.ZERO.setScale(percentageScale)
+                        BigDecimal("0.0")
                     }
                 )
             },
@@ -88,10 +87,10 @@ class WeeklyInsightContentFactory {
             },
             unusualIncreases = unusualIncreases,
             spendingTrend = SpendingTrend(
-                direction = trendDirection(snapshot.current.total, snapshot.previous.total, comparison),
+                direction = comparison.trend.toInsightTrend(),
                 currentTotal = money(snapshot.current.total),
                 previousTotal = money(snapshot.previous.total),
-                changePercentage = comparison
+                changePercentage = comparison.percentage
             ),
             billSplitSettlements = snapshot.billSettlements?.let {
                 BillSplitSettlementSummary(
@@ -110,20 +109,12 @@ class WeeklyInsightContentFactory {
         )
     }
 
-    fun percentageChange(current: BigDecimal, previous: BigDecimal): BigDecimal =
-        if (previous.compareTo(BigDecimal.ZERO) == 0) {
-            BigDecimal.ZERO.setScale(percentageScale)
-        } else {
-            current.subtract(previous)
-                .multiply(BigDecimal("100"))
-                .divide(previous, percentageScale, RoundingMode.HALF_UP)
-        }
-
     private fun unusualIncreases(snapshot: WeeklySpendingSnapshot): List<CategoryIncrease> {
         val previousByCategory = snapshot.previousCategories.associateBy { it.categoryName }
         return snapshot.currentCategories.mapNotNull { current ->
             val previous = previousByCategory[current.categoryName]?.amount ?: return@mapNotNull null
-            val change = percentageChange(current.amount, previous)
+            val change = FinancialDecimalPolicy.percentageChange(current.amount, previous).percentage
+                ?: return@mapNotNull null
             if (change < BigDecimal("20.0")) return@mapNotNull null
             CategoryIncrease(
                 categoryName = current.categoryName,
@@ -134,17 +125,13 @@ class WeeklyInsightContentFactory {
         }.sortedByDescending { it.changePercentage }.take(3)
     }
 
-    private fun trendDirection(
-        current: BigDecimal,
-        previous: BigDecimal,
-        comparison: BigDecimal
-    ): TrendDirection = when {
-        previous.compareTo(BigDecimal.ZERO) == 0 && current > BigDecimal.ZERO -> TrendDirection.NEW
-        comparison > BigDecimal("5.0") -> TrendDirection.UP
-        comparison < BigDecimal("-5.0") -> TrendDirection.DOWN
-        else -> TrendDirection.STABLE
-    }
-
     private fun money(value: BigDecimal): String =
         value.setScale(moneyScale, RoundingMode.HALF_UP).toPlainString()
+
+    private fun FinancialTrend.toInsightTrend(): TrendDirection = when (this) {
+        FinancialTrend.UP -> TrendDirection.UP
+        FinancialTrend.DOWN -> TrendDirection.DOWN
+        FinancialTrend.STABLE -> TrendDirection.STABLE
+        FinancialTrend.NEW -> TrendDirection.NEW
+    }
 }

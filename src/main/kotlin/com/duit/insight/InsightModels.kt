@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
+import io.swagger.v3.oas.annotations.media.Schema
 
 data class Insight(
     val id: UUID,
@@ -19,7 +20,8 @@ data class WeeklyInsightContent(
     val summary: String,
     val totalSpent: String = "0.00",
     val currency: String = "MYR",
-    val comparisonPercentage: BigDecimal = BigDecimal.ZERO,
+    @field:Schema(types = ["number", "null"], requiredMode = Schema.RequiredMode.REQUIRED)
+    val comparisonPercentage: BigDecimal? = BigDecimal.ZERO,
     val topCategories: List<InsightCategory> = emptyList(),
     val topMerchants: List<InsightMerchant> = emptyList(),
     val largestTransactions: List<InsightTransaction> = emptyList(),
@@ -67,7 +69,8 @@ data class SpendingTrend(
     val direction: TrendDirection,
     val currentTotal: String,
     val previousTotal: String,
-    val changePercentage: BigDecimal
+    @field:Schema(types = ["number", "null"], requiredMode = Schema.RequiredMode.REQUIRED)
+    val changePercentage: BigDecimal?
 )
 
 data class BillSplitSettlementSummary(
