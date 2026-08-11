@@ -79,6 +79,7 @@ class TransactionSummaryDatabaseIntegrationTest {
         assertThat(values.first).isEqualByComparingTo("99999999.9999")
         assertThat(values.second).isEqualByComparingTo("99999999.9999")
         assertThat(values.third).isEqualByComparingTo("9999.999999")
+        Unit
     }
 
     @Test
@@ -119,6 +120,7 @@ class TransactionSummaryDatabaseIntegrationTest {
         }
         assertThat(error.field).isEqualTo("amountMyr")
         assertThat(transactionCount()).isEqualTo(countBeforeRejectedInput)
+        Unit
     }
 
     @Test
@@ -133,6 +135,7 @@ class TransactionSummaryDatabaseIntegrationTest {
         assertThat(categories.map { it.total }).allSatisfy { amount ->
             assertThat(amount).isEqualByComparingTo("10.0000")
         }
+        Unit
     }
 
     private suspend fun transactionCount(): Long = databaseClient.sql("SELECT COUNT(*) AS count FROM transactions")
