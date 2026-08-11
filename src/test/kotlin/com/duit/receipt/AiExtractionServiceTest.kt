@@ -1,5 +1,6 @@
 package com.duit.receipt
 
+import com.duit.financial.FinancialValidationException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -103,6 +104,47 @@ class AiExtractionServiceTest {
 
         assertEquals(BigDecimal("10.0000"), data.total)
         assertEquals(true, "total_amount" in data.fieldsNeedingReview)
+    }
+
+    @Test
+    fun `line totals use one checked HALF_UP derived-money boundary`() = runBlocking {
+        val data = serviceFor(
+            receipt(
+                lineItems = listOf(
+                    LineItem("Item", BigDecimal("1.0001"), BigDecimal("1.0001"))
+                )
+            )
+        ).extract("receipt", 0.8)
+
+        assertEquals("1.0002", data.toResponse().lineItems.single().lineTotal)
+    }
+
+    @Test
+    fun `unrepresentable extracted line total fails with controlled review semantics`() {
+        val error = assertThrows(ReceiptProcessingException::class.java) {
+            runBlocking {
+                serviceFor(
+                    receipt(
+                        lineItems = listOf(
+                            LineItem("Item", BigDecimal("10000000.0000"), BigDecimal("10.0000"))
+                        )
+                    )
+                ).extract("receipt", 0.8)
+            }
+        }
+
+        assertEquals("Receipt financial values require review before confirmation", error.safePublicMessage)
+    }
+
+    @Test
+    fun `receipt response cannot serialize an unrepresentable derived line total`() {
+        assertThrows(FinancialValidationException::class.java) {
+            receipt(
+                lineItems = listOf(
+                    LineItem("Item", BigDecimal("10000000.0000"), BigDecimal("10.0000"))
+                )
+            ).toResponse()
+        }
     }
 
     private fun serviceFor(data: ExtractedReceiptData) = AiExtractionService(

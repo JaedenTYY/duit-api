@@ -20,6 +20,8 @@ Authoritative monetary request values are plain decimal strings. Surrounding whi
 
 Input with excess precision is rejected rather than rounded. Calculations retain exact `BigDecimal` values until a named boundary. Monetary conversion and presentation boundaries use `RoundingMode.HALF_UP`.
 
+Derived values have a separate persistence invariant. The exact intermediate is rounded once to scale 4 with `HALF_UP`, then the rounded result must be between zero and `99,999,999.9999` (strictly greater than zero where the domain value is an expense). This check applies to converted MYR amounts, receipt/bill item line totals, and fallback bill subtotals before any `NUMERIC(12,4)` write. Individually valid operands do not guarantee that their product or sum is representable.
+
 ## Currency and FX
 
 Duit supports only MYR, SGD, IDR, USD and THB. This is a product catalogue, not a claim of complete ISO 4217 support.
@@ -42,9 +44,11 @@ storedAmountMyr = (storedAmount × storedFxRate).setScale(4, HALF_UP)
 
 The operands are validated and normalized before conversion. MYR uses the canonical rate `1.000000`; an explicitly supplied non-one MYR rate is rejected. Changing from MYR to a foreign currency or between foreign currencies requires a new rate. Changing to MYR uses the canonical rate.
 
+After conversion, `storedAmountMyr` must also be positive and no greater than `99,999,999.9999`. An otherwise valid amount/rate pair is rejected with controlled financial validation when its rounded MYR result falls outside that persisted range.
+
 ## Receipts
 
-The user-confirmed receipt total is authoritative. A difference between components and the total can produce a review warning, but component arithmetic never overwrites the confirmed total. Missing, zero, negative, over-scale or over-range totals cannot be confirmed as expenses. Provider output is validated through the same amount, quantity and currency policy before persistence.
+The user-confirmed receipt total is authoritative. A difference between components and the total can produce a review warning, but component arithmetic never overwrites the confirmed total. Missing, zero, negative, over-scale or over-range totals cannot be confirmed as expenses. Provider output is validated through the same amount, quantity and currency policy before persistence. Each quantity/unit-price product is rounded once and range-checked before receipt-item persistence; split-bill creation also range-checks its fallback sum before bill persistence.
 
 Exact equality between subtotal, tax, service charge, discount and total is not required because real receipts contain line rounding, promotions, tax-included pricing and other adjustments.
 

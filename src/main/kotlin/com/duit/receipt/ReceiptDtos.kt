@@ -1,6 +1,7 @@
 package com.duit.receipt
 
 import com.duit.financial.StrictDecimalStringDeserializer
+import com.duit.financial.FinancialDecimalPolicy
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
@@ -93,9 +94,11 @@ fun ExtractedReceiptData.toResponse() = ExtractedReceiptDataResponse(
             name = item.name,
             qty = item.qty.toPlainString(),
             unitPrice = item.unitPrice.toPlainString(),
-            lineTotal = item.qty.multiply(item.unitPrice)
-                .setScale(com.duit.financial.FinancialDecimalPolicy.AMOUNT_SCALE, com.duit.financial.FinancialDecimalPolicy.ROUNDING_MODE)
-                .toPlainString()
+            lineTotal = FinancialDecimalPolicy.multiplyAmounts(
+                item.qty,
+                item.unitPrice,
+                "lineItems.lineTotal"
+            ).toPlainString()
         )
     },
     subtotal = subtotal?.toPlainString(),

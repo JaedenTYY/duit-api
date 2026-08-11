@@ -8,6 +8,8 @@ import com.duit.receipt.OcrService
 import com.duit.receipt.ReceiptExtraction
 import com.duit.receipt.ReceiptExtractionRepository
 import com.duit.receipt.ReceiptExtractionResponse
+import com.duit.receipt.ExtractedReceiptDataResponse
+import com.duit.receipt.LineItemResponse
 import com.duit.receipt.ReceiptService
 import com.duit.receipt.ReceiptUpload
 import com.duit.receipt.SidecarOcrProvider
@@ -15,6 +17,7 @@ import com.duit.receipt.toResponse
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.mockk.coEvery
 import io.mockk.coJustRun
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
@@ -164,6 +167,43 @@ class BillSplitServiceTest {
     }
 
     @Test
+    fun `rejects unrepresentable receipt item line total before bill persistence`() {
+        val ownerId = UUID.randomUUID()
+        coEvery { receiptService.processReceipt(ownerId, any(), MediaType.IMAGE_JPEG_VALUE) } returns receiptResponse(
+            lineItems = listOf(
+                LineItemResponse("Overflow", "10000000.0000", "10.0000", "100000000.0000")
+            ),
+            subtotal = "99999999.9999",
+            total = "99999999.9999"
+        )
+
+        assertThrows(BillValidationException::class.java) {
+            runBlocking { service.createFromReceipt(ownerId, imageUpload()) }
+        }
+
+        coVerify(exactly = 0) { billRepository.save(any()) }
+    }
+
+    @Test
+    fun `rejects unrepresentable fallback item subtotal before bill persistence`() {
+        val ownerId = UUID.randomUUID()
+        coEvery { receiptService.processReceipt(ownerId, any(), MediaType.IMAGE_JPEG_VALUE) } returns receiptResponse(
+            lineItems = listOf(
+                LineItemResponse("First", "1.0000", "60000000.0000", "60000000.0000"),
+                LineItemResponse("Second", "1.0000", "60000000.0000", "60000000.0000")
+            ),
+            subtotal = null,
+            total = "99999999.9999"
+        )
+
+        assertThrows(BillValidationException::class.java) {
+            runBlocking { service.createFromReceipt(ownerId, imageUpload()) }
+        }
+
+        coVerify(exactly = 0) { billRepository.save(any()) }
+    }
+
+    @Test
     fun `guest can load bill by valid share token`() = runBlocking {
         val bill = bill()
         val billId = requireNotNull(bill.id)
@@ -310,6 +350,31 @@ class BillSplitServiceTest {
             paymentMethod = "card",
             confidence = "high"
         ).toResponse(),
+        rawOcrText = "receipt text",
+        confidence = "high"
+    )
+
+    private fun receiptResponse(
+        lineItems: List<LineItemResponse>,
+        subtotal: String?,
+        total: String
+    ) = ReceiptExtractionResponse(
+        extractionId = UUID.randomUUID(),
+        extractedData = ExtractedReceiptDataResponse(
+            merchantName = "Kedai Makan",
+            merchantCategoryHint = "Food",
+            date = "2026-07-08",
+            currency = "MYR",
+            lineItems = lineItems,
+            subtotal = subtotal,
+            serviceCharge = null,
+            tax = null,
+            discountAmount = null,
+            total = total,
+            paymentMethod = "card",
+            confidence = "high",
+            fieldsNeedingReview = emptyList()
+        ),
         rawOcrText = "receipt text",
         confidence = "high"
     )

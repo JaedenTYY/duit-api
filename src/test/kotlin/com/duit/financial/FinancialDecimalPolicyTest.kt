@@ -65,6 +65,59 @@ class FinancialDecimalPolicyTest {
     }
 
     @Test
+    fun `accepts representable MYR and foreign conversion boundaries`() {
+        val myr = FinancialDecimalPolicy.conversion(
+            FinancialDecimalPolicy.MAX_AMOUNT,
+            SupportedCurrency.MYR,
+            FinancialDecimalPolicy.MYR_RATE
+        )
+        val foreign = FinancialDecimalPolicy.conversion("49999999.9999", "SGD", "2.000000")
+
+        assertEquals(BigDecimal("99999999.9999"), myr.amountMyr)
+        assertEquals(BigDecimal("99999999.9998"), foreign.amountMyr)
+    }
+
+    @Test
+    fun `rejects unrepresentable derived MYR values after the named rounding boundary`() {
+        val boundaryError = assertThrows(FinancialValidationException::class.java) {
+            FinancialDecimalPolicy.conversion("50000000.0000", "SGD", "2.000000")
+        }
+        val maximumOperandsError = assertThrows(FinancialValidationException::class.java) {
+            FinancialDecimalPolicy.conversion(
+                FinancialDecimalPolicy.MAX_AMOUNT,
+                SupportedCurrency.SGD,
+                FinancialDecimalPolicy.MAX_FX_RATE
+            )
+        }
+
+        assertEquals("amountMyr", boundaryError.field)
+        assertEquals("Value exceeds the supported maximum", boundaryError.reason)
+        assertEquals("amountMyr", maximumOperandsError.field)
+    }
+
+    @Test
+    fun `rounds derived line totals once before checking their persisted range`() {
+        assertEquals(
+            BigDecimal("12.3400"),
+            FinancialDecimalPolicy.multiplyAmounts(BigDecimal("2.0000"), BigDecimal("6.1700"), "lineTotal")
+        )
+        assertEquals(
+            BigDecimal("1.0002"),
+            FinancialDecimalPolicy.multiplyAmounts(BigDecimal("1.0001"), BigDecimal("1.0001"), "lineTotal")
+        )
+        val error = assertThrows(FinancialValidationException::class.java) {
+            FinancialDecimalPolicy.multiplyAmounts(
+                BigDecimal("10000000.0000"),
+                BigDecimal("10.0000"),
+                "lineTotal"
+            )
+        }
+
+        assertEquals("lineTotal", error.field)
+        assertEquals("Value exceeds the supported maximum", error.reason)
+    }
+
+    @Test
     fun `implements approved zero-baseline percentage semantics`() {
         val zero = FinancialDecimalPolicy.percentageChange(BigDecimal.ZERO, BigDecimal.ZERO)
         assertEquals(BigDecimal("0.0"), zero.percentage)

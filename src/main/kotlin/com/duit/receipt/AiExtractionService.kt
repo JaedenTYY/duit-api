@@ -37,15 +37,21 @@ class AiExtractionService(
     internal fun normalize(data: ExtractedReceiptData): ExtractedReceiptData {
         try {
             val currency = SupportedCurrency.parse(data.currency).name
-            val items = data.lineItems.mapIndexed { index, item ->
-                item.copy(
+            val normalizedItems = data.lineItems.mapIndexed { index, item ->
+                val normalized = item.copy(
                     qty = FinancialDecimalPolicy.validateQuantity(item.qty, "lineItems[$index].qty"),
                     unitPrice = FinancialDecimalPolicy.validateNonNegativeAmount(
                         item.unitPrice,
                         "lineItems[$index].unitPrice"
                     )
                 )
+                normalized to FinancialDecimalPolicy.multiplyAmounts(
+                    normalized.qty,
+                    normalized.unitPrice,
+                    "lineItems[$index].lineTotal"
+                )
             }
+            val items = normalizedItems.map { it.first }
             val subtotal = data.subtotal?.let {
                 FinancialDecimalPolicy.validateNonNegativeAmount(it, "subtotal")
             }
@@ -58,8 +64,8 @@ class AiExtractionService(
             }
             val total = FinancialDecimalPolicy.validateAmount(data.total, "total")
             val review = data.fieldsNeedingReview.toMutableSet()
-            val itemSubtotal = items.fold(java.math.BigDecimal.ZERO) { sum, item ->
-                sum.add(item.qty.multiply(item.unitPrice))
+            val itemSubtotal = normalizedItems.fold(java.math.BigDecimal.ZERO) { sum, item ->
+                sum.add(item.second)
             }
             val base = subtotal ?: itemSubtotal.takeIf { items.isNotEmpty() }
             if (base != null) {

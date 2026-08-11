@@ -106,9 +106,30 @@ object FinancialDecimalPolicy {
             amount = normalizedAmount,
             currency = currency,
             fxRate = normalizedRate,
-            amountMyr = normalizedAmount.multiply(normalizedRate).setScale(AMOUNT_SCALE, ROUNDING_MODE)
+            amountMyr = deriveAmountMyr(normalizedAmount, normalizedRate)
         )
     }
+
+    fun deriveAmountMyr(amount: BigDecimal, fxRate: BigDecimal): BigDecimal =
+        roundDerivedAmount(
+            value = amount.multiply(fxRate),
+            field = "amountMyr",
+            positive = true
+        )
+
+    fun multiplyAmounts(left: BigDecimal, right: BigDecimal, field: String): BigDecimal =
+        roundDerivedAmount(
+            value = left.multiply(right),
+            field = field,
+            positive = false
+        )
+
+    fun sumAmounts(values: Iterable<BigDecimal>, field: String): BigDecimal =
+        roundDerivedAmount(
+            value = values.fold(BigDecimal.ZERO, BigDecimal::add),
+            field = field,
+            positive = false
+        )
 
     fun rateFor(currency: SupportedCurrency, fxRateRaw: String?): BigDecimal {
         if (currency == SupportedCurrency.MYR) {
@@ -151,6 +172,17 @@ object FinancialDecimalPolicy {
         } else {
             part.multiply(BigDecimal("100")).divide(whole, PERCENTAGE_SCALE, ROUNDING_MODE)
         }
+
+    private fun roundDerivedAmount(value: BigDecimal, field: String, positive: Boolean): BigDecimal {
+        val rounded = value.setScale(AMOUNT_SCALE, ROUNDING_MODE)
+        return validateDecimal(
+            value = rounded,
+            field = field,
+            maximumScale = AMOUNT_SCALE,
+            maximum = MAX_AMOUNT,
+            positive = positive
+        ).setScale(AMOUNT_SCALE, RoundingMode.UNNECESSARY)
+    }
 
     private fun parseDecimal(
         raw: String,

@@ -1,5 +1,7 @@
 package com.duit.transaction
 
+import com.duit.financial.FinancialDecimalPolicy
+import com.duit.financial.FinancialValidationException
 import com.duit.financial.ReportingPeriodPolicy
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.runBlocking
@@ -7,6 +9,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.r2dbc.core.DatabaseClient
@@ -79,6 +82,46 @@ class TransactionSummaryDatabaseIntegrationTest {
     }
 
     @Test
+    fun `service boundary accepts representable conversion and rejects overflow before SQL`() = runBlocking {
+        val safe = FinancialDecimalPolicy.conversion("49999999.9999", "SGD", "2.000000")
+        val transactionId = UUID.fromString("30000000-0000-0000-0000-000000000005")
+        databaseClient.sql(
+            """
+            INSERT INTO transactions(
+              id,user_id,amount,currency,amount_myr,fx_rate,source,occurred_at
+            ) VALUES (
+              :id,:userId,:amount,:currency,:amountMyr,:rate,'manual','2026-07-15T00:00:00Z'
+            )
+            """.trimIndent()
+        )
+            .bind("id", transactionId)
+            .bind("userId", USER_ID)
+            .bind("amount", safe.amount)
+            .bind("currency", safe.currency.name)
+            .bind("amountMyr", safe.amountMyr)
+            .bind("rate", safe.fxRate)
+            .fetch()
+            .rowsUpdated()
+            .awaitSingle()
+
+        val storedAmountMyr = databaseClient.sql(
+            "SELECT amount_myr FROM transactions WHERE id = :id"
+        )
+            .bind("id", transactionId)
+            .map { row, _ -> requireNotNull(row.get("amount_myr", BigDecimal::class.java)) }
+            .one()
+            .awaitSingle()
+        assertThat(storedAmountMyr).isEqualByComparingTo("99999999.9998")
+
+        val countBeforeRejectedInput = transactionCount()
+        val error = assertThrows<FinancialValidationException> {
+            FinancialDecimalPolicy.conversion("50000000.0000", "SGD", "2.000000")
+        }
+        assertThat(error.field).isEqualTo("amountMyr")
+        assertThat(transactionCount()).isEqualTo(countBeforeRejectedInput)
+    }
+
+    @Test
     fun `monthly SQL aggregation uses Malaysian half-open boundaries and deterministic ties`() = runBlocking {
         val period = ReportingPeriodPolicy().month(2026, 7)
         val total = repository.total(USER_ID, period.from, period.to).awaitSingle()
@@ -91,6 +134,11 @@ class TransactionSummaryDatabaseIntegrationTest {
             assertThat(amount).isEqualByComparingTo("10.0000")
         }
     }
+
+    private suspend fun transactionCount(): Long = databaseClient.sql("SELECT COUNT(*) AS count FROM transactions")
+        .map { row, _ -> requireNotNull(row.get("count", java.lang.Long::class.java)).toLong() }
+        .one()
+        .awaitSingle()
 
     companion object {
         private val USER_ID = UUID.fromString("10000000-0000-0000-0000-000000000001")
