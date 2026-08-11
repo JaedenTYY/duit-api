@@ -36,7 +36,7 @@ class TransactionSummaryDatabaseIntegrationTest {
 
     @BeforeEach
     fun seed() = runBlocking {
-        databaseClient.sql("TRUNCATE users CASCADE").fetch().rowsUpdated().awaitSingle()
+        databaseClient.sql("TRUNCATE users, categories CASCADE").fetch().rowsUpdated().awaitSingle()
         databaseClient.sql(SEED_SQL).fetch().rowsUpdated().awaitSingle()
         Unit
     }
