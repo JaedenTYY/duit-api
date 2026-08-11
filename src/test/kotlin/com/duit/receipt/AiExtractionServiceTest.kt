@@ -1,5 +1,6 @@
 package com.duit.receipt
 
+import com.duit.financial.FinancialValidationException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -66,6 +67,114 @@ class AiExtractionServiceTest {
             runBlocking { service.extract("receipt text", 0.8) }
         }
     }
+
+    @Test
+    fun `missing or zero total cannot become an authoritative receipt value`() {
+        val service = serviceFor(
+            receipt(total = BigDecimal.ZERO, fieldsNeedingReview = listOf("total_amount"))
+        )
+
+        assertThrows(ReceiptProcessingException::class.java) {
+            runBlocking { service.extract("receipt", 0.8) }
+        }
+    }
+
+    @Test
+    fun `excess precision and invalid quantity fail controlled normalization`() {
+        assertThrows(ReceiptProcessingException::class.java) {
+            runBlocking { serviceFor(receipt(total = BigDecimal("1.00000"))).extract("receipt", 0.8) }
+        }
+        assertThrows(ReceiptProcessingException::class.java) {
+            runBlocking {
+                serviceFor(receipt(lineItems = listOf(LineItem("Item", BigDecimal.ZERO, BigDecimal.ONE))))
+                    .extract("receipt", 0.8)
+            }
+        }
+    }
+
+    @Test
+    fun `user-visible extracted total remains authoritative while reconciliation is flagged`() = runBlocking {
+        val data = serviceFor(
+            receipt(
+                subtotal = BigDecimal("10.0000"),
+                tax = BigDecimal("1.0000"),
+                total = BigDecimal("10.0000")
+            )
+        ).extract("receipt", 0.8)
+
+        assertEquals(BigDecimal("10.0000"), data.total)
+        assertEquals(true, "total_amount" in data.fieldsNeedingReview)
+    }
+
+    @Test
+    fun `line totals use one checked HALF_UP derived-money boundary`() = runBlocking {
+        val data = serviceFor(
+            receipt(
+                lineItems = listOf(
+                    LineItem("Item", BigDecimal("1.0001"), BigDecimal("1.0001"))
+                )
+            )
+        ).extract("receipt", 0.8)
+
+        assertEquals("1.0002", data.toResponse().lineItems.single().lineTotal)
+    }
+
+    @Test
+    fun `unrepresentable extracted line total fails with controlled review semantics`() {
+        val error = assertThrows(ReceiptProcessingException::class.java) {
+            runBlocking {
+                serviceFor(
+                    receipt(
+                        lineItems = listOf(
+                            LineItem("Item", BigDecimal("10000000.0000"), BigDecimal("10.0000"))
+                        )
+                    )
+                ).extract("receipt", 0.8)
+            }
+        }
+
+        assertEquals("Receipt financial values require review before confirmation", error.safePublicMessage)
+    }
+
+    @Test
+    fun `receipt response cannot serialize an unrepresentable derived line total`() {
+        assertThrows(FinancialValidationException::class.java) {
+            receipt(
+                lineItems = listOf(
+                    LineItem("Item", BigDecimal("10000000.0000"), BigDecimal("10.0000"))
+                )
+            ).toResponse()
+        }
+    }
+
+    private fun serviceFor(data: ExtractedReceiptData) = AiExtractionService(
+        providers = listOf(object : AiExtractionProvider {
+            override val name = "fixed"
+            override suspend fun extract(ocrText: String, ocrConfidence: Double) = data
+        }),
+        configuredProvider = "fixed",
+        mockAi = false
+    )
+
+    private fun receipt(
+        total: BigDecimal = BigDecimal("1.0000"),
+        subtotal: BigDecimal? = BigDecimal("1.0000"),
+        tax: BigDecimal? = null,
+        lineItems: List<LineItem> = listOf(LineItem("Item", BigDecimal.ONE, BigDecimal.ONE)),
+        fieldsNeedingReview: List<String> = emptyList()
+    ) = ExtractedReceiptData(
+        merchantName = "Merchant",
+        merchantCategoryHint = null,
+        date = null,
+        currency = "MYR",
+        lineItems = lineItems,
+        subtotal = subtotal,
+        tax = tax,
+        total = total,
+        paymentMethod = "unknown",
+        confidence = "high",
+        fieldsNeedingReview = fieldsNeedingReview
+    )
 
     private class StaticProvider(override val name: String) : AiExtractionProvider {
         override suspend fun extract(ocrText: String, ocrConfidence: Double) = ExtractedReceiptData(

@@ -62,9 +62,10 @@ class QwenAiExtractionProvider(
         }
 
         val items = payload.items.map {
-            val quantity = it.quantity ?: BigDecimal.ONE
-            val unitPrice = it.unitPrice ?: it.totalPrice?.divide(quantity.takeIf { q -> q != BigDecimal.ZERO } ?: BigDecimal.ONE, 4, RoundingMode.HALF_UP)
-                ?: BigDecimal.ZERO
+            val quantity = it.quantity?.takeIf { value -> value > BigDecimal.ZERO }
+                ?: throw ReceiptProcessingException("Qwen extraction response contained an invalid item quantity")
+            val unitPrice = it.unitPrice ?: it.totalPrice?.divide(quantity, 4, RoundingMode.HALF_UP)
+                ?: throw ReceiptProcessingException("Qwen extraction response did not include an item price")
             LineItem(
                 name = it.itemName?.trim().orEmpty(),
                 qty = quantity,

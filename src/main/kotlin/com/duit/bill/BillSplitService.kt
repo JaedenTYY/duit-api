@@ -1,6 +1,7 @@
 package com.duit.bill
 
-import com.duit.receipt.ExtractedReceiptData
+import com.duit.financial.FinancialDecimalPolicy
+import com.duit.financial.FinancialValidationException
 import com.duit.receipt.ReceiptService
 import com.duit.receipt.ReceiptUpload
 import kotlinx.coroutines.flow.toList
@@ -44,24 +45,47 @@ class BillSplitService(
             throw BillValidationException("Receipt must contain at least one line item")
         }
 
-        val items = receipt.lineItems.map { lineItem ->
-            val quantity = lineItem.qty.money()
-            val unitPrice = lineItem.unitPrice.money()
-            val lineTotal = quantity.multiply(unitPrice).money()
-            if (lineItem.name.isBlank()) {
-                throw BillValidationException("Receipt item name must not be blank")
+        val financials = try {
+            val items = receipt.lineItems.mapIndexed { index, lineItem ->
+                val quantity = FinancialDecimalPolicy.validateQuantity(
+                    lineItem.qty.toBigDecimal(),
+                    "lineItems[$index].quantity"
+                )
+                val unitPrice = FinancialDecimalPolicy.validateNonNegativeAmount(
+                    lineItem.unitPrice.toBigDecimal(),
+                    "lineItems[$index].unitPrice"
+                )
+                val lineTotal = FinancialDecimalPolicy.multiplyAmounts(
+                    quantity,
+                    unitPrice,
+                    "lineItems[$index].lineTotal"
+                )
+                if (lineItem.name.isBlank()) {
+                    throw BillValidationException("Receipt item name must not be blank")
+                }
+                DraftBillItem(lineItem.name.trim(), quantity, unitPrice, lineTotal)
             }
-            if (quantity <= BigDecimal.ZERO || unitPrice < BigDecimal.ZERO || lineTotal < BigDecimal.ZERO) {
-                throw BillValidationException("Receipt item amounts must be valid positive values")
-            }
-            DraftBillItem(lineItem.name.trim(), quantity, unitPrice, lineTotal)
+            val itemSubtotal = FinancialDecimalPolicy.sumAmounts(items.map { it.lineTotal }, "subtotal")
+            val subtotal = receipt.subtotal?.toBigDecimal()?.let {
+                FinancialDecimalPolicy.validateNonNegativeAmount(it, "subtotal")
+            } ?: itemSubtotal
+            val taxAmount = receipt.tax?.toBigDecimal()?.let {
+                FinancialDecimalPolicy.validateNonNegativeAmount(it, "taxAmount")
+            } ?: BigDecimal.ZERO.setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
+            val serviceCharge = receipt.serviceCharge?.toBigDecimal()?.let {
+                FinancialDecimalPolicy.validateNonNegativeAmount(it, "serviceCharge")
+            } ?: BigDecimal.ZERO.setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
+            val totalAmount = FinancialDecimalPolicy.validateAmount(receipt.total.toBigDecimal(), "totalAmount")
+            DraftBillFinancials(items, subtotal, taxAmount, serviceCharge, totalAmount)
+        } catch (error: FinancialValidationException) {
+            throw BillValidationException("Bill financial field ${error.field} is invalid: ${error.reason}")
         }
+        val items = financials.items
+        val subtotal = financials.subtotal
+        val taxAmount = financials.taxAmount
+        val serviceCharge = financials.serviceCharge
+        val totalAmount = financials.totalAmount
 
-        val itemSubtotal = items.sumOf { it.lineTotal }.money()
-        val subtotal = receipt.subtotal?.money() ?: itemSubtotal
-        val taxAmount = receipt.tax?.money() ?: BigDecimal.ZERO.money()
-        val serviceCharge = receipt.serviceCharge?.money() ?: BigDecimal.ZERO.money()
-        val totalAmount = receipt.total.money()
         if (subtotal <= BigDecimal.ZERO) {
             throw BillValidationException("Bill subtotal must be greater than zero")
         }
@@ -297,6 +321,14 @@ class BillSplitService(
         val quantity: BigDecimal,
         val unitPrice: BigDecimal,
         val lineTotal: BigDecimal
+    )
+
+    private data class DraftBillFinancials(
+        val items: List<DraftBillItem>,
+        val subtotal: BigDecimal,
+        val taxAmount: BigDecimal,
+        val serviceCharge: BigDecimal,
+        val totalAmount: BigDecimal
     )
 
     private companion object {

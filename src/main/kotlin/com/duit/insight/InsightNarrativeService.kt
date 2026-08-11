@@ -1,5 +1,7 @@
 package com.duit.insight
 
+import com.duit.financial.FinancialDecimalPolicy
+import com.duit.financial.FinancialTrend
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import org.slf4j.LoggerFactory
@@ -65,25 +67,22 @@ class InsightNarrativeService(
         val current = snapshot.current.total
             .setScale(2, java.math.RoundingMode.HALF_UP)
             .toPlainString()
-        val comparison = if (snapshot.previous.total.signum() == 0) {
-            null
-        } else {
-            snapshot.current.total.subtract(snapshot.previous.total)
-                .multiply(java.math.BigDecimal("100"))
-                .divide(snapshot.previous.total, 1, java.math.RoundingMode.HALF_UP)
-        }
+        val comparison = FinancialDecimalPolicy.percentageChange(
+            snapshot.current.total,
+            snapshot.previous.total
+        )
         val topCategory = snapshot.currentCategories.firstOrNull()
 
         val headline = when {
             snapshot.current.transactionCount == 0L -> "No spending recorded in the last seven days"
-            comparison != null && comparison > java.math.BigDecimal("5.0") -> "Your spending increased this week"
-            comparison != null && comparison < java.math.BigDecimal("-5.0") -> "Your spending decreased this week"
+            comparison.trend == FinancialTrend.UP -> "Your spending increased this week"
+            comparison.trend == FinancialTrend.DOWN -> "Your spending decreased this week"
             else -> "Your weekly spending stayed fairly steady"
         }
         val summary = when {
-            comparison == null -> "You spent RM $current in the last seven days; there is no earlier spending baseline yet."
-            comparison.signum() >= 0 -> "You spent RM $current in the last seven days, ${comparison.abs()}% more than the previous week."
-            else -> "You spent RM $current in the last seven days, ${comparison.abs()}% less than the previous week."
+            comparison.percentage == null -> "You spent RM $current in the last seven days; there is no earlier spending baseline yet."
+            comparison.percentage.signum() >= 0 -> "You spent RM $current in the last seven days, ${comparison.percentage.abs()}% more than the previous week."
+            else -> "You spent RM $current in the last seven days, ${comparison.percentage.abs()}% less than the previous week."
         }
         val finding = topCategory?.let {
             "${it.categoryName} was your largest category at RM ${
@@ -101,8 +100,8 @@ class InsightNarrativeService(
             recommendations = listOf(recommendation),
             positiveNote = "Reviewing spending regularly makes changes easier to spot early.",
             riskLevel = when {
-                comparison != null && comparison >= java.math.BigDecimal("50.0") -> RiskLevel.HIGH
-                comparison != null && comparison >= java.math.BigDecimal("20.0") -> RiskLevel.MEDIUM
+                comparison.percentage != null && comparison.percentage >= java.math.BigDecimal("50.0") -> RiskLevel.HIGH
+                comparison.percentage != null && comparison.percentage >= java.math.BigDecimal("20.0") -> RiskLevel.MEDIUM
                 else -> RiskLevel.LOW
             }
         )

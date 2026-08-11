@@ -47,7 +47,7 @@ class TransactionInsightAggregationRepository(
               AND t.occurred_at >= :from
               AND t.occurred_at < :to
             GROUP BY COALESCE(c.name, 'Other')
-            ORDER BY amount DESC
+            ORDER BY amount DESC, category_name ASC
             """.trimIndent()
         )
             .bind("userId", userId)
@@ -72,7 +72,7 @@ class TransactionInsightAggregationRepository(
               AND t.occurred_at >= :from
               AND t.occurred_at < :to
             GROUP BY COALESCE(m.name, 'Unknown merchant')
-            ORDER BY amount DESC
+            ORDER BY amount DESC, merchant_name ASC
             LIMIT 5
             """.trimIndent()
         )
@@ -100,7 +100,7 @@ class TransactionInsightAggregationRepository(
             WHERE t.user_id = :userId
               AND t.occurred_at >= :from
               AND t.occurred_at < :to
-            ORDER BY t.amount_myr DESC, t.occurred_at DESC
+            ORDER BY t.amount_myr DESC, t.occurred_at DESC, t.id DESC
             LIMIT 5
             """.trimIndent()
         )

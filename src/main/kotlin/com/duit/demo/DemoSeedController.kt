@@ -101,37 +101,21 @@ class DemoSeedController(
         val now = Instant.now()
         val random = Random(42) // Seed for consistency
         
-        // Income
-        transactionRepository.save(
-            Transaction(
-                userId = user.id!!,
-                amount = BigDecimal("5000.00"),
-                currency = "MYR",
-                amountMyr = BigDecimal("5000.00"),
-                fxRate = BigDecimal.ONE,
-                merchantId = null,
-                categoryId = categoryMap["Income"]?.id,
-                description = "Monthly Salary",
-                occurredAt = now.minus(5, ChronoUnit.DAYS)
-            )
-        )
-
         // Normal Transactions (approx 40)
         for (i in 1..40) {
             val daysAgo = random.nextLong(0, 14) // Last 14 days
             val (mName, cName) = merchants.random(random)
             
-            // Random amount between 5.0 and 150.0
-            val amountValue = 5.0 + random.nextDouble() * 145.0
-            val amount = BigDecimal(amountValue).setScale(2, RoundingMode.HALF_UP)
+            // Integer cents keep demo money exact while producing values from RM 5.00 to RM 150.00.
+            val amount = BigDecimal.valueOf(random.nextLong(500, 15_001), 2).setScale(4)
             
             transactionRepository.save(
                 Transaction(
                     userId = user.id!!,
-                    amount = amount.negate(),
+                    amount = amount,
                     currency = "MYR",
-                    amountMyr = amount.negate(),
-                    fxRate = BigDecimal.ONE,
+                    amountMyr = amount,
+                    fxRate = BigDecimal("1.000000"),
                     merchantId = merchantMap[mName]?.id,
                     categoryId = categoryMap[cName]?.id,
                     description = mName,
@@ -144,10 +128,10 @@ class DemoSeedController(
         transactionRepository.save(
             Transaction(
                 userId = user.id!!,
-                amount = BigDecimal("-2500.00"),
+                amount = BigDecimal("2500.0000"),
                 currency = "MYR",
-                amountMyr = BigDecimal("-2500.00"),
-                fxRate = BigDecimal.ONE,
+                amountMyr = BigDecimal("2500.0000"),
+                fxRate = BigDecimal("1.000000"),
                 merchantId = merchantMap["Shopee"]?.id,
                 categoryId = categoryMap["Shopping"]?.id,
                 description = "Shopee - Unusually Large Purchase",
@@ -158,10 +142,10 @@ class DemoSeedController(
         transactionRepository.save(
             Transaction(
                 userId = user.id!!,
-                amount = BigDecimal("-850.00"),
+                amount = BigDecimal("850.0000"),
                 currency = "MYR",
-                amountMyr = BigDecimal("-850.00"),
-                fxRate = BigDecimal.ONE,
+                amountMyr = BigDecimal("850.0000"),
+                fxRate = BigDecimal("1.000000"),
                 merchantId = merchantMap["TNB"]?.id,
                 categoryId = categoryMap["Bills & Utilities"]?.id,
                 description = "TNB - High Electricity Bill",

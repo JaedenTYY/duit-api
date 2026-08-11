@@ -11,6 +11,9 @@ import org.springframework.web.reactive.function.client.WebClient
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.math.BigDecimal
+import com.duit.financial.FinancialDecimalPolicy
+import com.duit.financial.FinancialValidationException
+import com.duit.financial.SupportedCurrency
 import java.time.Instant
 import java.util.Base64
 
@@ -209,11 +212,16 @@ abstract class JsonAiEmailReceiptParsingProvider(
         if (merchant.isEmpty() || merchant.length > 255) {
             throw GmailValidationException("AI eReceipt merchant is invalid")
         }
-        val amount = payload.amount?.takeIf {
-            it > BigDecimal.ZERO && it <= BigDecimal("99999999.9999")
-        } ?: throw GmailValidationException("AI eReceipt amount is invalid")
-        val currency = payload.currency?.uppercase()?.trim().orEmpty()
-        if (currency !in setOf("MYR", "SGD", "IDR", "USD", "THB")) {
+        val amount = try {
+            FinancialDecimalPolicy.validateAmount(
+                payload.amount ?: throw GmailValidationException("AI eReceipt amount is invalid")
+            )
+        } catch (error: FinancialValidationException) {
+            throw GmailValidationException("AI eReceipt amount is invalid")
+        }
+        val currency = try {
+            SupportedCurrency.parse(payload.currency.orEmpty()).name
+        } catch (error: FinancialValidationException) {
             throw GmailValidationException("AI eReceipt currency is unsupported")
         }
         val occurredAt = try {
@@ -223,7 +231,7 @@ abstract class JsonAiEmailReceiptParsingProvider(
         }
         return ParsedEmailReceipt(
             merchant,
-            amount.setScale(4, java.math.RoundingMode.HALF_UP),
+            amount,
             currency,
             occurredAt
         )

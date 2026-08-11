@@ -147,12 +147,20 @@ class GeminiAiExtractionProvider(
         if (ocrConfidence < 0.5) fieldsNeedingReview += "ocr_text"
 
         val lineItems = payload.items.map { item ->
-            val quantity = item.quantity
-                ?.takeIf { it > BigDecimal.ZERO }
-                ?: BigDecimal.ONE.also { fieldsNeedingReview += "items" }
-            val linePrice = item.price
-                ?.takeIf { it >= BigDecimal.ZERO }
-                ?: BigDecimal.ZERO.also { fieldsNeedingReview += "items" }
+            val quantity = when {
+                item.quantity == null -> BigDecimal.ONE.also { fieldsNeedingReview += "items" }
+                item.quantity <= BigDecimal.ZERO -> throw ReceiptProcessingException(
+                    "Gemini extraction returned an invalid item quantity"
+                )
+                else -> item.quantity
+            }
+            val linePrice = when {
+                item.price == null -> BigDecimal.ZERO.also { fieldsNeedingReview += "items" }
+                item.price < BigDecimal.ZERO -> throw ReceiptProcessingException(
+                    "Gemini extraction returned a negative item price"
+                )
+                else -> item.price
+            }
             val itemName = item.name?.trim().takeUnless { it.isNullOrBlank() }
                 ?: "Unclear item".also { fieldsNeedingReview += "items" }
 

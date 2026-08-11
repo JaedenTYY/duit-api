@@ -18,9 +18,9 @@ import org.springframework.transaction.annotation.Transactional
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import java.math.BigDecimal
-import java.math.RoundingMode
 import java.util.UUID
 import com.duit.privacy.DeletionGuard
+import com.duit.financial.FinancialDecimalPolicy
 
 @Service
 class ReceiptService(
@@ -45,10 +45,6 @@ class ReceiptService(
         .filter { it.isNotBlank() }
         .toSet()
 
-    private val moneyScale = 4
-    private val rateScale = 6
-    private val roundingMode = RoundingMode.HALF_UP
-
     suspend fun processReceipt(userId: UUID, imageBytes: ByteArray, contentType: String): ReceiptExtractionResponse {
         deletionGuard.ensureActiveSuspend(userId)
         validateReceiptImage(imageBytes, contentType)
@@ -65,6 +61,7 @@ class ReceiptService(
 
         // STEP 2: AI Extraction
         val extractedData = aiExtractionService.extract(ocrResult.text, ocrResult.confidence)
+        val receiptItems = validateReceiptItems(extractedData)
 
         // STEP 3: Persist
         deletionGuard.ensureActiveSuspend(userId)
@@ -78,7 +75,7 @@ class ReceiptService(
             )
         )
         val extractionId = extraction.id ?: error("Extraction ID null after save")
-        persistReceiptItems(extractionId, extractedData)
+        persistReceiptItems(extractionId, receiptItems)
 
         val categorisation = extractedData.merchantName?.let {
             categoryResolutionService.resolveByMerchantName(
@@ -90,7 +87,7 @@ class ReceiptService(
 
         return ReceiptExtractionResponse(
             extractionId = extractionId,
-            extractedData = extractedData,
+            extractedData = extractedData.toResponse(),
             rawOcrText = "",
             confidence = extractedData.confidence,
             suggestedCategoryId = categorisation?.categoryId,
@@ -134,14 +131,7 @@ class ReceiptService(
         }
         val merchantId = merchant?.id
         
-        val fxRate = when {
-            request.currency == "MYR" -> BigDecimal.ONE.setScale(rateScale, roundingMode)
-            request.fxRate != null -> request.fxRate.setScale(rateScale, roundingMode)
-            else -> throw ReceiptProcessingException("Exchange rate (fxRate) is required for non-MYR currencies")
-        }
-
-        val amount = request.amount.setScale(moneyScale, roundingMode)
-        val amountMyr = amount.multiply(fxRate).setScale(moneyScale, roundingMode)
+        val conversion = FinancialDecimalPolicy.conversion(request.amount, request.currency, request.fxRate)
 
         // Use categorisation if categoryId is not provided
         val finalCategoryId = request.categoryId ?: categorisation?.categoryId?.takeIf {
@@ -152,10 +142,10 @@ class ReceiptService(
         val transaction = transactionRepository.save(
             Transaction(
                 userId = userId,
-                amount = amount,
-                currency = request.currency,
-                amountMyr = amountMyr,
-                fxRate = fxRate,
+                amount = conversion.amount,
+                currency = conversion.currency.name,
+                amountMyr = conversion.amountMyr,
+                fxRate = conversion.fxRate,
                 merchantId = merchantId,
                 categoryId = finalCategoryId,
                 description = request.description,
@@ -231,6 +221,7 @@ class ReceiptService(
         )
 
         val extractedData = aiExtractionService.extract(MockAiExtractionProvider.MOCK_RECEIPT_TEXT, 0.99)
+        val receiptItems = validateReceiptItems(extractedData)
 
         deletionGuard.ensureActiveSuspend(userId)
         val extraction = receiptExtractionRepository.save(
@@ -243,7 +234,7 @@ class ReceiptService(
             )
         )
         val extractionId = extraction.id ?: error("Extraction ID null after save")
-        persistReceiptItems(extractionId, extractedData)
+        persistReceiptItems(extractionId, receiptItems)
 
         val categorisation = extractedData.merchantName?.let {
             categoryResolutionService.resolveByMerchantName(
@@ -255,7 +246,7 @@ class ReceiptService(
 
         return ReceiptExtractionResponse(
             extractionId = extractionId,
-            extractedData = extractedData,
+            extractedData = extractedData.toResponse(),
             rawOcrText = "",
             confidence = extractedData.confidence,
             suggestedCategoryId = categorisation?.categoryId,
@@ -266,21 +257,52 @@ class ReceiptService(
         )
     }
 
-    private suspend fun persistReceiptItems(extractionId: UUID, extractedData: ExtractedReceiptData) {
-        receiptItemRepository.saveAll(
-            extractedData.lineItems.map { item ->
-                val quantity = item.qty.setScale(moneyScale, roundingMode)
-                val unitPrice = item.unitPrice.setScale(moneyScale, roundingMode)
-                ReceiptItem(
-                    receiptExtractionId = extractionId,
+    private fun validateReceiptItems(extractedData: ExtractedReceiptData): List<ReceiptItemDraft> =
+        try {
+            extractedData.lineItems.mapIndexed { index, item ->
+                val quantity = FinancialDecimalPolicy.validateQuantity(item.qty, "lineItems[$index].qty")
+                val unitPrice = FinancialDecimalPolicy.validateNonNegativeAmount(
+                    item.unitPrice,
+                    "lineItems[$index].unitPrice"
+                )
+                ReceiptItemDraft(
                     name = item.name.trim(),
                     quantity = quantity,
                     unitPrice = unitPrice,
-                    lineTotal = quantity.multiply(unitPrice).setScale(moneyScale, roundingMode)
+                    lineTotal = FinancialDecimalPolicy.multiplyAmounts(
+                        quantity,
+                        unitPrice,
+                        "lineItems[$index].lineTotal"
+                    )
+                )
+            }
+        } catch (error: com.duit.financial.FinancialValidationException) {
+            throw ReceiptProcessingException(
+                message = "Receipt extraction financial field ${error.field} is invalid: ${error.reason}",
+                safePublicMessage = "Receipt financial values require review before confirmation"
+            )
+        }
+
+    private suspend fun persistReceiptItems(extractionId: UUID, receiptItems: List<ReceiptItemDraft>) {
+        receiptItemRepository.saveAll(
+            receiptItems.map { item ->
+                ReceiptItem(
+                    receiptExtractionId = extractionId,
+                    name = item.name,
+                    quantity = item.quantity,
+                    unitPrice = item.unitPrice,
+                    lineTotal = item.lineTotal
                 )
             }
         ).toList()
     }
+
+    private data class ReceiptItemDraft(
+        val name: String,
+        val quantity: BigDecimal,
+        val unitPrice: BigDecimal,
+        val lineTotal: BigDecimal
+    )
 
     fun validateReceiptImage(imageBytes: ByteArray, contentType: String) {
         if (imageBytes.isEmpty()) {

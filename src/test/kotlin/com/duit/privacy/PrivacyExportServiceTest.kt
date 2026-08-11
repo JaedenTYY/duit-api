@@ -130,6 +130,7 @@ class PrivacyExportServiceTest {
             }
             val csv = zip.getInputStream(zip.getEntry("transactions.csv")).bufferedReader().readText()
             assertThat(csv.lines()[1]).contains("'=Formula Merchant")
+            assertThat(csv.lines()[1]).contains("10.0000", "1.000000")
             assertThat(csv.indexOf("=Formula Merchant")).isLessThan(csv.indexOf("Second Merchant"))
             val manifest = mapper.readTree(zip.getInputStream(zip.getEntry("manifest.json")))
             assertThat(manifest.at("/schemaVersion").asInt()).isEqualTo(2)

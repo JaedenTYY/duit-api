@@ -36,7 +36,7 @@ class WeeklyInsightGeneratorServiceTest {
             narrativeService = mockk(),
             contentFactory = mockk(),
             clock = Clock.fixed(Instant.parse("2026-07-09T04:00:00Z"), ZoneOffset.UTC),
-            zoneId = "Asia/Kuala_Lumpur"
+            reportingPeriodPolicy = com.duit.financial.ReportingPeriodPolicy()
         )
 
         StepVerifier.create(service.aggregate(UUID.randomUUID()))

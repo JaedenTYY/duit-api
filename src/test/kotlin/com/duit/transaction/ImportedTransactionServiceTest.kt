@@ -26,6 +26,7 @@ import java.util.UUID
 
 class ImportedTransactionServiceTest {
     private val transactionRepository = mockk<TransactionRepository>()
+    private val transactionSummaryRepository = mockk<TransactionSummaryRepository>()
     private val categoryRepository = mockk<CategoryRepository>()
     private val merchantService = mockk<MerchantService>()
     private val merchantRepository = mockk<MerchantRepository>()
@@ -34,13 +35,15 @@ class ImportedTransactionServiceTest {
     private val anomalyDetectionService = mockk<AnomalyDetectionService>()
     private val service = TransactionService(
         transactionRepository,
+        transactionSummaryRepository,
         categoryRepository,
         merchantService,
         merchantRepository,
         categoryResolutionService,
         preferenceService,
         anomalyDetectionService,
-        mockk(relaxed = true)
+        mockk(relaxed = true),
+        com.duit.financial.ReportingPeriodPolicy()
     )
 
     @Test

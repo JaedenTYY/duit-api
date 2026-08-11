@@ -119,7 +119,7 @@ class ReceiptControllerIntegrationTest {
             .jsonPath("$.data.extractionId").isEqualTo(extractionId.toString())
             .jsonPath("$.data.extractedData.merchantName").isEqualTo("Integration Cafe")
             .jsonPath("$.data.extractedData.currency").isEqualTo("MYR")
-            .jsonPath("$.data.extractedData.total").isEqualTo(12.34)
+            .jsonPath("$.data.extractedData.total").isEqualTo("12.3400")
             .jsonPath("$.data.extractedData.lineItems[0].name").isEqualTo("Coffee")
             .jsonPath("$.data.confidence").isEqualTo("high")
     }

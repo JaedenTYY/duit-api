@@ -3,6 +3,7 @@ package com.duit.common
 import com.duit.auth.EmailAlreadyExistsException
 import com.duit.auth.InvalidCredentialsException
 import com.duit.receipt.ReceiptProcessingException
+import com.duit.financial.FinancialValidationException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -85,6 +86,22 @@ class GlobalExceptionHandlerTest {
         )
 
         assertEquals("Receipt processing failed", response.error.message)
+    }
+
+    @Test
+    fun `derived monetary overflow maps to stable controlled financial validation`() {
+        val exchange = exchange()
+        val response = handler.handleFinancialValidation(
+            FinancialValidationException("amountMyr", "Value exceeds the supported maximum"),
+            exchange
+        )
+
+        assertEquals(ErrorCode.ERR_VALIDATION_001, response.error.code)
+        assertEquals("Financial validation failed", response.error.message)
+        assertEquals(
+            "Value exceeds the supported maximum",
+            response.error.fields?.get("amountMyr")
+        )
     }
 
     private fun exchange(): MockServerWebExchange {
