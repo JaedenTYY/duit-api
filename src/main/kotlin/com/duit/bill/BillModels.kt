@@ -56,6 +56,7 @@ data class BillItemClaim(
     @Id val id: UUID? = null,
     @Column("participant_id") val participantId: UUID,
     @Column("bill_item_id") val billItemId: UUID,
+    @Column("bill_id") val billId: UUID,
     @Column("allocated_amount") val allocatedAmount: BigDecimal = BigDecimal.ZERO,
     @Column("selected_at") val selectedAt: Instant = Instant.now()
 )

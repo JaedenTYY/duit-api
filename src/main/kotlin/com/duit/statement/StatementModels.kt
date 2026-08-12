@@ -5,7 +5,7 @@ import java.time.Instant
 import java.util.UUID
 
 enum class StatementUploadStatus { pending, confirmed }
-enum class StatementRowStatus { pending, imported, skipped }
+enum class StatementRowStatus { pending, imported, skipped, transaction_deleted }
 enum class StatementDirection { debit, credit }
 
 data class StatementUpload(
@@ -30,6 +30,8 @@ data class StatementDraftRow(
 data class StatementRow(
     val id: UUID,
     val uploadId: UUID,
+    val userId: UUID,
+    val sourceRowIndex: Int,
     val rowHash: String,
     val occurredAt: Instant,
     val description: String,
@@ -41,18 +43,21 @@ data class StatementRow(
     val suggestedCategoryName: String?,
     val categorisationConfidence: String?,
     val status: StatementRowStatus,
-    val transactionId: UUID?
+    val transactionId: UUID?,
+    val transactionOccurredAt: Instant?
 )
 
 data class CategorisedStatementDraft(
     val draft: StatementDraftRow,
     val rowHash: String,
     val suggestedCategoryId: UUID?,
-    val categorisationConfidence: String?
+    val categorisationConfidence: String?,
+    val sourceRowIndex: Int = 0
 )
 
 data class StatementRowResponse(
     val id: UUID,
+    val sourceRowIndex: Int,
     val occurredAt: Instant,
     val description: String,
     val merchantName: String,
@@ -63,7 +68,8 @@ data class StatementRowResponse(
     val suggestedCategoryName: String?,
     val categorisationConfidence: String?,
     val status: StatementRowStatus,
-    val transactionId: UUID?
+    val transactionId: UUID?,
+    val transactionOccurredAt: Instant?
 )
 
 data class StatementUploadResponse(
@@ -94,6 +100,7 @@ data class StatementImportResponse(
 
 fun StatementRow.toResponse() = StatementRowResponse(
     id = id,
+    sourceRowIndex = sourceRowIndex,
     occurredAt = occurredAt,
     description = description,
     merchantName = merchantName,
@@ -104,7 +111,8 @@ fun StatementRow.toResponse() = StatementRowResponse(
     suggestedCategoryName = suggestedCategoryName,
     categorisationConfidence = categorisationConfidence,
     status = status,
-    transactionId = transactionId
+    transactionId = transactionId,
+    transactionOccurredAt = transactionOccurredAt
 )
 
 class StatementValidationException(message: String) : RuntimeException(message)
