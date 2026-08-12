@@ -36,11 +36,14 @@ class GmailExtractionServiceTest {
                 extraction.suggestedCategoryId,
                 "${extraction.sender}: ${extraction.subject}",
                 extraction.occurredAt,
+                "gmail",
                 false,
                 UserMerchantCategoryPreferenceSource.GMAIL_REVIEW
             )
         } returns transaction(transactionId, userId, extraction)
-        every { repository.markConfirmed(extraction.id, transactionId) } returns Mono.empty()
+        every {
+            repository.markConfirmed(userId, extraction.id, transactionId, extraction.occurredAt)
+        } returns Mono.empty()
 
         StepVerifier.create(
             service.confirm(
@@ -62,6 +65,7 @@ class GmailExtractionServiceTest {
                 extraction.suggestedCategoryId,
                 any(),
                 extraction.occurredAt,
+                "gmail",
                 false,
                 UserMerchantCategoryPreferenceSource.GMAIL_REVIEW
             )
@@ -105,7 +109,7 @@ class GmailExtractionServiceTest {
         categoryIcon = null,
         categoryColor = null,
         description = extraction.subject,
-        source = "import",
+        source = "gmail",
         occurredAt = extraction.occurredAt,
         createdAt = Instant.now()
     )

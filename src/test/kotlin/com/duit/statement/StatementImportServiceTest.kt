@@ -42,11 +42,14 @@ class StatementImportServiceTest {
                 selected.suggestedCategoryId,
                 selected.description,
                 selected.occurredAt,
+                "statement",
                 false,
                 UserMerchantCategoryPreferenceSource.STATEMENT_REVIEW
             )
         } returns transaction(transactionId, userId, selected)
-        every { repository.markImported(selected.id, transactionId) } returns Mono.empty()
+        every {
+            repository.markImported(selected.id, userId, transactionId, selected.occurredAt)
+        } returns Mono.empty()
         every { repository.markRemainingSkipped(uploadId) } returns Mono.just(1)
         every { repository.confirmUpload(uploadId) } returns Mono.empty()
 
@@ -75,6 +78,7 @@ class StatementImportServiceTest {
                 selected.suggestedCategoryId,
                 selected.description,
                 selected.occurredAt,
+                "statement",
                 false,
                 UserMerchantCategoryPreferenceSource.STATEMENT_REVIEW
             )
@@ -107,7 +111,7 @@ class StatementImportServiceTest {
 
         coVerify(exactly = 0) {
             transactionService.createImportedTransaction(
-                any(), any(), any(), any(), any(), any(), any(), any()
+                any(), any(), any(), any(), any(), any(), any(), any(), any()
             )
         }
     }
@@ -127,6 +131,8 @@ class StatementImportServiceTest {
         return StatementRow(
             id = UUID.randomUUID(),
             uploadId = uploadId,
+            userId = UUID.randomUUID(),
+            sourceRowIndex = 0,
             rowHash = UUID.randomUUID().toString(),
             occurredAt = Instant.parse("2026-07-02T04:00:00Z"),
             description = "BANK ROW $merchant",
@@ -138,7 +144,8 @@ class StatementImportServiceTest {
             suggestedCategoryName = "Food & Dining",
             categorisationConfidence = "HIGH",
             status = StatementRowStatus.pending,
-            transactionId = null
+            transactionId = null,
+            transactionOccurredAt = null
         )
     }
 
@@ -160,7 +167,7 @@ class StatementImportServiceTest {
         categoryIcon = null,
         categoryColor = null,
         description = row.description,
-        source = "import",
+        source = "statement",
         occurredAt = row.occurredAt,
         createdAt = Instant.now()
     )

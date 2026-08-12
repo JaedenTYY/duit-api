@@ -60,7 +60,6 @@ class StatementService(
                     }
                     rawText
                         .flatMap(parsingService::parse)
-                        .map(hashingService::deduplicate)
                         .flatMap { drafts ->
                             when {
                                 drafts.isEmpty() -> Mono.error(
@@ -110,8 +109,9 @@ class StatementService(
         userId: UUID,
         drafts: List<StatementDraftRow>
     ): Mono<List<CategorisedStatementDraft>> =
-        Flux.fromIterable(drafts)
-            .concatMap { draft ->
+        Flux.fromIterable(drafts.withIndex())
+            .concatMap { indexed ->
+                val draft = indexed.value
                 mono {
                     categoryResolutionService.resolveByMerchantName(
                         userId,
@@ -122,6 +122,7 @@ class StatementService(
                     .map { result ->
                         CategorisedStatementDraft(
                             draft = draft,
+                            sourceRowIndex = indexed.index,
                             rowHash = hashingService.rowHash(draft),
                             suggestedCategoryId = result.categoryId,
                             categorisationConfidence = result.confidence?.name
@@ -224,11 +225,17 @@ class StatementImportService(
                                         categoryId = categoryId,
                                         description = row.description,
                                         occurredAt = row.occurredAt,
+                                        source = "statement",
                                         rememberMerchantCategory = selection.rememberMerchantCategory,
                                         preferenceSource = UserMerchantCategoryPreferenceSource.STATEMENT_REVIEW
                                     )
                                 }.flatMap { transaction ->
-                                    repository.markImported(row.id, transaction.id)
+                                    repository.markImported(
+                                        row.id,
+                                        userId,
+                                        transaction.id,
+                                        transaction.occurredAt
+                                    )
                                         .thenReturn(transaction.id)
                                 }
                             }

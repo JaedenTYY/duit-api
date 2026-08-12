@@ -58,6 +58,9 @@ class ReceiptControllerIntegrationTest {
     @MockkBean
     private lateinit var receiptItemRepository: ReceiptItemRepository
 
+    @MockkBean
+    private lateinit var receiptPersistenceService: ReceiptPersistenceService
+
     @MockkBean(relaxed = true)
     private lateinit var merchantService: MerchantService
 
@@ -88,6 +91,17 @@ class ReceiptControllerIntegrationTest {
         coEvery { receiptExtractionRepository.save(any()) } answers {
             firstArg<ReceiptExtraction>().copy(id = extractionId)
         }
+        coEvery { receiptPersistenceService.persist(userId, any(), any(), any()) } answers {
+            ReceiptExtraction(
+                id = extractionId,
+                userId = userId,
+                rawOcrText = "",
+                extractedData = io.r2dbc.postgresql.codec.Json.of("{}"),
+                confidence = "high",
+                status = "pending"
+            )
+        }
+        coEvery { receiptExtractionRepository.countByUserIdAndImageHash(userId, any()) } returns 1
         every { receiptItemRepository.saveAll(any<Iterable<ReceiptItem>>()) } answers {
             flowOf(*firstArg<Iterable<ReceiptItem>>().toList().toTypedArray())
         }

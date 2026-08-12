@@ -48,8 +48,7 @@ class GmailConnectionSecurityTest {
         val providerService = mockk<GmailMessageProviderService>()
         val oauthClient = mockk<GoogleGmailOAuthClient>()
         every { providerService.providerName } returns "mock"
-        every { repository.findConnection(userId) } returns Mono.just(
-            GmailConnection(
+        val connection = GmailConnection(
                 UUID.randomUUID(),
                 userId,
                 "mock@gmail.com",
@@ -59,7 +58,8 @@ class GmailConnectionSecurityTest {
                 Instant.now(),
                 null
             )
-        )
+        every { repository.findConnection(userId) } returns Mono.just(connection)
+        every { repository.findConnectionForUpdate(userId) } returns Mono.just(connection)
         every { repository.disconnect(userId) } returns Mono.empty()
         val revocationService = mockk<GmailProviderRevocationService>()
         val transactionalOperator = mockk<TransactionalOperator>()

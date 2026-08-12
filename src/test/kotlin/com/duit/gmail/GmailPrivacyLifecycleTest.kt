@@ -129,8 +129,7 @@ class GmailPrivacyLifecycleTest {
     ): ConnectionFixture {
         val userId = UUID.randomUUID()
         val repository = mockk<GmailRepository>()
-        every { repository.findConnection(userId) } returns Mono.just(
-            GmailConnection(
+        val connection = GmailConnection(
                 id = UUID.randomUUID(),
                 userId = userId,
                 providerEmail = "provider@example.test",
@@ -140,13 +139,15 @@ class GmailPrivacyLifecycleTest {
                 connectedAt = Instant.EPOCH,
                 disconnectedAt = null
             )
-        )
+        every { repository.findConnection(userId) } returns Mono.just(connection)
+        every { repository.findConnectionForUpdate(userId) } returns Mono.just(connection)
         every { repository.disconnect(userId) } returns if (localFailure) {
             Mono.error(IllegalStateException("database unavailable"))
         } else {
             Mono.empty()
         }
         every { repository.deleteExtractions(userId) } returns Mono.just(2)
+        every { repository.tombstoneExtractions(userId) } returns Mono.just(2)
 
         val providerService = mockk<GmailMessageProviderService>()
         every { providerService.providerName } returns "google"

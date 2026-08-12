@@ -6,7 +6,6 @@ import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.UserMerchantCategoryPreferenceService
 import com.duit.merchant.MerchantService
 import com.duit.transaction.TransactionRepository
-import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -19,11 +18,11 @@ class ReceiptServiceLimitsTest {
         ocrService = OcrService(listOf(MockOcrProvider()), "mock"),
         aiExtractionService = AiExtractionService(listOf(MockAiExtractionProvider()), "mock", true),
         receiptExtractionRepository = mockk<ReceiptExtractionRepository>(),
-        receiptItemRepository = mockk<ReceiptItemRepository>(),
+        receiptPersistenceService = mockk(),
+        receiptIntegrityRepository = mockk(),
         merchantService = mockk<MerchantService>(),
         transactionRepository = mockk<TransactionRepository>(),
         categoryRepository = mockk<CategoryRepository>(),
-        objectMapper = jacksonObjectMapper(),
         categoryResolutionService = mockk<MerchantCategoryResolutionService>(),
         preferenceService = mockk<UserMerchantCategoryPreferenceService>(),
         anomalyDetectionService = mockk<AnomalyDetectionService>(),
