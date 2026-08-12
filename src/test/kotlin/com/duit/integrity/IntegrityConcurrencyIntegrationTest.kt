@@ -40,6 +40,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.reactor.awaitSingle
+import kotlinx.coroutines.reactor.mono
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -89,6 +90,9 @@ class IntegrityConcurrencyIntegrationTest {
 
     @Autowired
     private lateinit var idempotencyRepository: FinancialIdempotencyRepository
+
+    @Autowired
+    private lateinit var commandPolicy: ManualTransactionCommandPolicy
 
     @Autowired
     private lateinit var transactionService: TransactionService
@@ -248,6 +252,115 @@ class IntegrityConcurrencyIntegrationTest {
             }
         }
         assertEquals(0L, scalar("SELECT count(*) FROM financial_idempotency_records WHERE key_hash = '${sha256("locked-key")}'"))
+    }
+
+    @Test
+    fun `idempotency claim restores transaction lock timeout before normal work`() = runBlocking {
+        val observed = transactionalOperator.transactional(
+            mono {
+                val previous = idempotencyRepository.currentLockTimeout()
+                val command = commandPolicy.normalize(request())
+                val claim = idempotencyRepository.claimOrReclaimWithBoundedWait(
+                    timeout = "25ms",
+                    userId = USER_A_UUID,
+                    operation = ManualTransactionCommandPolicy.OPERATION,
+                    keyHash = commandPolicy.keyHash("reset-key"),
+                    requestHash = commandPolicy.requestHash(command),
+                    expiresAt = Instant.now().plus(Duration.ofHours(24))
+                )
+                assertEquals("in_progress", claim?.state)
+                previous to idempotencyRepository.currentLockTimeout()
+            }
+        ).awaitSingle()
+
+        assertEquals(observed.first, observed.second)
+        assertEquals(0L, scalar("SELECT count(*) FROM transactions WHERE user_id = '$USER_A'"))
+    }
+
+    @Test
+    fun `downstream anomaly lock is not reported as idempotency in progress`() = runBlocking {
+        databaseClient.sql(
+            "INSERT INTO anomaly_models(user_id,state) VALUES ('$USER_A', CAST('{}' AS JSONB))"
+        ).fetch().rowsUpdated().awaitSingle()
+
+        DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { connection ->
+            connection.autoCommit = false
+            connection.createStatement().use { statement ->
+                statement.executeQuery("SELECT user_id FROM anomaly_models WHERE user_id = '$USER_A' FOR UPDATE")
+                    .use { assertTrue(it.next()) }
+            }
+
+            val creation = async(Dispatchers.Default) {
+                runCatching {
+                    idempotencyService.createTransaction(USER_A_UUID, "anomaly-lock-key", request())
+                }
+            }
+            delay(2_500)
+            assertFalse(creation.isCompleted)
+
+            connection.commit()
+            val result = creation.await()
+            assertTrue(result.isSuccess)
+            assertEquals(1L, scalar("SELECT count(*) FROM transactions WHERE user_id = '$USER_A'"))
+            assertEquals(
+                "completed",
+                text(
+                    "SELECT state FROM financial_idempotency_records WHERE key_hash = '${sha256("anomaly-lock-key")}'"
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `downstream database failure rolls back idempotency claim and permits retry`() = runBlocking {
+        val command = commandPolicy.normalize(request())
+        val operationKey = "rollback-key"
+        assertThrows(DataIntegrityViolationException::class.java) {
+            runBlocking {
+                transactionalOperator.transactional(
+                    mono {
+                        val claim = idempotencyRepository.claimOrReclaimWithBoundedWait(
+                            timeout = "25ms",
+                            userId = USER_A_UUID,
+                            operation = ManualTransactionCommandPolicy.OPERATION,
+                            keyHash = commandPolicy.keyHash(operationKey),
+                            requestHash = commandPolicy.requestHash(command),
+                            expiresAt = Instant.now().plus(Duration.ofHours(24))
+                        )
+                        assertEquals("in_progress", claim?.state)
+                        databaseClient.sql(
+                            """
+                            INSERT INTO transactions(
+                              id,user_id,amount,currency,amount_myr,fx_rate,source,occurred_at
+                            ) VALUES (
+                              :id,:userId,1.0000,'MYR',1.0000,1.000000,'manual','2026-08-11T00:00:00Z'
+                            )
+                            """.trimIndent()
+                        )
+                            .bind("id", UUID.randomUUID())
+                            .bind("userId", UUID.randomUUID())
+                            .fetch()
+                            .rowsUpdated()
+                            .awaitSingle()
+                    }
+                ).awaitSingle()
+            }
+        }
+
+        assertEquals(0L, scalar("SELECT count(*) FROM transactions WHERE user_id = '$USER_A'"))
+        assertEquals(
+            0L,
+            scalar(
+                "SELECT count(*) FROM financial_idempotency_records WHERE key_hash = '${sha256(operationKey)}'"
+            )
+        )
+
+        idempotencyService.createTransaction(USER_A_UUID, operationKey, request())
+        assertEquals(1L, scalar("SELECT count(*) FROM transactions WHERE user_id = '$USER_A'"))
+        assertEquals(
+            "completed",
+            text("SELECT state FROM financial_idempotency_records WHERE key_hash = '${sha256(operationKey)}'")
+        )
     }
 
     @Test

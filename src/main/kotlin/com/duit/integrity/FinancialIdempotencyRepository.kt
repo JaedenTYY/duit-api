@@ -21,12 +21,48 @@ data class FinancialIdempotencyRecord(
 class FinancialIdempotencyRepository(
     private val databaseClient: DatabaseClient
 ) {
+    suspend fun currentLockTimeout(): String = databaseClient.sql(
+        "SELECT current_setting('lock_timeout') AS lock_timeout"
+    )
+        .map { row, _ -> requireNotNull(row.get("lock_timeout", String::class.java)) }
+        .one()
+        .awaitSingle()
+
     suspend fun configureBoundedWait(timeout: String) {
         databaseClient.sql("SELECT set_config('lock_timeout', :timeout, true)")
             .bind("timeout", timeout)
-            .fetch()
-            .rowsUpdated()
+            .map { row, _ -> requireNotNull(row.get(0, String::class.java)) }
+            .one()
             .awaitSingle()
+    }
+
+    suspend fun restoreLockTimeout(timeout: String) {
+        databaseClient.sql("SELECT set_config('lock_timeout', :timeout, true)")
+            .bind("timeout", timeout)
+            .map { row, _ -> requireNotNull(row.get(0, String::class.java)) }
+            .one()
+            .awaitSingle()
+    }
+
+    suspend fun claimOrReclaimWithBoundedWait(
+        timeout: String,
+        userId: UUID,
+        operation: String,
+        keyHash: String,
+        requestHash: String,
+        expiresAt: Instant
+    ): FinancialIdempotencyRecord? {
+        val previousLockTimeout = currentLockTimeout()
+        configureBoundedWait(timeout)
+        val claim = claimOrReclaim(
+            userId = userId,
+            operation = operation,
+            keyHash = keyHash,
+            requestHash = requestHash,
+            expiresAt = expiresAt
+        )
+        restoreLockTimeout(previousLockTimeout)
+        return claim
     }
 
     suspend fun claimOrReclaim(

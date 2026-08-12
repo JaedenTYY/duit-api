@@ -38,46 +38,15 @@ class IdempotencyService(
         val requestHash = commandPolicy.requestHash(command)
         val operation = ManualTransactionCommandPolicy.OPERATION
 
-        try {
-            repository.configureBoundedWait(waitTimeoutSetting)
-            val claim = repository.claimOrReclaim(
+        val claim = try {
+            repository.claimOrReclaimWithBoundedWait(
+                timeout = waitTimeoutSetting,
                 userId = userId,
                 operation = operation,
                 keyHash = keyHash,
                 requestHash = requestHash,
                 expiresAt = clock.instant().plus(RETENTION)
             )
-            if (claim != null) {
-                metric("claimed")
-                val response = transactionService.createNormalizedTransaction(userId, command)
-                val responseJson = objectMapper.writeValueAsString(response)
-                require(responseJson.toByteArray(Charsets.UTF_8).size <= MAX_RESPONSE_BYTES) {
-                    "Idempotency response exceeded the bounded storage contract"
-                }
-                repository.complete(
-                    userId,
-                    operation,
-                    keyHash,
-                    requestHash,
-                    HttpStatus.CREATED.value().toShort(),
-                    responseJson
-                )
-                return response
-            }
-
-            val existing = repository.find(userId, operation, keyHash)
-                ?: throw IdempotencyInProgressException()
-            if (existing.requestHash != requestHash) {
-                metric("conflict")
-                throw IdempotencyConflictException()
-            }
-            if (existing.state != "completed" || existing.responseSchemaVersion != 1.toShort()) {
-                metric("in_progress")
-                throw IdempotencyInProgressException()
-            }
-            val stored = requireNotNull(existing.responseData)
-            metric("replayed")
-            return objectMapper.readValue(stored, TransactionResponse::class.java)
         } catch (error: DataAccessException) {
             if (error.hasSqlState("55P03")) {
                 metric("in_progress")
@@ -85,6 +54,38 @@ class IdempotencyService(
             }
             throw error
         }
+
+        if (claim != null) {
+            metric("claimed")
+            val response = transactionService.createNormalizedTransaction(userId, command)
+            val responseJson = objectMapper.writeValueAsString(response)
+            require(responseJson.toByteArray(Charsets.UTF_8).size <= MAX_RESPONSE_BYTES) {
+                "Idempotency response exceeded the bounded storage contract"
+            }
+            repository.complete(
+                userId,
+                operation,
+                keyHash,
+                requestHash,
+                HttpStatus.CREATED.value().toShort(),
+                responseJson
+            )
+            return response
+        }
+
+        val existing = repository.find(userId, operation, keyHash)
+            ?: throw IdempotencyInProgressException()
+        if (existing.requestHash != requestHash) {
+            metric("conflict")
+            throw IdempotencyConflictException()
+        }
+        if (existing.state != "completed" || existing.responseSchemaVersion != 1.toShort()) {
+            metric("in_progress")
+            throw IdempotencyInProgressException()
+        }
+        val stored = requireNotNull(existing.responseData)
+        metric("replayed")
+        return objectMapper.readValue(stored, TransactionResponse::class.java)
     }
 
     private fun metric(outcome: String) {
