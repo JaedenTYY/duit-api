@@ -1362,7 +1362,15 @@ class IntegrityConcurrencyIntegrationTest {
     }
 
     private suspend fun legacyClaimAllocations(): List<String> =
-        texts("SELECT allocated_amount::text FROM bill_item_claims WHERE bill_id = '$BILL_A' ORDER BY selected_at")
+        texts(
+            """
+            SELECT bic.allocated_amount::text
+            FROM bill_item_claims bic
+            JOIN bill_participants bp ON bp.id = bic.participant_id
+            WHERE bic.bill_id = '$BILL_A'
+            ORDER BY bp.joined_at
+            """.trimIndent()
+        )
 
     private suspend fun seedTwoBills() {
         databaseClient.sql(
