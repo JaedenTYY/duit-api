@@ -1,7 +1,6 @@
 package com.duit.bill
 
 import jakarta.validation.constraints.NotBlank
-import jakarta.validation.constraints.NotEmpty
 import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.util.UUID
@@ -16,6 +15,13 @@ data class BillResponse(
     val taxAmount: String,
     val serviceCharge: String,
     val totalAmount: String,
+    val allocationVersion: Long,
+    val lineAdjustment: String,
+    val totalAdjustment: String,
+    val unallocatedSubtotal: String,
+    val unallocatedTax: String,
+    val unallocatedServiceCharge: String,
+    val unallocatedTotal: String,
     val expiresAt: Instant,
     val paymentQrProfile: PaymentQrProfileResponse?,
     val items: List<BillItemResponse>,
@@ -27,7 +33,8 @@ data class BillItemResponse(
     val name: String,
     val quantity: String,
     val unitPrice: String,
-    val lineTotal: String
+    val lineTotal: String,
+    val claimantCount: Int = 0
 )
 
 data class BillParticipantResponse(
@@ -37,7 +44,13 @@ data class BillParticipantResponse(
     val taxShare: String,
     val serviceChargeShare: String,
     val totalOwed: String,
+    val lineAdjustmentShare: String,
+    val totalAdjustmentShare: String,
+    val allocationVersion: Long,
     val isPaid: Boolean,
+    val paidAt: Instant?,
+    val paidAmount: String?,
+    val paidAllocationVersion: Long?,
     val joinedAt: Instant,
     val updatedAt: Instant,
     val selectedItems: List<BillParticipantItemResponse>
@@ -57,6 +70,13 @@ data class GuestBillResponse(
     val taxAmount: String,
     val serviceCharge: String,
     val totalAmount: String,
+    val allocationVersion: Long,
+    val lineAdjustment: String,
+    val totalAdjustment: String,
+    val unallocatedSubtotal: String,
+    val unallocatedTax: String,
+    val unallocatedServiceCharge: String,
+    val unallocatedTotal: String,
     val expiresAt: Instant,
     val paymentQrProfile: GuestPaymentQrProfileResponse?,
     val items: List<BillItemResponse>
@@ -76,8 +96,8 @@ data class JoinBillResponse(
 data class SelectBillItemsRequest(
     @field:NotBlank
     val participantToken: String,
-    @field:NotEmpty
-    val itemIds: List<UUID>
+    val itemIds: List<UUID> = emptyList(),
+    val expectedAllocationVersion: Long
 )
 
 data class GuestBillSummaryResponse(
@@ -87,18 +107,30 @@ data class GuestBillSummaryResponse(
     val taxShare: String,
     val serviceChargeShare: String,
     val totalOwed: String,
+    val lineAdjustmentShare: String,
+    val totalAdjustmentShare: String,
+    val allocationVersion: Long,
+    val unallocatedSubtotal: String,
+    val unallocatedTax: String,
+    val unallocatedServiceCharge: String,
+    val unallocatedTotal: String,
     val isPaid: Boolean,
+    val paidAt: Instant?,
+    val paidAmount: String?,
+    val paidAllocationVersion: Long?,
     val paymentQrProfile: GuestPaymentQrProfileResponse?,
     val selectedItems: List<BillParticipantItemResponse>
 )
 
 data class MarkPaidRequest(
     val participantId: UUID,
-    val isPaid: Boolean
+    val isPaid: Boolean,
+    val expectedAllocationVersion: Long
 )
 
 data class BillPaymentQrProfileRequest(
-    val paymentQrProfileId: UUID?
+    val paymentQrProfileId: UUID?,
+    val expectedAllocationVersion: Long
 )
 
 data class CreatePaymentQrProfileRequest(
