@@ -9,11 +9,11 @@ ALTER TABLE bills
     ADD CONSTRAINT bills_allocation_version_non_negative
         CHECK (allocation_version >= 0),
     ADD CONSTRAINT bills_amounts_non_negative
-        CHECK (subtotal >= 0 AND tax_amount >= 0 AND service_charge >= 0 AND total_amount >= 0) NOT VALID;
+        CHECK (subtotal >= 0 AND tax_amount >= 0 AND service_charge >= 0 AND total_amount >= 0);
 
 ALTER TABLE bill_items
     ADD CONSTRAINT bill_items_financial_values_valid
-        CHECK (quantity > 0 AND unit_price >= 0 AND line_total >= 0) NOT VALID;
+        CHECK (quantity > 0 AND unit_price >= 0 AND line_total >= 0);
 
 ALTER TABLE bill_participants
     ADD COLUMN paid_at TIMESTAMPTZ,
@@ -29,7 +29,7 @@ ALTER TABLE bill_participants
             AND tax_share >= 0
             AND service_charge_share >= 0
             AND total_owed >= 0
-        ) NOT VALID,
+        ),
     ADD CONSTRAINT bill_participants_paid_metadata_consistent
         CHECK (
             (
@@ -47,7 +47,7 @@ ALTER TABLE bill_participants
                 AND paid_allocation_version IS NOT NULL
                 AND paid_allocation_version >= 0
             )
-        ) NOT VALID,
+        ),
     ADD CONSTRAINT bill_participants_join_hashes_consistent
         CHECK (
             (
@@ -67,4 +67,4 @@ CREATE UNIQUE INDEX uq_bill_participants_join_key
 
 ALTER TABLE bill_item_claims
     ADD CONSTRAINT bill_item_claims_allocated_amount_non_negative
-        CHECK (allocated_amount >= 0) NOT VALID;
+        CHECK (allocated_amount >= 0);
