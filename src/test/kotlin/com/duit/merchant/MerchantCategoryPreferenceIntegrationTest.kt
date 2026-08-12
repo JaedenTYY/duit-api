@@ -85,7 +85,7 @@ class MerchantCategoryPreferenceIntegrationTest {
             .collectList()
             .awaitSingle()
 
-        assertEquals((1..11).map(Int::toString), versions)
+        assertEquals((1..11).map(Int::toString) + "11.1", versions)
         assertTrue(constraints.any { it.contains("pkey") })
         assertTrue(constraints.any { it.contains("user_id_fkey") })
         assertTrue(constraints.any { it.contains("merchant_id_fkey") })
@@ -161,10 +161,14 @@ class MerchantCategoryPreferenceIntegrationTest {
         val merchantId = insertMerchant(food)
         val transaction = insertTransaction(userId, merchantId, food)
 
-        transactionService.updateTransaction(
+        val updated = transactionService.updateTransaction(
             userId,
             requireNotNull(transaction.id),
-            UpdateTransactionRequest(categoryId = transport, rememberMerchantCategory = true)
+            UpdateTransactionRequest(
+                expectedVersion = transaction.version,
+                categoryId = transport,
+                rememberMerchantCategory = true
+            )
         )
         assertEquals(food, merchantCategory(merchantId))
         assertEquals(transport, preferenceRepository.findByUserIdAndMerchantId(userId, merchantId)?.categoryId)
@@ -176,7 +180,11 @@ class MerchantCategoryPreferenceIntegrationTest {
                     transactionService.updateTransaction(
                         userId,
                         requireNotNull(transaction.id),
-                        UpdateTransactionRequest(categoryId = food, rememberMerchantCategory = true)
+                        UpdateTransactionRequest(
+                            expectedVersion = updated.version,
+                            categoryId = food,
+                            rememberMerchantCategory = true
+                        )
                     )
                 }
             }
