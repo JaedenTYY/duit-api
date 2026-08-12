@@ -157,16 +157,20 @@ class BillSplitService(
             return participant.toResponse(snapshot(bill))
         }
         ensureExpectedVersion(bill, request.expectedAllocationVersion)
-        val nextVersion = bill.allocationVersion + 1
+        val currentSnapshot = snapshot(bill)
+        val legacyPreparation = prepareLegacyAllocationIfRequired(bill, currentSnapshot)
+        val nextVersion = nextAllocationVersion(bill)
         val now = billIntegrityRepository.currentTimestamp()
+        val participantAllocation = legacyPreparation.snapshot.allocation.participants[request.participantId]
+            ?: BillParticipantAllocation(zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount())
         val updatedParticipant = if (request.isPaid) {
-            if (participant.totalOwed.signum() <= 0) {
+            if (participantAllocation.totalOwed.signum() <= 0) {
                 throw BillValidationException("Participant total owed must be greater than zero before marking paid")
             }
             participant.copy(
                 isPaid = true,
                 paidAt = now,
-                paidAmount = participant.totalOwed,
+                paidAmount = participantAllocation.totalOwed,
                 paidAllocationVersion = nextVersion,
                 updatedAt = now
             )
@@ -179,8 +183,17 @@ class BillSplitService(
                 updatedAt = now
             )
         }
+        persistAllocationRows(
+            participants = legacyPreparation.snapshot.participants.map {
+                if (it.id == request.participantId) updatedParticipant else it
+            },
+            candidateClaims = legacyPreparation.snapshot.claims,
+            allocation = legacyPreparation.snapshot.allocation,
+            now = now
+        )
         val savedBill = billRepository.save(bill.copy(allocationVersion = nextVersion, updatedAt = now))
-        val savedParticipant = billParticipantRepository.save(updatedParticipant)
+        val savedParticipant = billParticipantRepository.findById(request.participantId)
+            ?: throw ParticipantNotFoundException()
         return savedParticipant.toResponse(snapshot(savedBill))
     }
 
@@ -203,11 +216,19 @@ class BillSplitService(
             return bill.toOwnerResponse(snapshot.allocation, snapshot.items, qrProfile, participantResponses(snapshot))
         }
         ensureExpectedVersion(bill, request.expectedAllocationVersion)
+        val currentSnapshot = snapshot(bill)
+        val legacyPreparation = prepareLegacyAllocationIfRequired(bill, currentSnapshot)
         val now = billIntegrityRepository.currentTimestamp()
+        persistAllocationRows(
+            participants = legacyPreparation.snapshot.participants,
+            candidateClaims = legacyPreparation.snapshot.claims,
+            allocation = legacyPreparation.snapshot.allocation,
+            now = now
+        )
         val saved = billRepository.save(
             bill.copy(
                 paymentQrProfileId = qrProfile?.id,
-                allocationVersion = bill.allocationVersion + 1,
+                allocationVersion = nextAllocationVersion(bill),
                 updatedAt = now
             )
         )
@@ -242,6 +263,8 @@ class BillSplitService(
         }
 
         val now = billIntegrityRepository.currentTimestamp()
+        val currentSnapshot = snapshot(bill)
+        prepareLegacyAllocationIfRequired(bill, currentSnapshot)
         val participant = billParticipantRepository.save(
             BillParticipant(
                 billId = billId,
@@ -253,8 +276,16 @@ class BillSplitService(
                 updatedAt = now
             )
         )
+        val candidateParticipants = currentSnapshot.participants + participant
+        val candidate = calculateCandidate(currentSnapshot.copy(participants = candidateParticipants), currentSnapshot.claims)
+        persistAllocationRows(
+            participants = candidateParticipants,
+            candidateClaims = currentSnapshot.claims,
+            allocation = candidate,
+            now = now
+        )
         val savedBill = billRepository.save(
-            bill.copy(allocationVersion = bill.allocationVersion + 1, updatedAt = now)
+            bill.copy(allocationVersion = nextAllocationVersion(bill), updatedAt = now)
         )
         return JoinBillResponse(
             participantToken = participant.participantToken,
@@ -293,6 +324,7 @@ class BillSplitService(
         if (participant.isPaid && currentSelected != requestedItemIds) {
             throw BillPaidAllocationConflictException()
         }
+        val legacyPreparation = prepareLegacyAllocationIfRequired(bill, currentSnapshot)
 
         val candidateClaims = currentSnapshot.claims
             .filterNot { it.participantId == participantId } +
@@ -305,7 +337,7 @@ class BillSplitService(
             }
         val candidate = calculateCandidate(currentSnapshot, candidateClaims)
         validatePaidFreeze(currentSnapshot, candidate, candidateClaims)
-        if (currentSelected == requestedItemIds) {
+        if (currentSelected == requestedItemIds && !legacyPreparation.required) {
             return guestSummary(bill, participant)
         }
 
@@ -315,7 +347,7 @@ class BillSplitService(
             snapshot = currentSnapshot,
             candidateClaims = candidateClaims,
             allocation = candidate,
-            incrementVersion = true
+            targetVersion = nextAllocationVersion(bill)
         )
         val refreshedBill = billRepository.findById(billId) ?: throw GuestBillNotFoundException()
         val refreshedParticipant = billParticipantRepository.findById(participantId) ?: throw ParticipantNotFoundException()
@@ -357,14 +389,47 @@ class BillSplitService(
         if (bill.allocationVersion != expectedVersion) throw StaleBillException()
     }
 
+    private fun nextAllocationVersion(bill: Bill): Long =
+        if (bill.allocationVersion == LEGACY_ALLOCATION_VERSION) INITIAL_ALLOCATION_VERSION else bill.allocationVersion + 1
+
+    private fun prepareLegacyAllocationIfRequired(bill: Bill, snapshot: BillSnapshot): LegacyAllocationPreparation {
+        if (bill.allocationVersion != LEGACY_ALLOCATION_VERSION) {
+            return LegacyAllocationPreparation(required = false, snapshot = snapshot)
+        }
+        if (snapshot.participants.any { it.isPaid }) {
+            throw BillReconciliationRequiredException()
+        }
+        return LegacyAllocationPreparation(required = true, snapshot = snapshot)
+    }
+
     private suspend fun persistAllocations(
         bill: Bill,
         snapshot: BillSnapshot,
         candidateClaims: List<BillItemClaim>,
         allocation: BillAllocationResult,
-        incrementVersion: Boolean
+        targetVersion: Long
     ): Bill {
         val now = billIntegrityRepository.currentTimestamp()
+        persistAllocationRows(
+            participants = snapshot.participants,
+            candidateClaims = candidateClaims,
+            allocation = allocation,
+            now = now
+        )
+        return billRepository.save(
+            bill.copy(
+                allocationVersion = targetVersion,
+                updatedAt = now
+            )
+        )
+    }
+
+    private suspend fun persistAllocationRows(
+        participants: List<BillParticipant>,
+        candidateClaims: List<BillItemClaim>,
+        allocation: BillAllocationResult,
+        now: Instant
+    ) {
         billItemClaimRepository.saveAll(
             candidateClaims.map { claim ->
                 claim.copy(
@@ -375,7 +440,7 @@ class BillSplitService(
             }
         ).toList()
         billParticipantRepository.saveAll(
-            snapshot.participants.map { participant ->
+            participants.map { participant ->
                 val participantAllocation = allocation.participants[requireNotNull(participant.id)]
                     ?: BillParticipantAllocation(zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount())
                 participant.copy(
@@ -387,12 +452,6 @@ class BillSplitService(
                 )
             }
         ).toList()
-        return billRepository.save(
-            bill.copy(
-                allocationVersion = if (incrementVersion) bill.allocationVersion + 1 else bill.allocationVersion,
-                updatedAt = now
-            )
-        )
     }
 
     private fun calculateCandidate(snapshot: BillSnapshot, candidateClaims: List<BillItemClaim>): BillAllocationResult =
@@ -540,6 +599,8 @@ class BillSplitService(
     }
 }
 
+private const val LEGACY_ALLOCATION_VERSION: Long = 0
+
 private data class BillSnapshot(
     val bill: Bill,
     val items: List<BillItem>,
@@ -548,6 +609,14 @@ private data class BillSnapshot(
     val allocation: BillAllocationResult,
     val itemsById: Map<UUID, BillItem>,
     val claimsByParticipant: Map<UUID, List<BillItemClaim>>
+) {
+    val projectsLegacyAllocation: Boolean =
+        bill.allocationVersion == LEGACY_ALLOCATION_VERSION && participants.none { it.isPaid }
+}
+
+private data class LegacyAllocationPreparation(
+    val required: Boolean,
+    val snapshot: BillSnapshot
 )
 
 private fun zeroAmount(): BigDecimal = BigDecimal.ZERO.setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
@@ -617,20 +686,31 @@ private fun BillParticipant.toResponse(snapshot: BillSnapshot): BillParticipantR
     val participantId = requireNotNull(id)
     val claims = snapshot.claimsByParticipant[participantId].orEmpty()
     val allocation = snapshot.allocation.participants[participantId]
-    val rawItemShare = claims.fold(zeroAmount()) { sum, claim -> sum + claim.allocatedAmount }
+    val claimAmount = { claim: BillItemClaim ->
+        if (snapshot.projectsLegacyAllocation) {
+            snapshot.allocation.claimAllocations[BillAllocationClaimKey(claim.participantId, claim.billItemId)] ?: zeroAmount()
+        } else {
+            claim.allocatedAmount
+        }
+    }
+    val subtotalShareResponse = if (snapshot.projectsLegacyAllocation) allocation?.subtotalShare ?: zeroAmount() else subtotalShare
+    val taxShareResponse = if (snapshot.projectsLegacyAllocation) allocation?.taxShare ?: zeroAmount() else taxShare
+    val serviceChargeShareResponse = if (snapshot.projectsLegacyAllocation) allocation?.serviceChargeShare ?: zeroAmount() else serviceChargeShare
+    val totalOwedResponse = if (snapshot.projectsLegacyAllocation) allocation?.totalOwed ?: zeroAmount() else totalOwed
+    val rawItemShare = claims.fold(zeroAmount()) { sum, claim -> sum + claimAmount(claim) }
         .setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
-    val lineAdjustmentShare = allocation?.lineAdjustmentShare ?: subtotalShare.subtract(rawItemShare)
+    val lineAdjustmentShare = allocation?.lineAdjustmentShare ?: subtotalShareResponse.subtract(rawItemShare)
         .setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
     val totalAdjustmentShare = allocation?.totalAdjustmentShare
-        ?: totalOwed.subtract(subtotalShare).subtract(taxShare).subtract(serviceChargeShare)
+        ?: totalOwedResponse.subtract(subtotalShareResponse).subtract(taxShareResponse).subtract(serviceChargeShareResponse)
             .setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
     return BillParticipantResponse(
         id = participantId,
         displayName = displayName,
-        subtotalShare = subtotalShare.toPlainString(),
-        taxShare = taxShare.toPlainString(),
-        serviceChargeShare = serviceChargeShare.toPlainString(),
-        totalOwed = totalOwed.toPlainString(),
+        subtotalShare = subtotalShareResponse.toPlainString(),
+        taxShare = taxShareResponse.toPlainString(),
+        serviceChargeShare = serviceChargeShareResponse.toPlainString(),
+        totalOwed = totalOwedResponse.toPlainString(),
         lineAdjustmentShare = lineAdjustmentShare.toPlainString(),
         totalAdjustmentShare = totalAdjustmentShare.toPlainString(),
         allocationVersion = snapshot.bill.allocationVersion,
@@ -645,7 +725,7 @@ private fun BillParticipant.toResponse(snapshot: BillSnapshot): BillParticipantR
             BillParticipantItemResponse(
                 itemId = requireNotNull(item.id),
                 itemName = item.name,
-                allocatedAmount = claim.allocatedAmount.toPlainString()
+                allocatedAmount = claimAmount(claim).toPlainString()
             )
         }
     )

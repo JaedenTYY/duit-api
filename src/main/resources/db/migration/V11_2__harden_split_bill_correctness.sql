@@ -44,6 +44,7 @@ ALTER TABLE bill_participants
                 AND paid_at IS NOT NULL
                 AND paid_amount IS NOT NULL
                 AND paid_amount > 0
+                AND paid_amount = total_owed
                 AND paid_allocation_version IS NOT NULL
                 AND paid_allocation_version >= 0
             )
@@ -56,6 +57,9 @@ ALTER TABLE bill_participants
             )
             OR
             (
+                join_key_hash IS NOT NULL
+                AND join_request_hash IS NOT NULL
+                AND
                 join_key_hash ~ '^[0-9a-f]{64}$'
                 AND join_request_hash ~ '^[0-9a-f]{64}$'
             )

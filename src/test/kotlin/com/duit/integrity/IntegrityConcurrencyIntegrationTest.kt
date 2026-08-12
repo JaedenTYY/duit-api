@@ -2,8 +2,10 @@ package com.duit.integrity
 
 import com.duit.bill.CreatePaymentQrProfileRequest
 import com.duit.bill.BillPaidAllocationConflictException
+import com.duit.bill.BillPaymentQrProfileRequest
 import com.duit.bill.BillSplitService
 import com.duit.bill.JoinBillRequest
+import com.duit.bill.MarkPaidRequest
 import com.duit.bill.SelectBillItemsRequest
 import com.duit.bill.PaymentQrProfileService
 import com.duit.anomaly.AnomalyConflictException
@@ -613,6 +615,28 @@ class IntegrityConcurrencyIntegrationTest {
     }
 
     @Test
+    fun `join idempotency hashes require all-or-nothing valid hash pairs`() = runBlocking {
+        seedSplitBill("join-hash-check", listOf(ITEM_A to "1.0000"))
+        val validKey = "a".repeat(64)
+        val validRequest = "b".repeat(64)
+        val malformed = "g".repeat(64)
+
+        insertParticipantWithJoinHashes(PARTICIPANT_A, "null-null", null, null)
+        insertParticipantWithJoinHashes(PARTICIPANT_B, "valid-valid", validKey, validRequest)
+
+        assertEquals(2L, scalar("SELECT count(*) FROM bill_participants WHERE bill_id = '$BILL_A'"))
+        assertThrows(DataIntegrityViolationException::class.java) {
+            runBlocking { insertParticipantWithJoinHashes(PARTICIPANT_C, "valid-null", validKey.replaceFirst('a', 'c'), null) }
+        }
+        assertThrows(DataIntegrityViolationException::class.java) {
+            runBlocking { insertParticipantWithJoinHashes(PARTICIPANT_D, "null-valid", null, validRequest.replaceFirst('b', 'c')) }
+        }
+        assertThrows(DataIntegrityViolationException::class.java) {
+            runBlocking { insertParticipantWithJoinHashes(PARTICIPANT_E, "malformed", malformed, validRequest.replaceFirst('b', 'd')) }
+        }
+    }
+
+    @Test
     fun `different guest join keys permit intentional duplicate display names`() = runBlocking {
         seedSplitBill("join-intentional", listOf(ITEM_A to "10.0000"))
 
@@ -737,6 +761,122 @@ class IntegrityConcurrencyIntegrationTest {
         }
         assertEquals(1L, scalar("SELECT count(*) FROM bill_item_claims WHERE bill_item_id = '$ITEM_A'"))
         assertEquals("10.0000", text("SELECT total_owed::text FROM bill_participants WHERE id = '$firstId'"))
+    }
+
+    @Test
+    fun `legacy read projects authoritative allocation and mark paid upgrades before settlement`() = runBlocking {
+        seedLegacyOldRoundedBill("legacy-paid")
+
+        val read = billSplitService.getOwnerBill(USER_A_UUID, UUID.fromString(BILL_A))
+        val participantTotals = read.participants.sortedBy { it.joinedAt }.map { it.totalOwed }
+        assertEquals(listOf("3.3400", "3.3300", "3.3300"), participantTotals)
+        assertEquals("0.0000", read.unallocatedTotal)
+        assertEquals(BigDecimal("10.0000"), participantTotals.sumDecimal())
+        assertEquals(0L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
+        assertEquals(
+            listOf("3.3300", "3.3300", "3.3300"),
+            texts("SELECT total_owed::text FROM bill_participants WHERE bill_id = '$BILL_A' ORDER BY joined_at")
+        )
+
+        val paid = billSplitService.markPaid(
+            USER_A_UUID,
+            UUID.fromString(BILL_A),
+            MarkPaidRequest(UUID.fromString(PARTICIPANT_A), true, 0)
+        )
+
+        assertEquals(1L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
+        assertEquals(listOf("3.3400", "3.3300", "3.3300"), legacyClaimAllocations())
+        assertEquals(
+            listOf("3.3400", "3.3300", "3.3300"),
+            texts("SELECT total_owed::text FROM bill_participants WHERE bill_id = '$BILL_A' ORDER BY joined_at")
+        )
+        assertTrue(paid.isPaid)
+        assertEquals("3.3400", paid.paidAmount)
+        assertEquals(1L, paid.paidAllocationVersion)
+        assertEquals("3.3400", text("SELECT paid_amount::text FROM bill_participants WHERE id = '$PARTICIPANT_A'"))
+        assertEquals(1L, scalar("SELECT paid_allocation_version FROM bill_participants WHERE id = '$PARTICIPANT_A'"))
+    }
+
+    @Test
+    fun `legacy guest join upgrades existing unpaid allocations once`() = runBlocking {
+        seedLegacyOldRoundedBill("legacy-join")
+
+        val joined = billSplitService.joinGuestBill(
+            "legacy-join",
+            JoinBillRequest("New Guest"),
+            "legacy-join-key"
+        )
+
+        assertEquals(1L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
+        assertEquals(4L, scalar("SELECT count(*) FROM bill_participants WHERE bill_id = '$BILL_A'"))
+        assertEquals(listOf("3.3400", "3.3300", "3.3300"), legacyClaimAllocations())
+        assertEquals(
+            listOf("3.3400", "3.3300", "3.3300", "0.0000"),
+            texts("SELECT total_owed::text FROM bill_participants WHERE bill_id = '$BILL_A' ORDER BY joined_at")
+        )
+        assertEquals("0.0000", joined.summary.totalOwed)
+    }
+
+    @Test
+    fun `legacy QR assignment upgrades allocations once while same-profile replay is a no-op`() = runBlocking {
+        seedLegacyOldRoundedBill("legacy-qr")
+        seedOwnerProfiles()
+        databaseClient.sql("UPDATE bills SET payment_qr_profile_id = '$PROFILE_A' WHERE id = '$BILL_A'")
+            .fetch().rowsUpdated().awaitSingle()
+
+        val replay = billSplitService.setPaymentQrProfile(
+            USER_A_UUID,
+            UUID.fromString(BILL_A),
+            BillPaymentQrProfileRequest(UUID.fromString(PROFILE_A), 0)
+        )
+        assertEquals(0L, replay.allocationVersion)
+        assertEquals(0L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
+        assertEquals(
+            listOf("3.3300", "3.3300", "3.3300"),
+            texts("SELECT total_owed::text FROM bill_participants WHERE bill_id = '$BILL_A' ORDER BY joined_at")
+        )
+
+        val changed = billSplitService.setPaymentQrProfile(
+            USER_A_UUID,
+            UUID.fromString(BILL_A),
+            BillPaymentQrProfileRequest(UUID.fromString(PROFILE_B), 0)
+        )
+        assertEquals(1L, changed.allocationVersion)
+        assertEquals(PROFILE_B, text("SELECT payment_qr_profile_id::text FROM bills WHERE id = '$BILL_A'"))
+        assertEquals(listOf("3.3400", "3.3300", "3.3300"), legacyClaimAllocations())
+        assertEquals(BigDecimal("10.0000"), changed.participants.map { it.totalOwed }.sumDecimal())
+    }
+
+    @Test
+    fun `legacy same selection upgrades allocation and stale same-selection retry replays current state`() = runBlocking {
+        seedLegacyOldRoundedBill("legacy-selection")
+
+        val upgraded = billSplitService.selectGuestItems(
+            "legacy-selection",
+            SelectBillItemsRequest(
+                participantToken = "legacy-token-a",
+                itemIds = listOf(UUID.fromString(ITEM_A)),
+                expectedAllocationVersion = 0
+            )
+        )
+
+        assertEquals(1L, upgraded.allocationVersion)
+        assertEquals("3.3400", upgraded.totalOwed)
+        assertEquals(listOf("3.3400", "3.3300", "3.3300"), legacyClaimAllocations())
+        assertEquals(1L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
+
+        val replay = billSplitService.selectGuestItems(
+            "legacy-selection",
+            SelectBillItemsRequest(
+                participantToken = "legacy-token-a",
+                itemIds = listOf(UUID.fromString(ITEM_A)),
+                expectedAllocationVersion = 0
+            )
+        )
+
+        assertEquals(1L, replay.allocationVersion)
+        assertEquals(upgraded, replay)
+        assertEquals(1L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
     }
 
     @Test
@@ -1128,6 +1268,10 @@ class IntegrityConcurrencyIntegrationTest {
         .map { row, _ -> requireNotNull(row.get(0, UUID::class.java)) }
         .one().awaitSingle()
 
+    private suspend fun texts(sql: String): List<String> = databaseClient.sql(sql)
+        .map { row, _ -> requireNotNull(row.get(0, String::class.java)) }
+        .all().collectList().awaitSingle()
+
     private fun request(amount: String = "12.0000") = CreateTransactionRequest(
         amount = amount,
         currency = "MYR",
@@ -1141,6 +1285,23 @@ class IntegrityConcurrencyIntegrationTest {
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
+
+    private suspend fun insertParticipantWithJoinHashes(
+        participantId: String,
+        token: String,
+        joinKeyHash: String?,
+        joinRequestHash: String?
+    ) {
+        databaseClient.sql(
+            """
+            INSERT INTO bill_participants(
+              id,bill_id,display_name,participant_token,join_key_hash,join_request_hash
+            ) VALUES (
+              '$participantId','$BILL_A','Hash Check','$token',${joinKeyHash.sqlLiteral()},${joinRequestHash.sqlLiteral()}
+            )
+            """.trimIndent()
+        ).fetch().rowsUpdated().awaitSingle()
+    }
 
     private suspend fun seedSplitBill(shareToken: String, items: List<Pair<String, String>>) {
         val subtotal = items.fold(BigDecimal.ZERO) { acc, (_, value) -> acc + BigDecimal(value) }
@@ -1163,6 +1324,45 @@ class IntegrityConcurrencyIntegrationTest {
         items.joinToString(",") { (id, value) ->
             "('$id','$BILL_A','Item $id',1.0000,$value,$value)"
         }
+
+    private suspend fun seedLegacyOldRoundedBill(shareToken: String) {
+        databaseClient.sql(
+            """
+            INSERT INTO bills(
+              id,owner_user_id,share_token,currency,subtotal,tax_amount,service_charge,total_amount,expires_at,allocation_version
+            ) VALUES (
+              '$BILL_A','$USER_A','$shareToken','MYR',10.0000,0.0000,0.0000,10.0000,'2027-01-01T00:00:00Z',0
+            );
+            INSERT INTO bill_items(id,bill_id,name,quantity,unit_price,line_total)
+            VALUES ('$ITEM_A','$BILL_A','Shared item',1.0000,10.0000,10.0000);
+            INSERT INTO bill_participants(
+              id,bill_id,display_name,participant_token,subtotal_share,tax_share,service_charge_share,total_owed,joined_at,updated_at
+            ) VALUES
+              ('$PARTICIPANT_A','$BILL_A','A','legacy-token-a',3.3300,0.0000,0.0000,3.3300,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+              ('$PARTICIPANT_B','$BILL_A','B','legacy-token-b',3.3300,0.0000,0.0000,3.3300,'2026-01-01T00:00:01Z','2026-01-01T00:00:01Z'),
+              ('$PARTICIPANT_C','$BILL_A','C','legacy-token-c',3.3300,0.0000,0.0000,3.3300,'2026-01-01T00:00:02Z','2026-01-01T00:00:02Z');
+            INSERT INTO bill_item_claims(id,bill_id,participant_id,bill_item_id,allocated_amount,selected_at)
+            VALUES
+              ('$CLAIM_A','$BILL_A','$PARTICIPANT_A','$ITEM_A',3.3333,'2026-01-01T00:00:00Z'),
+              ('$CLAIM_B','$BILL_A','$PARTICIPANT_B','$ITEM_A',3.3333,'2026-01-01T00:00:01Z'),
+              ('$CLAIM_C','$BILL_A','$PARTICIPANT_C','$ITEM_A',3.3333,'2026-01-01T00:00:02Z')
+            """.trimIndent()
+        ).fetch().rowsUpdated().awaitSingle()
+    }
+
+    private suspend fun seedOwnerProfiles() {
+        databaseClient.sql(
+            """
+            INSERT INTO payment_qr_profiles(id,user_id,provider,display_name,qr_payload)
+            VALUES
+              ('$PROFILE_A','$USER_A','bank','A','a'),
+              ('$PROFILE_B','$USER_A','bank','B','b')
+            """.trimIndent()
+        ).fetch().rowsUpdated().awaitSingle()
+    }
+
+    private suspend fun legacyClaimAllocations(): List<String> =
+        texts("SELECT allocated_amount::text FROM bill_item_claims WHERE bill_id = '$BILL_A' ORDER BY selected_at")
 
     private suspend fun seedTwoBills() {
         databaseClient.sql(
@@ -1194,6 +1394,13 @@ class IntegrityConcurrencyIntegrationTest {
         private const val ITEM_A = "40000000-0000-4000-8000-000000000001"
         private const val ITEM_B = "40000000-0000-4000-8000-000000000002"
         private const val PARTICIPANT_A = "50000000-0000-4000-8000-000000000001"
+        private const val PARTICIPANT_B = "50000000-0000-4000-8000-000000000002"
+        private const val PARTICIPANT_C = "50000000-0000-4000-8000-000000000003"
+        private const val PARTICIPANT_D = "50000000-0000-4000-8000-000000000004"
+        private const val PARTICIPANT_E = "50000000-0000-4000-8000-000000000005"
+        private const val CLAIM_A = "60000000-0000-4000-8000-000000000001"
+        private const val CLAIM_B = "60000000-0000-4000-8000-000000000002"
+        private const val CLAIM_C = "60000000-0000-4000-8000-000000000003"
 
         @Container
         @JvmStatic
@@ -1220,3 +1427,8 @@ class IntegrityConcurrencyIntegrationTest {
         }
     }
 }
+
+private fun String?.sqlLiteral(): String = this?.let { "'$it'" } ?: "NULL"
+
+private fun List<String>.sumDecimal(): BigDecimal =
+    fold(BigDecimal.ZERO.setScale(4)) { sum, value -> sum + BigDecimal(value) }.setScale(4)
