@@ -77,4 +77,3 @@ class ReceiptIntegrityRepository(
 }
 
 class ReceiptConflictException : RuntimeException("Receipt source is already terminal")
-

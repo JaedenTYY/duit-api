@@ -75,4 +75,3 @@ class ManualTransactionCommandPolicy(
 class InvalidIdempotencyKeyException : RuntimeException("Invalid idempotency key")
 class IdempotencyConflictException : RuntimeException("Idempotency key was used for a different request")
 class IdempotencyInProgressException : RuntimeException("Idempotent operation is still in progress")
-

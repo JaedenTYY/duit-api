@@ -18,4 +18,3 @@ class BillIntegrityRepository(
             ?: throw BillNotFoundException()
     }
 }
-

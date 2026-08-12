@@ -146,4 +146,3 @@ class FinancialIdempotencyRepository(
             expiresAt = requireNotNull(row.get("expires_at", Instant::class.java))
         )
 }
-
