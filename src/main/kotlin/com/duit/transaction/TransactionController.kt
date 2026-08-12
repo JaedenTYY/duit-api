@@ -3,6 +3,9 @@ package com.duit.transaction
 import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
 import jakarta.validation.Valid
+import jakarta.validation.constraints.Pattern
+import jakarta.validation.constraints.PositiveOrZero
+import jakarta.validation.constraints.Size
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.*
@@ -12,7 +15,10 @@ import java.util.UUID
 
 @RestController
 @RequestMapping("/transactions")
-class TransactionController(private val transactionService: TransactionService) {
+class TransactionController(
+    private val transactionService: TransactionService,
+    private val idempotencyService: com.duit.integrity.IdempotencyService
+) {
 
     @GetMapping
     suspend fun listTransactions(
@@ -36,10 +42,14 @@ class TransactionController(private val transactionService: TransactionService) 
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun createTransaction(
         @AuthenticationPrincipal userId: UUID,
+        @RequestHeader("Idempotency-Key")
+        @Size(min = 1, max = 128)
+        @Pattern(regexp = "[A-Za-z0-9._:-]+")
+        idempotencyKey: String,
         @Valid @RequestBody request: CreateTransactionRequest,
         exchange: ServerWebExchange
     ): ApiResponse<TransactionResponse> =
-        transactionService.createTransaction(userId, request).toApiResponse(exchange)
+        idempotencyService.createTransaction(userId, idempotencyKey, request).toApiResponse(exchange)
 
     @PatchMapping("/{id}")
     suspend fun updateTransaction(
@@ -54,8 +64,9 @@ class TransactionController(private val transactionService: TransactionService) 
     @ResponseStatus(HttpStatus.NO_CONTENT)
     suspend fun deleteTransaction(
         @AuthenticationPrincipal userId: UUID,
-        @PathVariable id: UUID
-    ) = transactionService.deleteTransaction(userId, id)
+        @PathVariable id: UUID,
+        @RequestParam @PositiveOrZero expectedVersion: Long
+    ) = transactionService.deleteTransaction(userId, id, expectedVersion)
 
     @GetMapping("/summary/monthly")
     suspend fun getMonthlySummary(

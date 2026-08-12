@@ -15,6 +15,8 @@ data class ReceiptItem(
     val receiptExtractionId: UUID,
     @Column("transaction_id")
     val transactionId: UUID? = null,
+    @Column("transaction_occurred_at")
+    val transactionOccurredAt: Instant? = null,
     val name: String,
     val quantity: BigDecimal,
     @Column("unit_price")

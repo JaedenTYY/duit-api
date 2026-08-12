@@ -128,10 +128,14 @@ class GmailConnectionService(
             .thenReturn(GmailDisconnectResponse(disconnected = true))
 
     private fun persistDisconnect(userId: UUID, deleteExtractions: Boolean): Mono<Void> {
-        val work = repository.disconnect(userId).then(
-            if (deleteExtractions) repository.deleteExtractions(userId).then()
-            else Mono.empty()
-        )
+        val erase = if (deleteExtractions) {
+            repository.tombstoneExtractions(userId)
+                .then(repository.deleteExtractions(userId))
+                .then()
+        } else Mono.empty()
+        val work = repository.findConnectionForUpdate(userId)
+            .then(erase)
+            .then(repository.disconnect(userId))
         return transactionalOperator.transactional(work)
             .doOnSuccess { privacyMetrics.localPersistence("success") }
             .onErrorMap { error ->
@@ -149,6 +153,7 @@ class GmailSyncService(
     private val messageProviderService: GmailMessageProviderService,
     private val parsingService: EmailReceiptParsingService,
     private val categoryResolutionService: MerchantCategoryResolutionService,
+    private val persistenceService: GmailExtractionPersistenceService,
     private val deletionGuard: DeletionGuard
 ) {
     fun sync(userId: UUID): Mono<GmailSyncResponse> =
@@ -172,7 +177,7 @@ class GmailSyncService(
                                         )
                                     }
                                         .flatMap { categorisation ->
-                                            deletionGuard.ensureActive(userId).then(repository.insertExtraction(
+                                            deletionGuard.ensureActive(userId).then(persistenceService.persistIfConnected(
                                                 userId,
                                                 message,
                                                 parsed,
@@ -224,7 +229,8 @@ class GmailExtractionService(
             .flatMap { extraction ->
                 when (extraction.status) {
                     EmailExtractionStatus.confirmed -> Mono.just(extraction.toResponse())
-                    EmailExtractionStatus.skipped -> Mono.error(
+                    EmailExtractionStatus.skipped,
+                    EmailExtractionStatus.transaction_deleted -> Mono.error(
                         GmailExtractionConflictException("Skipped email extraction cannot be confirmed")
                     )
                     EmailExtractionStatus.pending -> {
@@ -247,15 +253,22 @@ class GmailExtractionService(
                                 categoryId = categoryId,
                                 description = "${extraction.sender}: ${extraction.subject}".take(500),
                                 occurredAt = extraction.occurredAt,
+                                source = "gmail",
                                 rememberMerchantCategory = request.rememberMerchantCategory,
                                 preferenceSource = UserMerchantCategoryPreferenceSource.GMAIL_REVIEW
                             )
                         }.flatMap { transaction ->
-                            repository.markConfirmed(extraction.id, transaction.id)
+                            repository.markConfirmed(
+                                userId,
+                                extraction.id,
+                                transaction.id,
+                                transaction.occurredAt
+                            )
                                 .thenReturn(
                                     extraction.copy(
                                         status = EmailExtractionStatus.confirmed,
-                                        transactionId = transaction.id
+                                        transactionId = transaction.id,
+                                        transactionOccurredAt = transaction.occurredAt
                                     ).toResponse()
                                 )
                         }

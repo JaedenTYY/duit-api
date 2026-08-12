@@ -1,5 +1,12 @@
 # Privacy and data lifecycle
 
+Phase 2 integrity metadata is documented in
+[`TRANSACTION_INTEGRITY.md`](TRANSACTION_INTEGRITY.md). The 24-hour hashed
+idempotency records, receipt image hashes, and privacy-minimal Gmail source
+tombstones are user-associated technical metadata. They cascade on full account
+deletion. Gmail tombstones intentionally survive only the narrower "disconnect
+and delete extractions" action to prevent provider replay.
+
 ## Scope and claims
 
 This document records the behavior implemented in Duit's V1–V11 database

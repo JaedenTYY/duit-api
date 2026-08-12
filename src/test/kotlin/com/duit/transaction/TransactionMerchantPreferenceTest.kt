@@ -13,6 +13,7 @@ import com.duit.merchant.UserMerchantCategoryPreferenceService
 import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -23,6 +24,7 @@ import java.util.UUID
 
 class TransactionMerchantPreferenceTest {
     private val transactionRepository = mockk<TransactionRepository>()
+    private val mutationRepository = mockk<TransactionMutationRepository>()
     private val transactionSummaryRepository = mockk<TransactionSummaryRepository>()
     private val categoryRepository = mockk<CategoryRepository>()
     private val merchantService = mockk<MerchantService>()
@@ -31,16 +33,21 @@ class TransactionMerchantPreferenceTest {
     private val preferenceService = mockk<UserMerchantCategoryPreferenceService>()
     private val anomalyDetectionService = mockk<AnomalyDetectionService>()
     private val service = TransactionService(
-        transactionRepository,
-        transactionSummaryRepository,
-        categoryRepository,
-        merchantService,
-        merchantRepository,
-        resolutionService,
-        preferenceService,
-        anomalyDetectionService,
-        mockk(relaxed = true),
-        com.duit.financial.ReportingPeriodPolicy()
+        transactionRepository = transactionRepository,
+        transactionMutationRepository = mutationRepository,
+        transactionProvenanceRepository = mockk(),
+        transactionSummaryRepository = transactionSummaryRepository,
+        categoryRepository = categoryRepository,
+        merchantService = merchantService,
+        merchantRepository = merchantRepository,
+        categoryResolutionService = resolutionService,
+        preferenceService = preferenceService,
+        anomalyDetectionService = anomalyDetectionService,
+        deletionGuard = mockk(relaxed = true),
+        reportingPeriodPolicy = com.duit.financial.ReportingPeriodPolicy(),
+        manualTransactionCommandPolicy = com.duit.integrity.ManualTransactionCommandPolicy(
+            com.duit.merchant.MerchantCanonicalizer()
+        )
     )
 
     @Test
@@ -134,16 +141,22 @@ class TransactionMerchantPreferenceTest {
         val transaction = transaction(userId, merchantId, originalCategoryId)
         val merchant = Merchant(merchantId, "Shared Merchant", "sharedmerchant", originalCategoryId)
         val category = Category(correctedCategoryId, "Transport", null, null)
-        coEvery { transactionRepository.findByIdAndUserId(transaction.id!!, userId) } returns transaction
+        every { mutationRepository.findForUpdate(transaction.id!!, userId) } returns reactor.core.publisher.Mono.just(transaction)
         coEvery { preferenceService.requireCategory(correctedCategoryId) } returns Unit
-        coEvery { transactionRepository.save(any()) } answers { firstArg<Transaction>() }
+        every { mutationRepository.update(transaction, any(), transaction.version) } answers {
+            reactor.core.publisher.Mono.just(arg<Transaction>(1).copy(version = transaction.version + 1))
+        }
         coEvery { categoryRepository.findById(correctedCategoryId) } returns category
         coEvery { merchantRepository.findById(merchantId) } returns merchant
 
         val response = service.updateTransaction(
             userId,
             transaction.id!!,
-            UpdateTransactionRequest(categoryId = correctedCategoryId, rememberMerchantCategory = false)
+            UpdateTransactionRequest(
+                expectedVersion = transaction.version,
+                categoryId = correctedCategoryId,
+                rememberMerchantCategory = false
+            )
         )
 
         assertEquals(correctedCategoryId, response.categoryId)
@@ -160,9 +173,11 @@ class TransactionMerchantPreferenceTest {
         val transaction = transaction(userId, merchantId, originalCategoryId)
         val merchant = Merchant(merchantId, "Shared Merchant", "sharedmerchant", originalCategoryId)
         val category = Category(correctedCategoryId, "Transport", null, null)
-        coEvery { transactionRepository.findByIdAndUserId(transaction.id!!, userId) } returns transaction
+        every { mutationRepository.findForUpdate(transaction.id!!, userId) } returns reactor.core.publisher.Mono.just(transaction)
         coEvery { preferenceService.requireCategory(correctedCategoryId) } returns Unit
-        coEvery { transactionRepository.save(any()) } answers { firstArg<Transaction>() }
+        every { mutationRepository.update(transaction, any(), transaction.version) } answers {
+            reactor.core.publisher.Mono.just(arg<Transaction>(1).copy(version = transaction.version + 1))
+        }
         coEvery { categoryRepository.findById(correctedCategoryId) } returns category
         coEvery { merchantRepository.findById(merchantId) } returns merchant
         coEvery {
@@ -177,7 +192,11 @@ class TransactionMerchantPreferenceTest {
         service.updateTransaction(
             userId,
             transaction.id!!,
-            UpdateTransactionRequest(categoryId = correctedCategoryId, rememberMerchantCategory = true)
+            UpdateTransactionRequest(
+                expectedVersion = transaction.version,
+                categoryId = correctedCategoryId,
+                rememberMerchantCategory = true
+            )
         )
 
         coVerify(exactly = 1) {

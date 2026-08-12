@@ -57,11 +57,19 @@ data class ReceiptExtractionResponse(
     val extractedData: ExtractedReceiptDataResponse,
     val rawOcrText: String,
     val confidence: String,
+    val duplicateImageWarning: Boolean = false,
     val suggestedCategoryId: UUID? = null,
     val suggestedCategoryName: String? = null,
     val similarityScore: Double? = null,
     val categorisationConfidence: String? = null,
     val categorisationMessage: String? = null
+)
+
+data class ReceiptItemDraft(
+    val name: String,
+    val quantity: BigDecimal,
+    val unitPrice: BigDecimal,
+    val lineTotal: BigDecimal
 )
 
 data class ConfirmExtractionRequest(

@@ -69,21 +69,23 @@ class StatementRepository(
             .map { row, _ -> mapUpload(row) }
             .one()
 
-    fun insertRow(uploadId: UUID, row: CategorisedStatementDraft): Mono<Void> {
+    fun insertRow(uploadId: UUID, userId: UUID, row: CategorisedStatementDraft): Mono<Void> {
         var spec = databaseClient.sql(
             """
             INSERT INTO statement_rows (
-                upload_id, row_hash, occurred_at, description, merchant_name, amount,
+                upload_id, user_id, source_row_index, row_hash, occurred_at, description, merchant_name, amount,
                 currency, direction, suggested_category_id, categorisation_confidence
             )
             VALUES (
-                :uploadId, :rowHash, :occurredAt, :description, :merchantName, :amount,
+                :uploadId, :userId, :sourceRowIndex, :rowHash, :occurredAt, :description, :merchantName, :amount,
                 :currency, :direction, :categoryId, :confidence
             )
-            ON CONFLICT (upload_id, row_hash) DO NOTHING
+            ON CONFLICT (upload_id, source_row_index) DO NOTHING
             """.trimIndent()
         )
             .bind("uploadId", uploadId)
+            .bind("userId", userId)
+            .bind("sourceRowIndex", row.sourceRowIndex)
             .bind("rowHash", row.rowHash)
             .bind("occurredAt", row.draft.occurredAt)
             .bind("description", row.draft.description)
@@ -102,14 +104,14 @@ class StatementRepository(
         val lockClause = if (lock) "FOR UPDATE OF sr" else ""
         return databaseClient.sql(
             """
-            SELECT sr.id, sr.upload_id, sr.row_hash, sr.occurred_at, sr.description,
+            SELECT sr.id, sr.upload_id, sr.user_id, sr.source_row_index, sr.row_hash, sr.occurred_at, sr.description,
                    sr.merchant_name, sr.amount, sr.currency, sr.direction,
                    sr.suggested_category_id, c.name AS suggested_category_name,
-                   sr.categorisation_confidence, sr.status, sr.transaction_id
+                   sr.categorisation_confidence, sr.status, sr.transaction_id, sr.transaction_occurred_at
             FROM statement_rows sr
             LEFT JOIN categories c ON c.id = sr.suggested_category_id
             WHERE sr.upload_id = :uploadId
-            ORDER BY sr.occurred_at ASC, sr.id ASC
+            ORDER BY sr.source_row_index ASC
             $lockClause
             """.trimIndent()
         )
@@ -118,16 +120,25 @@ class StatementRepository(
             .all()
     }
 
-    fun markImported(rowId: UUID, transactionId: UUID): Mono<Void> =
+    fun markImported(
+        rowId: UUID,
+        userId: UUID,
+        transactionId: UUID,
+        transactionOccurredAt: Instant
+    ): Mono<Void> =
         databaseClient.sql(
             """
             UPDATE statement_rows
-            SET status = 'imported', transaction_id = :transactionId
-            WHERE id = :rowId AND status = 'pending'
+            SET status = 'imported',
+                transaction_id = :transactionId,
+                transaction_occurred_at = :transactionOccurredAt
+            WHERE id = :rowId AND user_id = :userId AND status = 'pending'
             """.trimIndent()
         )
             .bind("transactionId", transactionId)
+            .bind("transactionOccurredAt", transactionOccurredAt)
             .bind("rowId", rowId)
+            .bind("userId", userId)
             .fetch()
             .rowsUpdated()
             .flatMap { updated ->
@@ -185,6 +196,8 @@ class StatementRepository(
     private fun mapStatementRow(row: Row) = StatementRow(
         id = requireNotNull(row.get("id", UUID::class.java)),
         uploadId = requireNotNull(row.get("upload_id", UUID::class.java)),
+        userId = requireNotNull(row.get("user_id", UUID::class.java)),
+        sourceRowIndex = requireNotNull(row.get("source_row_index", Integer::class.java)).toInt(),
         rowHash = requireNotNull(row.get("row_hash", String::class.java)),
         occurredAt = requireNotNull(row.get("occurred_at", Instant::class.java)),
         description = requireNotNull(row.get("description", String::class.java)),
@@ -196,7 +209,8 @@ class StatementRepository(
         suggestedCategoryName = row.get("suggested_category_name", String::class.java),
         categorisationConfidence = row.get("categorisation_confidence", String::class.java),
         status = StatementRowStatus.valueOf(requireNotNull(row.get("status", String::class.java))),
-        transactionId = row.get("transaction_id", UUID::class.java)
+        transactionId = row.get("transaction_id", UUID::class.java),
+        transactionOccurredAt = row.get("transaction_occurred_at", Instant::class.java)
     )
 }
 
@@ -216,7 +230,7 @@ class StatementPersistenceService(
                 repository.insertUpload(userId, fileName, fileHash)
                     .flatMap { upload ->
                         Flux.fromIterable(rows)
-                            .concatMap { repository.insertRow(upload.id, it) }
+                            .concatMap { repository.insertRow(upload.id, userId, it) }
                             .then(Mono.just(upload))
                     }
             )

@@ -5,16 +5,21 @@ import kotlinx.coroutines.flow.toList
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
+import com.duit.privacy.DeletionGuard
 
 @Service
 class PaymentQrProfileService(
-    private val paymentQrProfileRepository: PaymentQrProfileRepository
+    private val paymentQrProfileRepository: PaymentQrProfileRepository,
+    private val integrityRepository: BillIntegrityRepository,
+    private val deletionGuard: DeletionGuard
 ) {
     fun listProfiles(userId: UUID) =
         paymentQrProfileRepository.findByUserIdOrderByCreatedAtDesc(userId).map { it.toResponse() }
 
     @Transactional
     suspend fun createProfile(userId: UUID, request: CreatePaymentQrProfileRequest): PaymentQrProfileResponse {
+        deletionGuard.ensureActiveSuspend(userId)
+        integrityRepository.lockUser(userId)
         validateQrContent(request.qrImageUrl, request.qrPayload)
         if (request.isDefault) {
             paymentQrProfileRepository.clearDefaultForUser(userId)
@@ -38,6 +43,8 @@ class PaymentQrProfileService(
         profileId: UUID,
         request: UpdatePaymentQrProfileRequest
     ): PaymentQrProfileResponse {
+        deletionGuard.ensureActiveSuspend(userId)
+        integrityRepository.lockUser(userId)
         val existing = paymentQrProfileRepository.findByIdAndUserId(profileId, userId)
             ?: throw PaymentQrProfileNotFoundException()
 
@@ -60,7 +67,10 @@ class PaymentQrProfileService(
         ).toResponse()
     }
 
+    @Transactional
     suspend fun deleteProfile(userId: UUID, profileId: UUID) {
+        deletionGuard.ensureActiveSuspend(userId)
+        integrityRepository.lockUser(userId)
         val existing = paymentQrProfileRepository.findByIdAndUserId(profileId, userId)
             ?: throw PaymentQrProfileNotFoundException()
         paymentQrProfileRepository.delete(existing)

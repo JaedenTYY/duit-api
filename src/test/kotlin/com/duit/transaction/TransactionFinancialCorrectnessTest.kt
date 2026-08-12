@@ -11,6 +11,7 @@ import com.duit.merchant.UserMerchantCategoryPreferenceService
 import com.duit.privacy.DeletionGuard
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -22,8 +23,11 @@ import java.util.UUID
 
 class TransactionFinancialCorrectnessTest {
     private val repository = mockk<TransactionRepository>()
+    private val mutationRepository = mockk<TransactionMutationRepository>()
     private val service = TransactionService(
         transactionRepository = repository,
+        transactionMutationRepository = mutationRepository,
+        transactionProvenanceRepository = mockk(),
         transactionSummaryRepository = mockk(),
         categoryRepository = mockk<CategoryRepository>(),
         merchantService = mockk<MerchantService>(),
@@ -32,19 +36,24 @@ class TransactionFinancialCorrectnessTest {
         preferenceService = mockk<UserMerchantCategoryPreferenceService>(),
         anomalyDetectionService = mockk<AnomalyDetectionService>(relaxed = true),
         deletionGuard = mockk<DeletionGuard>(relaxed = true),
-        reportingPeriodPolicy = ReportingPeriodPolicy()
+        reportingPeriodPolicy = ReportingPeriodPolicy(),
+        manualTransactionCommandPolicy = com.duit.integrity.ManualTransactionCommandPolicy(
+            com.duit.merchant.MerchantCanonicalizer()
+        )
     )
 
     @Test
     fun `update persists the same normalized operands used to derive amountMyr`() = runBlocking {
         val existing = transaction(currency = "SGD", amount = "10.0000", rate = "3.000000")
-        coEvery { repository.findByIdAndUserId(existing.id!!, existing.userId) } returns existing
-        coEvery { repository.save(any()) } answers { firstArg() }
+        every { mutationRepository.findForUpdate(existing.id!!, existing.userId) } returns reactor.core.publisher.Mono.just(existing)
+        every { mutationRepository.update(existing, any(), existing.version) } answers {
+            reactor.core.publisher.Mono.just(arg<Transaction>(1).copy(version = existing.version + 1))
+        }
 
         val response = service.updateTransaction(
             existing.userId,
             existing.id!!,
-            UpdateTransactionRequest(amount = "12.3400", fxRate = "3.456789")
+            UpdateTransactionRequest(expectedVersion = existing.version, amount = "12.3400", fxRate = "3.456789")
         )
 
         assertEquals("12.3400", response.amount)
@@ -59,14 +68,14 @@ class TransactionFinancialCorrectnessTest {
     @Test
     fun `changing foreign currency requires a new rate`() = runBlocking {
         val existing = transaction(currency = "SGD", amount = "10.0000", rate = "3.000000")
-        coEvery { repository.findByIdAndUserId(existing.id!!, existing.userId) } returns existing
+        every { mutationRepository.findForUpdate(existing.id!!, existing.userId) } returns reactor.core.publisher.Mono.just(existing)
 
         assertThrows(FinancialValidationException::class.java) {
             runBlocking {
                 service.updateTransaction(
                     existing.userId,
                     existing.id!!,
-                    UpdateTransactionRequest(currency = "USD")
+                    UpdateTransactionRequest(expectedVersion = existing.version, currency = "USD")
                 )
             }
         }
@@ -75,13 +84,15 @@ class TransactionFinancialCorrectnessTest {
     @Test
     fun `changing foreign currency to MYR uses canonical one`() = runBlocking {
         val existing = transaction(currency = "SGD", amount = "10.0000", rate = "3.000000")
-        coEvery { repository.findByIdAndUserId(existing.id!!, existing.userId) } returns existing
-        coEvery { repository.save(any()) } answers { firstArg() }
+        every { mutationRepository.findForUpdate(existing.id!!, existing.userId) } returns reactor.core.publisher.Mono.just(existing)
+        every { mutationRepository.update(existing, any(), existing.version) } answers {
+            reactor.core.publisher.Mono.just(arg<Transaction>(1).copy(version = existing.version + 1))
+        }
 
         val response = service.updateTransaction(
             existing.userId,
             existing.id!!,
-            UpdateTransactionRequest(currency = "MYR")
+            UpdateTransactionRequest(expectedVersion = existing.version, currency = "MYR")
         )
 
         assertEquals("1.000000", response.fxRate)
@@ -114,14 +125,18 @@ class TransactionFinancialCorrectnessTest {
     @Test
     fun `update rejects derived MYR overflow before repository persistence`() {
         val existing = transaction(currency = "SGD", amount = "10.0000", rate = "3.000000")
-        coEvery { repository.findByIdAndUserId(existing.id!!, existing.userId) } returns existing
+        every { mutationRepository.findForUpdate(existing.id!!, existing.userId) } returns reactor.core.publisher.Mono.just(existing)
 
         val error = assertThrows(FinancialValidationException::class.java) {
             runBlocking {
                 service.updateTransaction(
                     existing.userId,
                     existing.id!!,
-                    UpdateTransactionRequest(amount = "50000000.0000", fxRate = "2.000000")
+                    UpdateTransactionRequest(
+                        expectedVersion = existing.version,
+                        amount = "50000000.0000",
+                        fxRate = "2.000000"
+                    )
                 )
             }
         }

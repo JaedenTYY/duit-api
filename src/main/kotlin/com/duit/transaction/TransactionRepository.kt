@@ -7,6 +7,8 @@ import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.stereotype.Repository
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
+import kotlinx.coroutines.reactor.awaitSingle
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -40,6 +42,180 @@ interface TransactionRepository : CoroutineCrudRepository<Transaction, UUID> {
     fun findByUserIdInRange(userId: UUID, from: Instant, to: Instant): Flow<Transaction>
 
     suspend fun findByIdAndUserId(id: UUID, userId: UUID): Transaction?
+
+    suspend fun findByIdAndOccurredAtAndUserId(id: UUID, occurredAt: Instant, userId: UUID): Transaction?
+}
+
+@Repository
+class TransactionMutationRepository(private val databaseClient: DatabaseClient) {
+    fun findForUpdate(id: UUID, userId: UUID): Mono<Transaction> = databaseClient.sql(
+        """
+        SELECT * FROM transactions
+        WHERE id = :id AND user_id = :userId
+        FOR UPDATE
+        """.trimIndent()
+    )
+        .bind("id", id)
+        .bind("userId", userId)
+        .map(::mapTransaction)
+        .one()
+
+    fun update(existing: Transaction, updated: Transaction, expectedVersion: Long): Mono<Transaction> {
+        var spec = databaseClient.sql(
+            """
+            UPDATE transactions
+            SET amount = :amount,
+                currency = :currency,
+                amount_myr = :amountMyr,
+                fx_rate = :fxRate,
+                merchant_id = :merchantId,
+                category_id = :categoryId,
+                description = :description,
+                occurred_at = :newOccurredAt,
+                version = version + 1
+            WHERE id = :id
+              AND user_id = :userId
+              AND occurred_at = :oldOccurredAt
+              AND version = :expectedVersion
+            RETURNING *
+            """.trimIndent()
+        )
+            .bind("amount", updated.amount)
+            .bind("currency", updated.currency)
+            .bind("amountMyr", updated.amountMyr)
+            .bind("fxRate", updated.fxRate)
+            .bind("newOccurredAt", updated.occurredAt)
+            .bind("id", requireNotNull(existing.id))
+            .bind("userId", existing.userId)
+            .bind("oldOccurredAt", existing.occurredAt)
+            .bind("expectedVersion", expectedVersion)
+        spec = updated.merchantId?.let { spec.bind("merchantId", it) }
+            ?: spec.bindNull("merchantId", UUID::class.java)
+        spec = updated.categoryId?.let { spec.bind("categoryId", it) }
+            ?: spec.bindNull("categoryId", UUID::class.java)
+        spec = updated.description?.let { spec.bind("description", it) }
+            ?: spec.bindNull("description", String::class.java)
+        return spec.map(::mapTransaction).one()
+    }
+
+    suspend fun moveOccurredAt(
+        existing: Transaction,
+        updated: Transaction,
+        expectedVersion: Long
+    ): Transaction? {
+        require(existing.occurredAt != updated.occurredAt)
+        var spec = databaseClient.sql(
+            """
+            INSERT INTO transactions (
+                id, user_id, amount, currency, amount_myr, fx_rate,
+                merchant_id, category_id, description, source,
+                occurred_at, version, created_at
+            )
+            SELECT id, user_id, :amount, :currency, :amountMyr, :fxRate,
+                   :merchantId, :categoryId, :description, source,
+                   :newOccurredAt, version + 1, created_at
+            FROM transactions
+            WHERE id = :id
+              AND user_id = :userId
+              AND occurred_at = :oldOccurredAt
+              AND version = :expectedVersion
+            RETURNING *
+            """.trimIndent()
+        )
+            .bind("amount", updated.amount)
+            .bind("currency", updated.currency)
+            .bind("amountMyr", updated.amountMyr)
+            .bind("fxRate", updated.fxRate)
+            .bind("newOccurredAt", updated.occurredAt)
+            .bind("id", requireNotNull(existing.id))
+            .bind("userId", existing.userId)
+            .bind("oldOccurredAt", existing.occurredAt)
+            .bind("expectedVersion", expectedVersion)
+        spec = updated.merchantId?.let { spec.bind("merchantId", it) }
+            ?: spec.bindNull("merchantId", UUID::class.java)
+        spec = updated.categoryId?.let { spec.bind("categoryId", it) }
+            ?: spec.bindNull("categoryId", UUID::class.java)
+        spec = updated.description?.let { spec.bind("description", it) }
+            ?: spec.bindNull("description", String::class.java)
+        val inserted = spec.map(::mapTransaction).one().awaitSingleOrNull() ?: return null
+
+        relinkPartitionCopies(existing, inserted)
+        val deleted = databaseClient.sql(
+            """
+            DELETE FROM transactions
+            WHERE id = :id AND user_id = :userId
+              AND occurred_at = :oldOccurredAt AND version = :expectedVersion
+            """.trimIndent()
+        )
+            .bind("id", requireNotNull(existing.id))
+            .bind("userId", existing.userId)
+            .bind("oldOccurredAt", existing.occurredAt)
+            .bind("expectedVersion", expectedVersion)
+            .fetch().rowsUpdated().awaitSingle()
+        check(deleted == 1L) { "Transaction partition move lost its locked source row" }
+        return inserted
+    }
+
+    private suspend fun relinkPartitionCopies(existing: Transaction, inserted: Transaction) {
+        val transactionId = requireNotNull(existing.id)
+        listOf(
+            "anomaly_transaction_scores",
+            "anomaly_alerts",
+            "receipt_extractions",
+            "statement_rows",
+            "email_extractions"
+        ).forEach { table ->
+            databaseClient.sql(
+                """
+                UPDATE $table
+                SET transaction_occurred_at = :newOccurredAt
+                WHERE transaction_id = :transactionId
+                  AND transaction_occurred_at = :oldOccurredAt
+                  AND user_id = :userId
+                """.trimIndent()
+            )
+                .bind("newOccurredAt", inserted.occurredAt)
+                .bind("transactionId", transactionId)
+                .bind("oldOccurredAt", existing.occurredAt)
+                .bind("userId", existing.userId)
+                .fetch().rowsUpdated().awaitSingle()
+        }
+    }
+
+    fun delete(existing: Transaction, expectedVersion: Long): Mono<Long> = databaseClient.sql(
+        """
+        DELETE FROM transactions
+        WHERE id = :id
+          AND user_id = :userId
+          AND occurred_at = :occurredAt
+          AND version = :expectedVersion
+        """.trimIndent()
+    )
+        .bind("id", requireNotNull(existing.id))
+        .bind("userId", existing.userId)
+        .bind("occurredAt", existing.occurredAt)
+        .bind("expectedVersion", expectedVersion)
+        .fetch()
+        .rowsUpdated()
+
+    private fun mapTransaction(
+        row: io.r2dbc.spi.Row,
+        @Suppress("UNUSED_PARAMETER") metadata: io.r2dbc.spi.RowMetadata
+    ) = Transaction(
+        id = requireNotNull(row.get("id", UUID::class.java)),
+        userId = requireNotNull(row.get("user_id", UUID::class.java)),
+        amount = requireNotNull(row.get("amount", BigDecimal::class.java)),
+        currency = requireNotNull(row.get("currency", String::class.java)),
+        amountMyr = requireNotNull(row.get("amount_myr", BigDecimal::class.java)),
+        fxRate = requireNotNull(row.get("fx_rate", BigDecimal::class.java)),
+        merchantId = row.get("merchant_id", UUID::class.java),
+        categoryId = row.get("category_id", UUID::class.java),
+        description = row.get("description", String::class.java),
+        source = requireNotNull(row.get("source", String::class.java)),
+        occurredAt = requireNotNull(row.get("occurred_at", Instant::class.java)),
+        version = requireNotNull(row.get("version", java.lang.Long::class.java)).toLong(),
+        createdAt = requireNotNull(row.get("created_at", Instant::class.java))
+    )
 }
 
 data class MonthlyTotalAggregate(

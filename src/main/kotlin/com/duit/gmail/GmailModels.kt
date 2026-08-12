@@ -8,7 +8,7 @@ import jakarta.validation.constraints.NotNull
 const val GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 
 enum class GmailConnectionStatus { connected, disconnected }
-enum class EmailExtractionStatus { pending, confirmed, skipped }
+enum class EmailExtractionStatus { pending, confirmed, skipped, transaction_deleted }
 
 data class GmailConnection(
     val id: UUID,
@@ -65,7 +65,8 @@ data class EmailExtraction(
     val categorisationConfidence: String?,
     val status: EmailExtractionStatus,
     val transactionId: UUID?,
-    val createdAt: Instant
+    val createdAt: Instant,
+    val transactionOccurredAt: Instant? = null
 )
 
 data class EmailExtractionResponse(

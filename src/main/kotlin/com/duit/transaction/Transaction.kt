@@ -27,6 +27,7 @@ data class Transaction(
     val source: String = "manual",
     @Column("occurred_at")
     val occurredAt: Instant,
+    val version: Long = 0,
     @Column("created_at")
     val createdAt: Instant = Instant.now()
 )

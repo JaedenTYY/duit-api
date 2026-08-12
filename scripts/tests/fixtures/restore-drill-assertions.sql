@@ -24,6 +24,8 @@ BEGIN
             ('statement_rows', 1::bigint),
             ('gmail_connections', 1::bigint),
             ('email_extractions', 1::bigint),
+            ('financial_idempotency_records', 1::bigint),
+            ('gmail_source_tombstones', 1::bigint),
             ('user_merchant_category_preferences', 2::bigint),
             ('categories', 10::bigint),
             ('merchants', 1::bigint)
@@ -39,7 +41,7 @@ END $$;
 DO $$
 BEGIN
     IF (SELECT string_agg(version, ',' ORDER BY installed_rank)
-        FROM flyway_schema_history WHERE success) <> '1,2,3,4,5,6,7,8,9,10,11' THEN
+        FROM flyway_schema_history WHERE success) <> '1,2,3,4,5,6,7,8,9,10,11,11.1' THEN
         RAISE EXCEPTION 'flyway history mismatch';
     END IF;
     IF (SELECT amount FROM transactions
@@ -60,5 +62,18 @@ BEGIN
     END IF;
     IF (SELECT count(DISTINCT category_id) FROM user_merchant_category_preferences) <> 2 THEN
         RAISE EXCEPTION 'shared category mismatch';
+    END IF;
+    IF (SELECT version FROM transactions
+        WHERE id = '11111111-1111-4111-8111-111111111111'
+          AND occurred_at = '2026-01-02T03:04:05Z') <> 0 THEN
+        RAISE EXCEPTION 'transaction revision mismatch';
+    END IF;
+    IF (SELECT count(*) FROM financial_idempotency_records
+        WHERE key_hash = repeat('1', 64) AND request_hash = repeat('2', 64)) <> 1 THEN
+        RAISE EXCEPTION 'idempotency metadata mismatch';
+    END IF;
+    IF (SELECT count(*) FROM gmail_source_tombstones
+        WHERE gmail_message_id = 'synthetic-deleted-message-id') <> 1 THEN
+        RAISE EXCEPTION 'gmail tombstone mismatch';
     END IF;
 END $$;

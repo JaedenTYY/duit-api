@@ -4,6 +4,7 @@ import com.duit.financial.StrictDecimalStringDeserializer
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.NotNull
+import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.util.UUID
@@ -46,6 +47,10 @@ data class CreateTransactionRequest(
 )
 
 data class UpdateTransactionRequest(
+    @field:NotNull(message = "Expected transaction version is required")
+    @field:PositiveOrZero(message = "Expected transaction version must not be negative")
+    val expectedVersion: Long? = null,
+
     @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
     @field:Schema(description = "Positive plain decimal string with maximum scale 4.", example = "12.3400")
     val amount: String? = null,
@@ -85,6 +90,7 @@ data class TransactionResponse(
     val description: String?,
     val source: String,
     val occurredAt: Instant,
+    val version: Long = 0,
     val createdAt: Instant,
     val suggestedCategoryId: UUID? = null,
     val suggestedCategoryName: String? = null,

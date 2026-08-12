@@ -58,11 +58,15 @@ class ReceiptDerivedMoneyPersistenceTest {
             ocrService = ocrService,
             aiExtractionService = aiExtractionService,
             receiptExtractionRepository = extractionRepository,
-            receiptItemRepository = itemRepository,
+            receiptPersistenceService = ReceiptPersistenceService(
+                extractionRepository,
+                itemRepository,
+                jacksonObjectMapper()
+            ),
+            receiptIntegrityRepository = mockk(),
             merchantService = mockk(),
             transactionRepository = mockk(),
             categoryRepository = mockk(),
-            objectMapper = jacksonObjectMapper(),
             categoryResolutionService = mockk(),
             preferenceService = mockk(),
             anomalyDetectionService = mockk(),
@@ -90,7 +94,7 @@ class ReceiptDerivedMoneyPersistenceTest {
         val extractionId = UUID.randomUUID()
         val extractionRepository = mockk<ReceiptExtractionRepository>()
         val transactionRepository = mockk<com.duit.transaction.TransactionRepository>(relaxed = true)
-        coEvery { extractionRepository.findByIdAndUserId(extractionId, userId) } returns ReceiptExtraction(
+        coEvery { extractionRepository.findByIdAndUserIdForUpdate(extractionId, userId) } returns ReceiptExtraction(
             id = extractionId,
             userId = userId,
             rawOcrText = "",
@@ -102,11 +106,11 @@ class ReceiptDerivedMoneyPersistenceTest {
             ocrService = mockk(),
             aiExtractionService = mockk(),
             receiptExtractionRepository = extractionRepository,
-            receiptItemRepository = mockk(),
+            receiptPersistenceService = mockk(),
+            receiptIntegrityRepository = mockk(),
             merchantService = mockk(),
             transactionRepository = transactionRepository,
             categoryRepository = mockk(),
-            objectMapper = jacksonObjectMapper(),
             categoryResolutionService = mockk(),
             preferenceService = mockk(),
             anomalyDetectionService = mockk(),

@@ -297,10 +297,22 @@ archive_toc="${RESTORE_STAGING_ROOT}/.${VERIFIED_BACKUP_ID}.toc.$$"
 filtered_toc="${RESTORE_STAGING_ROOT}/.${VERIFIED_BACKUP_ID}.filtered-toc.$$"
 docker exec -i "${RESTORE_TARGET_CONTAINER}" pg_restore --list < "${decrypted_archive}" > "${archive_toc}" || \
     fail_restore "${DUIT_STAGE_ARCHIVE_INSPECTION}" integrity "${DUIT_EXIT_INTEGRITY}"
-[[ "$(grep -c 'fk_anomaly_transaction_scores_transaction_owner' "${archive_toc}")" == 1 ]] || \
-    fail_restore "${DUIT_STAGE_ARCHIVE_INSPECTION}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
+deferred_transaction_constraints=(
+    fk_anomaly_transaction_scores_transaction_owner
+    fk_anomaly_alerts_transaction_owner
+    fk_receipt_extractions_transaction_owner
+    fk_statement_rows_transaction_owner
+    fk_email_extractions_transaction_owner
+)
+for constraint_name in "${deferred_transaction_constraints[@]}"; do
+    [[ "$(grep -c "${constraint_name}" "${archive_toc}")" == 1 ]] || \
+        fail_restore "${DUIT_STAGE_ARCHIVE_INSPECTION}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
+done
 awk '
-  /fk_anomaly_transaction_scores_transaction_owner/ { print "; deferred-by-duit-restore " $0; next }
+  /fk_anomaly_transaction_scores_transaction_owner|fk_anomaly_alerts_transaction_owner|fk_receipt_extractions_transaction_owner|fk_statement_rows_transaction_owner|fk_email_extractions_transaction_owner/ {
+    print "; deferred-by-duit-restore " $0
+    next
+  }
   { print }
 ' "${archive_toc}" > "${filtered_toc}"
 chmod 0600 "${archive_toc}" "${filtered_toc}"
@@ -364,7 +376,31 @@ postgres_exec "${RESTORE_TARGET_CONTAINER}" "${RESTORE_TARGET_USER}" "${RESTORE_
     "SELECT timescaledb_post_restore();" >/dev/null || \
     fail_restore "${current_stage}" restore "${DUIT_EXIT_RESTORE}"
 postgres_exec "${RESTORE_TARGET_CONTAINER}" "${RESTORE_TARGET_USER}" "${RESTORE_TARGET_DATABASE}" \
-    "ALTER TABLE ONLY public.anomaly_transaction_scores ADD CONSTRAINT fk_anomaly_transaction_scores_transaction_owner FOREIGN KEY (transaction_id, transaction_occurred_at, user_id) REFERENCES public.transactions(id, occurred_at, user_id) ON DELETE CASCADE;" >/dev/null || \
+    "ALTER TABLE ONLY public.anomaly_transaction_scores
+       ADD CONSTRAINT fk_anomaly_transaction_scores_transaction_owner
+       FOREIGN KEY (transaction_id, transaction_occurred_at, user_id)
+       REFERENCES public.transactions(id, occurred_at, user_id)
+       ON UPDATE CASCADE ON DELETE CASCADE;
+     ALTER TABLE ONLY public.anomaly_alerts
+       ADD CONSTRAINT fk_anomaly_alerts_transaction_owner
+       FOREIGN KEY (transaction_id, transaction_occurred_at, user_id)
+       REFERENCES public.transactions(id, occurred_at, user_id)
+       ON UPDATE CASCADE ON DELETE CASCADE;
+     ALTER TABLE ONLY public.receipt_extractions
+       ADD CONSTRAINT fk_receipt_extractions_transaction_owner
+       FOREIGN KEY (transaction_id, transaction_occurred_at, user_id)
+       REFERENCES public.transactions(id, occurred_at, user_id)
+       ON UPDATE CASCADE ON DELETE SET NULL (transaction_id, transaction_occurred_at);
+     ALTER TABLE ONLY public.statement_rows
+       ADD CONSTRAINT fk_statement_rows_transaction_owner
+       FOREIGN KEY (transaction_id, transaction_occurred_at, user_id)
+       REFERENCES public.transactions(id, occurred_at, user_id)
+       ON UPDATE CASCADE ON DELETE SET NULL (transaction_id, transaction_occurred_at);
+     ALTER TABLE ONLY public.email_extractions
+       ADD CONSTRAINT fk_email_extractions_transaction_owner
+       FOREIGN KEY (transaction_id, transaction_occurred_at, user_id)
+       REFERENCES public.transactions(id, occurred_at, user_id)
+       ON UPDATE CASCADE ON DELETE SET NULL (transaction_id, transaction_occurred_at);" >/dev/null || \
     fail_restore "${current_stage}" restore "${DUIT_EXIT_RESTORE}"
 
 current_stage="${DUIT_STAGE_FLYWAY_VALIDATION}"
@@ -397,8 +433,15 @@ invalid_constraints="$(postgres_exec "${RESTORE_TARGET_CONTAINER}" "${RESTORE_TA
     "SELECT count(*) FROM pg_constraint WHERE NOT convalidated;")"
 [[ "${invalid_constraints}" == 0 ]] || fail_restore "${current_stage}" validation "${DUIT_EXIT_VALIDATION}"
 deferred_constraint_count="$(postgres_exec "${RESTORE_TARGET_CONTAINER}" "${RESTORE_TARGET_USER}" "${RESTORE_TARGET_DATABASE}" \
-    "SELECT count(*) FROM pg_constraint WHERE conname='fk_anomaly_transaction_scores_transaction_owner' AND convalidated;")"
-[[ "${deferred_constraint_count}" == 1 ]] || fail_restore "${current_stage}" validation "${DUIT_EXIT_VALIDATION}"
+    "SELECT count(*) FROM pg_constraint
+     WHERE conname IN (
+       'fk_anomaly_transaction_scores_transaction_owner',
+       'fk_anomaly_alerts_transaction_owner',
+       'fk_receipt_extractions_transaction_owner',
+       'fk_statement_rows_transaction_owner',
+       'fk_email_extractions_transaction_owner'
+     ) AND convalidated;")"
+[[ "${deferred_constraint_count}" == 5 ]] || fail_restore "${current_stage}" validation "${DUIT_EXIT_VALIDATION}"
 hypertable_count="$(postgres_exec "${RESTORE_TARGET_CONTAINER}" "${RESTORE_TARGET_USER}" "${RESTORE_TARGET_DATABASE}" \
     "SELECT count(*) FROM timescaledb_information.hypertables WHERE hypertable_name='transactions';")"
 [[ "${hypertable_count}" == 1 ]] || fail_restore "${current_stage}" validation "${DUIT_EXIT_VALIDATION}"

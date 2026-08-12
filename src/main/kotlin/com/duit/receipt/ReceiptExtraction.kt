@@ -15,6 +15,10 @@ data class ReceiptExtraction(
     val userId: UUID,
     @Column("transaction_id")
     val transactionId: UUID? = null,
+    @Column("transaction_occurred_at")
+    val transactionOccurredAt: Instant? = null,
+    @Column("image_hash")
+    val imageHash: String? = null,
     @Column("raw_ocr_text")
     val rawOcrText: String,
     @Column("extracted_data")

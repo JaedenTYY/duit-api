@@ -147,11 +147,11 @@ class AccountDeletionDatabaseIntegrationTest {
         databaseClient.sql(
             """
             INSERT INTO statement_rows(
-                id, upload_id, row_hash, occurred_at, description, merchant_name,
+                id, upload_id, user_id, source_row_index, row_hash, occurred_at, description, merchant_name,
                 amount, currency, direction, categorisation_confidence, status
             )
-            SELECT gen_random_uuid(), '79000000-0000-0000-0000-000000000019',
-                   lpad(series::text, 64, '0'),
+            SELECT gen_random_uuid(), '79000000-0000-0000-0000-000000000019', '$USER_A',
+                   series, lpad(series::text, 64, '0'),
                    '2026-02-01T00:00:00Z'::timestamptz + (series || ' seconds')::interval,
                    'Stress row ' || series, 'Stress merchant ' || series,
                    1.0000, 'MYR', 'debit', 'HIGH', 'pending'
@@ -181,7 +181,7 @@ class AccountDeletionDatabaseIntegrationTest {
         databaseClient.sql(
             """
             WITH items AS (
-                SELECT id, row_number() OVER (ORDER BY name) AS position
+                SELECT id, bill_id, row_number() OVER (ORDER BY name) AS position
                 FROM bill_items
                 WHERE bill_id = '71000000-0000-0000-0000-000000000011' AND name LIKE 'Stress item %'
             ), participants AS (
@@ -190,8 +190,8 @@ class AccountDeletionDatabaseIntegrationTest {
                 WHERE bill_id = '71000000-0000-0000-0000-000000000011'
                   AND display_name LIKE 'Stress participant %'
             )
-            INSERT INTO bill_item_claims(id, participant_id, bill_item_id, allocated_amount)
-            SELECT gen_random_uuid(), participants.id, items.id, 1.0000
+            INSERT INTO bill_item_claims(id, bill_id, participant_id, bill_item_id, allocated_amount)
+            SELECT gen_random_uuid(), items.bill_id, participants.id, items.id, 1.0000
             FROM items JOIN participants USING (position)
             """.trimIndent()
         ).fetch().rowsUpdated().awaitSingle()
@@ -292,18 +292,18 @@ class AccountDeletionDatabaseIntegrationTest {
               INSERT INTO insights(id,user_id,period_start,period_end,content) VALUES
                 ('61000000-0000-0000-0000-000000000001','$USER_A','2026-01-01','2026-01-07','{}'),
                 ('62000000-0000-0000-0000-000000000002','$USER_B','2026-01-01','2026-01-07','{}');
-              INSERT INTO anomaly_alerts(id,user_id,transaction_id,anomaly_score,threshold,features,status) VALUES
-                ('63000000-0000-0000-0000-000000000003','$USER_A','$TX_A',0.8,0.9,'{}','pending'),
-                ('64000000-0000-0000-0000-000000000004','$USER_B','$TX_B',0.7,0.9,'{}','pending');
+              INSERT INTO anomaly_alerts(id,user_id,transaction_id,transaction_occurred_at,anomaly_score,threshold,features,status) VALUES
+                ('63000000-0000-0000-0000-000000000003','$USER_A','$TX_A','2026-01-01T00:00:00Z',0.8,0.9,'{}','pending'),
+                ('64000000-0000-0000-0000-000000000004','$USER_B','$TX_B','2026-01-02T00:00:00Z',0.7,0.9,'{}','pending');
               INSERT INTO anomaly_transaction_scores(transaction_id,transaction_occurred_at,user_id,algorithm,model_version,anomaly_score,threshold,cold_start,is_anomaly,features,title,explanation,alert_id) VALUES
                 ('$TX_A','2026-01-01T00:00:00Z','$USER_A','streaming-half-space-trees',1,0.8,0.9,false,false,'{}','A','A explanation','63000000-0000-0000-0000-000000000003'),
                 ('$TX_B','2026-01-02T00:00:00Z','$USER_B','streaming-half-space-trees',1,0.7,0.9,false,false,'{}','B','B explanation','64000000-0000-0000-0000-000000000004');
-              INSERT INTO receipt_extractions(id,user_id,transaction_id,raw_ocr_text,extracted_data,confidence,status) VALUES
-                ('65000000-0000-0000-0000-000000000005','$USER_A','$TX_A','sensitive A','{}','high','confirmed'),
-                ('66000000-0000-0000-0000-000000000006','$USER_B','$TX_B','sensitive B','{}','high','confirmed');
-              INSERT INTO receipt_items(id,receipt_extraction_id,transaction_id,name,quantity,unit_price,line_total) VALUES
-                ('67000000-0000-0000-0000-000000000007','65000000-0000-0000-0000-000000000005','$TX_A','A item',1,10,10),
-                ('68000000-0000-0000-0000-000000000008','66000000-0000-0000-0000-000000000006','$TX_B','B item',1,20,20);
+              INSERT INTO receipt_extractions(id,user_id,transaction_id,transaction_occurred_at,raw_ocr_text,extracted_data,confidence,status) VALUES
+                ('65000000-0000-0000-0000-000000000005','$USER_A','$TX_A','2026-01-01T00:00:00Z','sensitive A','{}','high','confirmed'),
+                ('66000000-0000-0000-0000-000000000006','$USER_B','$TX_B','2026-01-02T00:00:00Z','sensitive B','{}','high','confirmed');
+              INSERT INTO receipt_items(id,receipt_extraction_id,transaction_id,transaction_occurred_at,name,quantity,unit_price,line_total) VALUES
+                ('67000000-0000-0000-0000-000000000007','65000000-0000-0000-0000-000000000005','$TX_A','2026-01-01T00:00:00Z','A item',1,10,10),
+                ('68000000-0000-0000-0000-000000000008','66000000-0000-0000-0000-000000000006','$TX_B','2026-01-02T00:00:00Z','B item',1,20,20);
               INSERT INTO payment_qr_profiles(id,user_id,provider,display_name,qr_payload) VALUES
                 ('69000000-0000-0000-0000-000000000009','$USER_A','bank','A QR','payload-a'),
                 ('70000000-0000-0000-0000-000000000010','$USER_B','bank','B QR','payload-b');
@@ -316,22 +316,22 @@ class AccountDeletionDatabaseIntegrationTest {
               INSERT INTO bill_participants(id,bill_id,display_name,participant_token,total_owed) VALUES
                 ('75000000-0000-0000-0000-000000000015','71000000-0000-0000-0000-000000000011','A guest','participant-a',10),
                 ('76000000-0000-0000-0000-000000000016','72000000-0000-0000-0000-000000000012','B guest','participant-b',20);
-              INSERT INTO bill_item_claims(id,participant_id,bill_item_id,allocated_amount) VALUES
-                ('77000000-0000-0000-0000-000000000017','75000000-0000-0000-0000-000000000015','73000000-0000-0000-0000-000000000013',10),
-                ('78000000-0000-0000-0000-000000000018','76000000-0000-0000-0000-000000000016','74000000-0000-0000-0000-000000000014',20);
+              INSERT INTO bill_item_claims(id,bill_id,participant_id,bill_item_id,allocated_amount) VALUES
+                ('77000000-0000-0000-0000-000000000017','71000000-0000-0000-0000-000000000011','75000000-0000-0000-0000-000000000015','73000000-0000-0000-0000-000000000013',10),
+                ('78000000-0000-0000-0000-000000000018','72000000-0000-0000-0000-000000000012','76000000-0000-0000-0000-000000000016','74000000-0000-0000-0000-000000000014',20);
               INSERT INTO anomaly_models(user_id,state) VALUES ('$USER_A','{}'),('$USER_B','{}');
               INSERT INTO statement_uploads(id,user_id,file_name,file_hash) VALUES
                 ('79000000-0000-0000-0000-000000000019','$USER_A','a.pdf',repeat('a',64)),
                 ('80000000-0000-0000-0000-000000000020','$USER_B','b.pdf',repeat('b',64));
-              INSERT INTO statement_rows(id,upload_id,row_hash,occurred_at,description,merchant_name,amount,currency,direction,suggested_category_id,status,transaction_id) VALUES
-                ('81000000-0000-0000-0000-000000000021','79000000-0000-0000-0000-000000000019',repeat('c',64),'2026-01-01','A row','Shared merchant',10,'MYR','debit',food,'imported','$TX_A'),
-                ('82000000-0000-0000-0000-000000000022','80000000-0000-0000-0000-000000000020',repeat('d',64),'2026-01-02','B row','Shared merchant',20,'MYR','debit',food,'imported','$TX_B');
+              INSERT INTO statement_rows(id,upload_id,user_id,source_row_index,row_hash,occurred_at,description,merchant_name,amount,currency,direction,suggested_category_id,status,transaction_id,transaction_occurred_at) VALUES
+                ('81000000-0000-0000-0000-000000000021','79000000-0000-0000-0000-000000000019','$USER_A',0,repeat('c',64),'2026-01-01','A row','Shared merchant',10,'MYR','debit',food,'imported','$TX_A','2026-01-01T00:00:00Z'),
+                ('82000000-0000-0000-0000-000000000022','80000000-0000-0000-0000-000000000020','$USER_B',0,repeat('d',64),'2026-01-02','B row','Shared merchant',20,'MYR','debit',food,'imported','$TX_B','2026-01-02T00:00:00Z');
               INSERT INTO gmail_connections(id,user_id,provider_email,encrypted_refresh_token,scopes) VALUES
                 ('83000000-0000-0000-0000-000000000023','$USER_A','a@gmail.test','encrypted-a','gmail.readonly'),
                 ('84000000-0000-0000-0000-000000000024','$USER_B','b@gmail.test','encrypted-b','gmail.readonly');
-              INSERT INTO email_extractions(id,user_id,gmail_message_id,sender,subject,received_at,merchant_name,amount,currency,occurred_at,suggested_category_id,status,transaction_id) VALUES
-                ('85000000-0000-0000-0000-000000000025','$USER_A','message-a','sender-a','subject-a','2026-01-01','Shared merchant',10,'MYR','2026-01-01',food,'confirmed','$TX_A'),
-                ('86000000-0000-0000-0000-000000000026','$USER_B','message-b','sender-b','subject-b','2026-01-02','Shared merchant',20,'MYR','2026-01-02',food,'confirmed','$TX_B');
+              INSERT INTO email_extractions(id,user_id,gmail_message_id,sender,subject,received_at,merchant_name,amount,currency,occurred_at,suggested_category_id,status,transaction_id,transaction_occurred_at) VALUES
+                ('85000000-0000-0000-0000-000000000025','$USER_A','message-a','sender-a','subject-a','2026-01-01','Shared merchant',10,'MYR','2026-01-01',food,'confirmed','$TX_A','2026-01-01T00:00:00Z'),
+                ('86000000-0000-0000-0000-000000000026','$USER_B','message-b','sender-b','subject-b','2026-01-02','Shared merchant',20,'MYR','2026-01-02',food,'confirmed','$TX_B','2026-01-02T00:00:00Z');
               INSERT INTO user_merchant_category_preferences(user_id,merchant_id,category_id,source) VALUES
                 ('$USER_A','$MERCHANT',food,'EXPLICIT_API'),('$USER_B','$MERCHANT',food,'EXPLICIT_API');
             END

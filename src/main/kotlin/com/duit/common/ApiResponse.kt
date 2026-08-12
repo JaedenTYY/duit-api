@@ -76,7 +76,12 @@ enum class ErrorCode {
     ERR_PAYLOAD_TOO_LARGE_413,
     ERR_UNSUPPORTED_MEDIA_415,
     ERR_TX_001,
+    ERR_TX_STALE_409,
+    ERR_IDEMPOTENCY_CONFLICT_409,
+    ERR_IDEMPOTENCY_IN_PROGRESS_409,
     ERR_RECEIPT_001,
+    ERR_RECEIPT_CONFLICT_409,
+    ERR_INTEGRITY_CONFLICT_409,
     ERR_BILL_001,
     ERR_BILL_002,
     ERR_BILL_003,
@@ -271,6 +276,46 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_TX_001, "Invalid transaction data")
 
+    @ExceptionHandler(com.duit.transaction.StaleTransactionException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleStaleTransaction(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.transaction.StaleTransactionException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_TX_STALE_409, "Transaction changed; refresh and review the latest version")
+
+    @ExceptionHandler(com.duit.integrity.InvalidIdempotencyKeyException::class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    fun handleInvalidIdempotencyKey(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.integrity.InvalidIdempotencyKeyException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_VALIDATION_001, "Idempotency-Key is invalid")
+
+    @ExceptionHandler(com.duit.integrity.IdempotencyConflictException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleIdempotencyConflict(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.integrity.IdempotencyConflictException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_IDEMPOTENCY_CONFLICT_409, "Idempotency-Key was used for a different request")
+
+    @ExceptionHandler(com.duit.integrity.IdempotencyInProgressException::class)
+    fun handleIdempotencyInProgress(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.integrity.IdempotencyInProgressException,
+        exchange: ServerWebExchange
+    ): ResponseEntity<ApiError> {
+        val headers = HttpHeaders()
+        headers.contentType = MediaType.APPLICATION_JSON
+        headers.set(HttpHeaders.RETRY_AFTER, "2")
+        return ResponseEntity(
+            apiError(
+                exchange,
+                ErrorCode.ERR_IDEMPOTENCY_IN_PROGRESS_409,
+                "Transaction creation is still in progress; retry with the same Idempotency-Key"
+            ),
+            headers,
+            HttpStatus.CONFLICT
+        )
+    }
+
     @ExceptionHandler(com.duit.financial.FinancialValidationException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
     fun handleFinancialValidation(
@@ -293,6 +338,13 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         ErrorCode.ERR_RECEIPT_001,
         ex.safePublicMessage ?: "Receipt processing failed"
     )
+
+    @ExceptionHandler(com.duit.receipt.ReceiptConflictException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleReceiptConflict(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.receipt.ReceiptConflictException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_RECEIPT_CONFLICT_409, "Receipt source is already terminal")
 
     @ExceptionHandler(com.duit.bill.BillNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
@@ -356,6 +408,13 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         @Suppress("UNUSED_PARAMETER") ex: com.duit.anomaly.InvalidAnomalyResolutionException,
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_ANOMALY_002, "Invalid anomaly status")
+
+    @ExceptionHandler(com.duit.anomaly.AnomalyConflictException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleAnomalyConflict(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.anomaly.AnomalyConflictException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_INTEGRITY_CONFLICT_409, "Anomaly alert was already resolved differently")
 
     @ExceptionHandler(com.duit.statement.StatementNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)

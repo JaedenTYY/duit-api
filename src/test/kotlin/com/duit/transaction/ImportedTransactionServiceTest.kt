@@ -34,16 +34,21 @@ class ImportedTransactionServiceTest {
     private val preferenceService = mockk<UserMerchantCategoryPreferenceService>()
     private val anomalyDetectionService = mockk<AnomalyDetectionService>()
     private val service = TransactionService(
-        transactionRepository,
-        transactionSummaryRepository,
-        categoryRepository,
-        merchantService,
-        merchantRepository,
-        categoryResolutionService,
-        preferenceService,
-        anomalyDetectionService,
-        mockk(relaxed = true),
-        com.duit.financial.ReportingPeriodPolicy()
+        transactionRepository = transactionRepository,
+        transactionMutationRepository = mockk(),
+        transactionProvenanceRepository = mockk(),
+        transactionSummaryRepository = transactionSummaryRepository,
+        categoryRepository = categoryRepository,
+        merchantService = merchantService,
+        merchantRepository = merchantRepository,
+        categoryResolutionService = categoryResolutionService,
+        preferenceService = preferenceService,
+        anomalyDetectionService = anomalyDetectionService,
+        deletionGuard = mockk(relaxed = true),
+        reportingPeriodPolicy = com.duit.financial.ReportingPeriodPolicy(),
+        manualTransactionCommandPolicy = com.duit.integrity.ManualTransactionCommandPolicy(
+            com.duit.merchant.MerchantCanonicalizer()
+        )
     )
 
     @Test
@@ -89,10 +94,11 @@ class ImportedTransactionServiceTest {
             merchantName = "ZUS Coffee",
             categoryId = null,
             description = "DUITNOW QR ZUS COFFEE",
-            occurredAt = Instant.parse("2026-07-02T04:00:00Z")
+            occurredAt = Instant.parse("2026-07-02T04:00:00Z"),
+            source = "statement"
         )
 
-        assertEquals("import", response.source)
+        assertEquals("statement", response.source)
         assertEquals("13.9000", response.amount)
         assertEquals(categoryId, response.categoryId)
         coVerify(exactly = 1) {
@@ -102,7 +108,7 @@ class ImportedTransactionServiceTest {
                 SemanticCallMode.NO_PROVIDER_CALL
             )
         }
-        coVerify(exactly = 1) { transactionRepository.save(match { it.source == "import" }) }
+        coVerify(exactly = 1) { transactionRepository.save(match { it.source == "statement" }) }
         coVerify(exactly = 1) {
             anomalyDetectionService.processTransaction(match { it.id == transactionId })
         }

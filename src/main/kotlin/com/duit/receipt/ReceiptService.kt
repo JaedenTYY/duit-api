@@ -11,13 +11,11 @@ import com.duit.transaction.Transaction
 import com.duit.transaction.TransactionRepository
 import com.duit.transaction.TransactionResponse
 import com.duit.category.CategoryRepository
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
-import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.reactor.awaitSingleOrNull
-import java.math.BigDecimal
+import org.springframework.dao.DataIntegrityViolationException
+import java.security.MessageDigest
 import java.util.UUID
 import com.duit.privacy.DeletionGuard
 import com.duit.financial.FinancialDecimalPolicy
@@ -27,11 +25,11 @@ class ReceiptService(
     private val ocrService: OcrService,
     private val aiExtractionService: AiExtractionService,
     private val receiptExtractionRepository: ReceiptExtractionRepository,
-    private val receiptItemRepository: ReceiptItemRepository,
+    private val receiptPersistenceService: ReceiptPersistenceService,
+    private val receiptIntegrityRepository: ReceiptIntegrityRepository,
     private val merchantService: MerchantService,
     private val transactionRepository: TransactionRepository,
     private val categoryRepository: CategoryRepository,
-    private val objectMapper: ObjectMapper,
     private val categoryResolutionService: MerchantCategoryResolutionService,
     private val preferenceService: UserMerchantCategoryPreferenceService,
     private val anomalyDetectionService: AnomalyDetectionService,
@@ -48,9 +46,10 @@ class ReceiptService(
     suspend fun processReceipt(userId: UUID, imageBytes: ByteArray, contentType: String): ReceiptExtractionResponse {
         deletionGuard.ensureActiveSuspend(userId)
         validateReceiptImage(imageBytes, contentType)
+        val imageHash = imageHash(imageBytes)
 
         if (aiExtractionService.isMockMode()) {
-            return mockReceiptExtraction(userId, imageBytes, contentType)
+            return mockReceiptExtraction(userId, imageBytes, contentType, imageHash)
         }
 
         // STEP 1: OCR
@@ -65,17 +64,9 @@ class ReceiptService(
 
         // STEP 3: Persist
         deletionGuard.ensureActiveSuspend(userId)
-        val extraction = receiptExtractionRepository.save(
-            ReceiptExtraction(
-                userId = userId,
-                rawOcrText = "",
-                extractedData = io.r2dbc.postgresql.codec.Json.of(objectMapper.writeValueAsString(extractedData)),
-                confidence = extractedData.confidence,
-                status = "pending"
-            )
-        )
+        val extraction = receiptPersistenceService.persist(userId, imageHash, extractedData, receiptItems)
         val extractionId = extraction.id ?: error("Extraction ID null after save")
-        persistReceiptItems(extractionId, receiptItems)
+        val duplicateImageWarning = receiptExtractionRepository.countByUserIdAndImageHash(userId, imageHash) > 1
 
         val categorisation = extractedData.merchantName?.let {
             categoryResolutionService.resolveByMerchantName(
@@ -90,6 +81,7 @@ class ReceiptService(
             extractedData = extractedData.toResponse(),
             rawOcrText = "",
             confidence = extractedData.confidence,
+            duplicateImageWarning = duplicateImageWarning,
             suggestedCategoryId = categorisation?.categoryId,
             suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
             similarityScore = categorisation?.similarityScore,
@@ -101,11 +93,29 @@ class ReceiptService(
     @Transactional
     suspend fun confirmExtraction(userId: UUID, request: ConfirmExtractionRequest): TransactionResponse {
         deletionGuard.ensureActiveSuspend(userId)
-        val extraction = receiptExtractionRepository.findByIdAndUserId(request.extractionId, userId)
+        val extraction = receiptExtractionRepository.findByIdAndUserIdForUpdate(request.extractionId, userId)
             ?: throw ReceiptProcessingException("Extraction not found")
 
-        if (extraction.status != "pending") {
-            throw ReceiptProcessingException("Extraction already processed")
+        when (extraction.status) {
+            "confirmed" -> {
+                val transactionId = extraction.transactionId ?: throw ReceiptConflictException()
+                val occurredAt = extraction.transactionOccurredAt ?: throw ReceiptConflictException()
+                val transaction = transactionRepository.findByIdAndOccurredAtAndUserId(transactionId, occurredAt, userId)
+                    ?: throw ReceiptConflictException()
+                return transaction.toResponse()
+            }
+            "transaction_deleted", "discarded" -> throw ReceiptConflictException()
+            "pending" -> Unit
+            else -> throw ReceiptConflictException()
+        }
+
+        extraction.imageHash?.let { hash ->
+            if (receiptIntegrityRepository.findOtherTerminalByImageForUpdate(
+                    userId,
+                    hash,
+                    requireNotNull(extraction.id)
+                ) != null
+            ) throw ReceiptConflictException()
         }
 
         request.categoryId?.let { preferenceService.requireCategory(it) }
@@ -163,18 +173,19 @@ class ReceiptService(
             )
         }
 
-        receiptExtractionRepository.save(
-            extraction.copy(
-                status = "confirmed",
-                transactionId = transaction.id
+        val transactionId = requireNotNull(transaction.id)
+        val extractionId = requireNotNull(extraction.id)
+        try {
+            receiptIntegrityRepository.markConfirmed(
+                extractionId,
+                userId,
+                transactionId,
+                transaction.occurredAt
             )
-        )
-        val receiptItems = receiptItemRepository
-            .findByReceiptExtractionIdOrderByCreatedAtAsc(requireNotNull(extraction.id))
-            .toList()
-        receiptItemRepository.saveAll(
-            receiptItems.map { it.copy(transactionId = transaction.id) }
-        ).toList()
+        } catch (_: DataIntegrityViolationException) {
+            throw ReceiptConflictException()
+        }
+        receiptIntegrityRepository.linkItems(extractionId, transactionId, transaction.occurredAt)
 
         anomalyDetectionService.processTransaction(transaction)
         return transaction.toResponse(categorisation)
@@ -200,6 +211,7 @@ class ReceiptService(
             description = description,
             source = source,
             occurredAt = occurredAt,
+            version = version,
             createdAt = createdAt,
             suggestedCategoryId = categorisation?.categoryId,
             suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
@@ -212,7 +224,8 @@ class ReceiptService(
     private suspend fun mockReceiptExtraction(
         userId: UUID,
         imageBytes: ByteArray,
-        contentType: String
+        contentType: String,
+        imageHash: String
     ): ReceiptExtractionResponse {
         logger.warn(
             "Mock receipt extraction is enabled; using mock receipt data contentType={}, bytes={}",
@@ -224,17 +237,9 @@ class ReceiptService(
         val receiptItems = validateReceiptItems(extractedData)
 
         deletionGuard.ensureActiveSuspend(userId)
-        val extraction = receiptExtractionRepository.save(
-            ReceiptExtraction(
-                userId = userId,
-                rawOcrText = "",
-                extractedData = io.r2dbc.postgresql.codec.Json.of(objectMapper.writeValueAsString(extractedData)),
-                confidence = extractedData.confidence,
-                status = "pending"
-            )
-        )
+        val extraction = receiptPersistenceService.persist(userId, imageHash, extractedData, receiptItems)
         val extractionId = extraction.id ?: error("Extraction ID null after save")
-        persistReceiptItems(extractionId, receiptItems)
+        val duplicateImageWarning = receiptExtractionRepository.countByUserIdAndImageHash(userId, imageHash) > 1
 
         val categorisation = extractedData.merchantName?.let {
             categoryResolutionService.resolveByMerchantName(
@@ -249,6 +254,7 @@ class ReceiptService(
             extractedData = extractedData.toResponse(),
             rawOcrText = "",
             confidence = extractedData.confidence,
+            duplicateImageWarning = duplicateImageWarning,
             suggestedCategoryId = categorisation?.categoryId,
             suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
             similarityScore = categorisation?.similarityScore,
@@ -283,26 +289,9 @@ class ReceiptService(
             )
         }
 
-    private suspend fun persistReceiptItems(extractionId: UUID, receiptItems: List<ReceiptItemDraft>) {
-        receiptItemRepository.saveAll(
-            receiptItems.map { item ->
-                ReceiptItem(
-                    receiptExtractionId = extractionId,
-                    name = item.name,
-                    quantity = item.quantity,
-                    unitPrice = item.unitPrice,
-                    lineTotal = item.lineTotal
-                )
-            }
-        ).toList()
-    }
-
-    private data class ReceiptItemDraft(
-        val name: String,
-        val quantity: BigDecimal,
-        val unitPrice: BigDecimal,
-        val lineTotal: BigDecimal
-    )
+    private fun imageHash(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+        .digest(bytes)
+        .joinToString("") { "%02x".format(it) }
 
     fun validateReceiptImage(imageBytes: ByteArray, contentType: String) {
         if (imageBytes.isEmpty()) {

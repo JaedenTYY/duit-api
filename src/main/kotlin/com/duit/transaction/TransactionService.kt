@@ -22,10 +22,15 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
 import com.duit.privacy.DeletionGuard
+import com.duit.integrity.ManualTransactionCommandPolicy
+import com.duit.integrity.NormalizedManualTransactionCommand
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 
 @Service
 class TransactionService(
     private val transactionRepository: TransactionRepository,
+    private val transactionMutationRepository: TransactionMutationRepository,
+    private val transactionProvenanceRepository: TransactionProvenanceRepository,
     private val transactionSummaryRepository: TransactionSummaryRepository,
     private val categoryRepository: CategoryRepository,
     private val merchantService: MerchantService,
@@ -34,7 +39,8 @@ class TransactionService(
     private val preferenceService: UserMerchantCategoryPreferenceService,
     private val anomalyDetectionService: AnomalyDetectionService,
     private val deletionGuard: DeletionGuard,
-    private val reportingPeriodPolicy: ReportingPeriodPolicy
+    private val reportingPeriodPolicy: ReportingPeriodPolicy,
+    private val manualTransactionCommandPolicy: ManualTransactionCommandPolicy
 ) {
     suspend fun getTransactions(
         userId: UUID,
@@ -72,15 +78,22 @@ class TransactionService(
 
     @Transactional
     suspend fun createTransaction(userId: UUID, request: CreateTransactionRequest): TransactionResponse {
-        deletionGuard.ensureActiveSuspend(userId)
-        val conversion = FinancialDecimalPolicy.conversion(request.amount, request.currency, request.fxRate)
+        return createNormalizedTransaction(userId, manualTransactionCommandPolicy.normalize(request))
+    }
 
-        request.categoryId?.let { preferenceService.requireCategory(it) }
-        val merchantLookup = request.merchantName?.let {
+    suspend fun createNormalizedTransaction(
+        userId: UUID,
+        command: NormalizedManualTransactionCommand
+    ): TransactionResponse {
+        deletionGuard.ensureActiveSuspend(userId)
+        val conversion = command.conversion
+
+        command.categoryId?.let { preferenceService.requireCategory(it) }
+        val merchantLookup = command.merchantDisplayName?.let {
             merchantService.findOrCreate(
                 userId,
                 it,
-                if (request.categoryId == null) {
+                if (command.categoryId == null) {
                     SemanticCallMode.INTERACTIVE
                 } else {
                     SemanticCallMode.NO_PROVIDER_CALL
@@ -88,7 +101,7 @@ class TransactionService(
             )
         }
         val merchant = merchantLookup?.merchant
-        val categorisation = merchant?.takeIf { request.categoryId == null }?.let {
+        val categorisation = merchant?.takeIf { command.categoryId == null }?.let {
             merchantLookup.semanticCategorisation
                 ?: categoryResolutionService.resolveForMerchant(
                     userId,
@@ -99,7 +112,7 @@ class TransactionService(
         val merchantId = merchant?.id
         
         // Use categorisation if categoryId is not provided
-        val finalCategoryId = request.categoryId ?: categorisation?.categoryId?.takeIf {
+        val finalCategoryId = command.categoryId ?: categorisation?.categoryId?.takeIf {
             categorisation.isAutomaticCategory()
         }
 
@@ -111,14 +124,14 @@ class TransactionService(
             fxRate = conversion.fxRate,
             merchantId = merchantId,
             categoryId = finalCategoryId,
-            description = request.description,
-            occurredAt = request.occurredAt,
+            description = command.description,
+            occurredAt = command.occurredAt,
             source = "manual"
         )
 
         deletionGuard.ensureActiveSuspend(userId)
         val saved = transactionRepository.save(transaction)
-        if (request.rememberMerchantCategory && merchant?.id != null && finalCategoryId != null) {
+        if (command.rememberMerchantCategory && merchant?.id != null && finalCategoryId != null) {
             preferenceService.upsert(
                 userId = userId,
                 merchantId = merchant.id,
@@ -138,6 +151,7 @@ class TransactionService(
         categoryId: UUID?,
         description: String,
         occurredAt: Instant,
+        source: String,
         rememberMerchantCategory: Boolean = false,
         preferenceSource: UserMerchantCategoryPreferenceSource? = null
     ): TransactionResponse {
@@ -162,6 +176,7 @@ class TransactionService(
             categorisation.isAutomaticCategory()
         }
         val normalizedAmount = FinancialDecimalPolicy.validateAmount(amount)
+        require(source in setOf("statement", "gmail")) { "Imported transaction source must be explicit" }
         val transaction = Transaction(
             userId = userId,
             amount = normalizedAmount,
@@ -172,7 +187,7 @@ class TransactionService(
             categoryId = finalCategoryId,
             description = description,
             occurredAt = occurredAt,
-            source = "import"
+            source = source
         )
         deletionGuard.ensureActiveSuspend(userId)
         val saved = transactionRepository.save(transaction)
@@ -193,8 +208,15 @@ class TransactionService(
     @Transactional
     suspend fun updateTransaction(userId: UUID, transactionId: UUID, request: UpdateTransactionRequest): TransactionResponse {
         deletionGuard.ensureActiveSuspend(userId)
-        val existing = transactionRepository.findByIdAndUserId(transactionId, userId)
-            ?: throw TransactionNotFoundException("Transaction not found or access denied")
+        val existing = transactionMutationRepository.findForUpdate(transactionId, userId).awaitSingleOrNull()
+            ?: run {
+                if (transactionRepository.findByIdAndUserId(transactionId, userId) != null) {
+                    throw StaleTransactionException()
+                }
+                throw TransactionNotFoundException("Transaction not found or access denied")
+            }
+        val expectedVersion = requireNotNull(request.expectedVersion) { "Expected version is required" }
+        if (existing.version != expectedVersion) throw StaleTransactionException()
 
         val changesFinancialValue = request.amount != null || request.currency != null || request.fxRate != null
         val conversion = if (changesFinancialValue) {
@@ -231,7 +253,11 @@ class TransactionService(
         )
 
         deletionGuard.ensureActiveSuspend(userId)
-        val saved = transactionRepository.save(updated)
+        val saved = if (updated.occurredAt != existing.occurredAt) {
+            transactionMutationRepository.moveOccurredAt(existing, updated, expectedVersion)
+        } else {
+            transactionMutationRepository.update(existing, updated, expectedVersion).awaitSingleOrNull()
+        } ?: throw StaleTransactionException()
         if (request.rememberMerchantCategory && existing.merchantId != null) {
             val categoryId = newCategoryId
                 ?: throw InvalidTransactionException("Choose a category before saving a merchant preference")
@@ -246,10 +272,14 @@ class TransactionService(
     }
 
     @Transactional
-    suspend fun deleteTransaction(userId: UUID, transactionId: UUID) {
-        val existing = transactionRepository.findByIdAndUserId(transactionId, userId)
-            ?: throw TransactionNotFoundException("Transaction not found or access denied")
-        transactionRepository.delete(existing)
+    suspend fun deleteTransaction(userId: UUID, transactionId: UUID, expectedVersion: Long) {
+        deletionGuard.ensureActiveSuspend(userId)
+        val existing = transactionMutationRepository.findForUpdate(transactionId, userId).awaitSingleOrNull()
+            ?: return
+        if (existing.version != expectedVersion) throw StaleTransactionException()
+        transactionProvenanceRepository.transitionToDeleted(existing)
+        val deleted = transactionMutationRepository.delete(existing, expectedVersion).awaitSingle()
+        if (deleted != 1L) throw StaleTransactionException()
     }
 
     suspend fun getMonthlySummary(userId: UUID, year: Int, month: Int): MonthlySummaryResponse {
@@ -309,6 +339,7 @@ class TransactionService(
             description = description,
             source = source,
             occurredAt = occurredAt,
+            version = version,
             createdAt = createdAt,
             suggestedCategoryId = categorisation?.categoryId,
             suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
@@ -321,3 +352,4 @@ class TransactionService(
 
 class TransactionNotFoundException(message: String) : RuntimeException(message)
 class InvalidTransactionException(message: String) : RuntimeException(message)
+class StaleTransactionException : RuntimeException("Transaction was changed by another operation")

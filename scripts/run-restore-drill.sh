@@ -148,7 +148,7 @@ for attempt in {1..90}; do
 done
 [[ "$(postgres_exec "${source_postgres}" duit duit \
     "SELECT string_agg(version, ',' ORDER BY installed_rank) FROM flyway_schema_history WHERE success;")" == \
-    1,2,3,4,5,6,7,8,9,10,11 ]] || recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
+    1,2,3,4,5,6,7,8,9,10,11,11.1 ]] || recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
 docker exec -i "${source_postgres}" psql --username=duit --dbname=duit \
     --no-password --set=ON_ERROR_STOP=1 < "${SCRIPT_DIR}/tests/fixtures/restore-drill-seed.sql" >/dev/null
 
@@ -374,9 +374,9 @@ jq --null-input \
       backup_duration_seconds: $backup_duration,
       restore_duration_seconds: $restore_duration,
       total_duration_seconds: $total_duration,
-      flyway_validation: "passed-v1-v11",
+      flyway_validation: "passed-v1-v11.1",
       extension_validation: "passed",
-      table_assertions: 20,
+      table_assertions: 22,
       user_isolation_assertions: 2,
       shared_data_assertions: 2,
       application_smoke: "passed",

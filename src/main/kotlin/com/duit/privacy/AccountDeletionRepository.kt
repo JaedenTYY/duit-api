@@ -32,7 +32,13 @@ class AccountDeletionRepository(
             .defaultIfEmpty(AccountDeletionReferences(null))
 
     fun deleteGraph(userId: UUID): Mono<AccountDeletionCounts> =
-        deleteOwned("receipt_extractions", userId)
+        lockUser(userId).then(deleteOwned("receipt_extractions", userId))
+            .flatMap { receiptExtractions ->
+                deleteOwned("statement_uploads", userId).thenReturn(receiptExtractions)
+            }
+            .flatMap { receiptExtractions ->
+                deleteOwned("email_extractions", userId).thenReturn(receiptExtractions)
+            }
             .flatMap { receiptExtractions ->
                 deleteOwned("insights", userId).map { receiptExtractions to it }
             }
@@ -62,6 +68,15 @@ class AccountDeletionRepository(
                     }
             }
 
+    private fun lockUser(userId: UUID): Mono<Void> = databaseClient.sql(
+        "SELECT id FROM users WHERE id = :userId FOR UPDATE"
+    )
+        .bind("userId", userId)
+        .map { row, _ -> row.get("id", UUID::class.java) }
+        .one()
+        .switchIfEmpty(Mono.error(PrivacyConflictException()))
+        .then()
+
     private fun deleteOwned(table: String, userId: UUID): Mono<Long> {
         require(table in EXPLICIT_USER_TABLES)
         return databaseClient.sql("DELETE FROM $table WHERE user_id = :userId")
@@ -73,6 +88,8 @@ class AccountDeletionRepository(
     companion object {
         private val EXPLICIT_USER_TABLES = setOf(
             "receipt_extractions",
+            "statement_uploads",
+            "email_extractions",
             "insights",
             "anomaly_alerts",
             "transactions"
