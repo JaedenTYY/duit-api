@@ -536,8 +536,8 @@ verify_artifact_set() {
       (.source.pg_restore_binary_sha256 | test("^[0-9a-f]{64}$")) and
       (.source.metadata_snapshot_sha256 | test("^[0-9a-f]{64}$")) and
       .source.metadata_stability == "verified-before-and-after-pg-dump" and
-      .database.flyway_required_level == 11.1 and
-      ([.database.flyway_history[].version] == ["1","2","3","4","5","6","7","8","9","10","11","11.1"]) and
+      .database.flyway_required_level == 11.2 and
+      ([.database.flyway_history[].version] == ["1","2","3","4","5","6","7","8","9","10","11","11.1","11.2"]) and
       all(.database.flyway_history[]; .success == true) and
       (.database.required_extensions | has("pgcrypto") and has("timescaledb") and has("vector")) and
       (.archive.sha256 | test("^[0-9a-f]{64}$")) and

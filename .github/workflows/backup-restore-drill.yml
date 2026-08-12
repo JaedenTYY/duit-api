@@ -91,7 +91,7 @@ jobs:
         run: |
           docker buildx prune --all --force
           docker system df
-      - name: Run synthetic V1-V11.1 destructive restore drill
+      - name: Run synthetic V1-V11.2 destructive restore drill
         env:
           RESTORE_DRILL_RUN_ID: gha-${{ github.run_id }}-${{ github.run_attempt }}
           RESTORE_DRILL_API_IMAGE: duit-api:restore-drill
@@ -105,7 +105,7 @@ jobs:
             .status == "passed" and
             .data_classification == "synthetic-only" and
             .source_database_destroyed_before_restore and
-            .flyway_validation == "passed-v1-v11.1" and
+            .flyway_validation == "passed-v1-v11.2" and
             .extension_validation == "passed" and
             .table_assertions == 22 and
             .application_smoke == "passed" and

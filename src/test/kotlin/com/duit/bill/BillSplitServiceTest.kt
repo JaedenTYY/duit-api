@@ -41,6 +41,7 @@ class BillSplitServiceTest {
     private val tokenService = mockk<BillTokenService>()
     private val billPersistenceService = BillPersistenceService(billRepository, billItemRepository)
     private val deletionGuard = mockk<com.duit.privacy.DeletionGuard>(relaxed = true)
+    private val billIntegrityRepository = mockk<BillIntegrityRepository>()
     private val service = BillSplitService(
         receiptService,
         billRepository,
@@ -50,10 +51,17 @@ class BillSplitServiceTest {
         qrRepository,
         qrService,
         tokenService,
-        BillShareCalculator(),
+        BillAllocationCalculator(),
         billPersistenceService,
-        deletionGuard
+        deletionGuard,
+        billIntegrityRepository
     )
+
+    init {
+        coEvery { billIntegrityRepository.currentTimestamp() } returns Instant.parse("2026-01-01T00:00:00Z")
+        every { participantRepository.findByBillIdOrderByJoinedAtAsc(any()) } returns flowOf()
+        every { claimRepository.findByBillId(any()) } returns flowOf()
+    }
 
     @Test
     fun `creates bill split from receipt`() = runBlocking {
@@ -141,9 +149,10 @@ class BillSplitServiceTest {
             qrRepository,
             qrService,
             tokenService,
-            BillShareCalculator(),
+            BillAllocationCalculator(),
             billPersistenceService,
-            deletionGuard
+            deletionGuard,
+            billIntegrityRepository
         )
 
         coEvery { extractionRepository.save(any()) } answers {
@@ -253,19 +262,25 @@ class BillSplitServiceTest {
         val bill = bill()
         val billId = requireNotNull(bill.id)
         val participantId = UUID.randomUUID()
-        coEvery { billRepository.findByShareToken("valid") } returns bill
+        coEvery { billRepository.lockByShareToken("valid") } returns bill
+        coEvery { billIntegrityRepository.currentTimestamp() } returns Instant.now()
+        coEvery { participantRepository.findByBillIdAndJoinKeyHash(billId, any()) } returns null
         every { tokenService.newParticipantToken() } returns "participant-token"
         coEvery { participantRepository.save(any()) } answers {
             firstArg<BillParticipant>().copy(id = participantId)
         }
-        every { billItemRepository.findByBillIdOrderByCreatedAtAsc(billId) } returns flowOf()
-        every { claimRepository.findByParticipantId(participantId) } returns flowOf()
+        coEvery { billRepository.save(any()) } answers { firstArg() }
+        every { billItemRepository.findByBillIdOrderByCreatedAtAsc(billId) } returns flowOf(item(billId))
+        every { participantRepository.findByBillIdOrderByJoinedAtAsc(billId) } answers {
+            flowOf(BillParticipant(id = participantId, billId = billId, displayName = "Ali", participantToken = "participant-token"))
+        }
+        every { claimRepository.findByBillId(billId) } returns flowOf()
 
-        val response = service.joinGuestBill("valid", JoinBillRequest(displayName = "Ali"))
+        val response = service.joinGuestBill("valid", JoinBillRequest(displayName = "Ali"), "join-key")
 
         assertEquals("participant-token", response.participantToken)
         assertEquals("Ali", response.summary.displayName)
-        assertEquals("0", response.summary.totalOwed)
+        assertEquals("0.0000", response.summary.totalOwed)
     }
 
     @Test
@@ -279,7 +294,9 @@ class BillSplitServiceTest {
         var claims = emptyList<BillItemClaim>()
         var savedParticipant = participant
 
-        coEvery { billRepository.findByShareToken("valid") } returns bill
+        coEvery { billRepository.lockByShareToken("valid") } returns bill
+        coEvery { billRepository.findById(billId) } returns bill.copy(allocationVersion = 1)
+        coEvery { billIntegrityRepository.currentTimestamp() } returns Instant.now()
         coEvery { participantRepository.findByParticipantToken("participant-token") } returns participant
         every { billItemRepository.findByBillIdOrderByCreatedAtAsc(billId) } returns flowOf(firstItem, secondItem)
         coJustRun { claimRepository.deleteByParticipantId(participantId) }
@@ -296,21 +313,28 @@ class BillSplitServiceTest {
             savedParticipant = firstArg()
             savedParticipant
         }
+        every { participantRepository.saveAll(any<Iterable<BillParticipant>>()) } answers {
+            val incoming = firstArg<Iterable<BillParticipant>>().toList()
+            savedParticipant = incoming.single()
+            flowOf(*incoming.toTypedArray())
+        }
         coEvery { participantRepository.findById(participantId) } answers { savedParticipant }
+        coEvery { billRepository.save(any()) } answers { firstArg() }
         every { claimRepository.findByParticipantId(participantId) } answers { flowOf(*claims.toTypedArray()) }
 
         val response = service.selectGuestItems(
             "valid",
             SelectBillItemsRequest(
                 participantToken = "participant-token",
-                itemIds = listOf(secondItem.id!!)
+                itemIds = listOf(secondItem.id!!),
+                expectedAllocationVersion = 0
             )
         )
 
-        assertEquals("40.00", response.subtotalShare)
-        assertEquals("4.00", response.taxShare)
-        assertEquals("2.00", response.serviceChargeShare)
-        assertEquals("46.00", response.totalOwed)
+        assertEquals("40.0000", response.subtotalShare)
+        assertEquals("4.0000", response.taxShare)
+        assertEquals("2.0000", response.serviceChargeShare)
+        assertEquals("46.0000", response.totalOwed)
         assertEquals(1, response.selectedItems.size)
     }
 
@@ -334,11 +358,15 @@ class BillSplitServiceTest {
         every { billItemRepository.findByBillIdOrderByCreatedAtAsc(billId) } returns flowOf(selectedItem)
         every { participantRepository.findByBillIdOrderByJoinedAtAsc(billId) } returns flowOf(participant)
         every { claimRepository.findByParticipantId(participantId) } returns flowOf(claim)
+        every { claimRepository.findByBillId(billId) } returns flowOf(claim)
         coEvery { participantRepository.findByIdAndBillId(participantId, billId) } returns participant
+        coEvery { billRepository.lockByIdAndOwnerUserId(billId, ownerId) } returns bill
+        coEvery { billIntegrityRepository.currentTimestamp() } returns Instant.now()
+        coEvery { billRepository.save(any()) } answers { firstArg() }
         coEvery { participantRepository.save(any()) } answers { firstArg() }
 
         val participants = service.getParticipants(ownerId, billId)
-        val paid = service.markPaid(ownerId, billId, MarkPaidRequest(participantId, true))
+        val paid = service.markPaid(ownerId, billId, MarkPaidRequest(participantId, true, bill.allocationVersion))
 
         assertEquals(1, participants.size)
         assertEquals("Nasi Lemak", participants.single().selectedItems.single().itemName)

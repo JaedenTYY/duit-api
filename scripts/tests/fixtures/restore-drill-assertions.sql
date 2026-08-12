@@ -41,7 +41,7 @@ END $$;
 DO $$
 BEGIN
     IF (SELECT string_agg(version, ',' ORDER BY installed_rank)
-        FROM flyway_schema_history WHERE success) <> '1,2,3,4,5,6,7,8,9,10,11,11.1' THEN
+        FROM flyway_schema_history WHERE success) <> '1,2,3,4,5,6,7,8,9,10,11,11.1,11.2' THEN
         RAISE EXCEPTION 'flyway history mismatch';
     END IF;
     IF (SELECT amount FROM transactions

@@ -1,6 +1,10 @@
 package com.duit.integrity
 
 import com.duit.bill.CreatePaymentQrProfileRequest
+import com.duit.bill.BillPaidAllocationConflictException
+import com.duit.bill.BillSplitService
+import com.duit.bill.JoinBillRequest
+import com.duit.bill.SelectBillItemsRequest
 import com.duit.bill.PaymentQrProfileService
 import com.duit.anomaly.AnomalyConflictException
 import com.duit.anomaly.AnomalyDetectionService
@@ -45,6 +49,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -99,6 +104,9 @@ class IntegrityConcurrencyIntegrationTest {
 
     @Autowired
     private lateinit var paymentQrProfileService: PaymentQrProfileService
+
+    @Autowired
+    private lateinit var billSplitService: BillSplitService
 
     @Autowired
     private lateinit var receiptService: ReceiptService
@@ -580,6 +588,158 @@ class IntegrityConcurrencyIntegrationTest {
     }
 
     @Test
+    fun `concurrent same-key guest joins create one participant and replay the token`() = runBlocking {
+        seedSplitBill("join-retry", listOf(ITEM_A to "10.0000"))
+        val gate = CountDownLatch(1)
+        val responses = coroutineScope {
+            List(2) {
+                async(Dispatchers.Default) {
+                    gate.await()
+                    billSplitService.joinGuestBill(
+                        "join-retry",
+                        JoinBillRequest("  Same Guest  "),
+                        "guest-join-key"
+                    )
+                }
+            }.also { gate.countDown() }.awaitAll()
+        }
+
+        assertEquals(responses.first().participantToken, responses.last().participantToken)
+        assertEquals(1L, scalar("SELECT count(*) FROM bill_participants WHERE bill_id = '$BILL_A'"))
+        assertEquals(1L, scalar("SELECT count(*) FROM bill_participants WHERE bill_id = '$BILL_A' AND join_key_hash IS NOT NULL"))
+        assertEquals(64, text("SELECT join_key_hash FROM bill_participants WHERE bill_id = '$BILL_A'").length)
+        assertNotEquals("guest-join-key", text("SELECT join_key_hash FROM bill_participants WHERE bill_id = '$BILL_A'"))
+        assertEquals(1L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
+    }
+
+    @Test
+    fun `different guest join keys permit intentional duplicate display names`() = runBlocking {
+        seedSplitBill("join-intentional", listOf(ITEM_A to "10.0000"))
+
+        val first = billSplitService.joinGuestBill(
+            "join-intentional",
+            JoinBillRequest("Same Name"),
+            "guest-join-key-1"
+        )
+        val second = billSplitService.joinGuestBill(
+            "join-intentional",
+            JoinBillRequest("Same Name"),
+            "guest-join-key-2"
+        )
+
+        assertNotEquals(first.participantToken, second.participantToken)
+        assertEquals(2L, scalar("SELECT count(*) FROM bill_participants WHERE bill_id = '$BILL_A'"))
+        assertEquals(2L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
+    }
+
+    @Test
+    fun `selection stale replay is accepted only for the same complete item set`() = runBlocking {
+        seedSplitBill("selection-replay", listOf(ITEM_A to "10.0000"))
+        val joined = billSplitService.joinGuestBill(
+            "selection-replay",
+            JoinBillRequest("Participant"),
+            "selection-join-key"
+        )
+
+        val selected = billSplitService.selectGuestItems(
+            "selection-replay",
+            SelectBillItemsRequest(
+                participantToken = joined.participantToken,
+                itemIds = listOf(UUID.fromString(ITEM_A)),
+                expectedAllocationVersion = joined.summary.allocationVersion
+            )
+        )
+        assertEquals(2L, selected.allocationVersion)
+
+        val replay = billSplitService.selectGuestItems(
+            "selection-replay",
+            SelectBillItemsRequest(
+                participantToken = joined.participantToken,
+                itemIds = listOf(UUID.fromString(ITEM_A)),
+                expectedAllocationVersion = joined.summary.allocationVersion
+            )
+        )
+        assertEquals(selected, replay)
+        assertEquals(2L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
+
+        assertThrows(com.duit.bill.StaleBillException::class.java) {
+            runBlocking {
+                billSplitService.selectGuestItems(
+                    "selection-replay",
+                    SelectBillItemsRequest(
+                        participantToken = joined.participantToken,
+                        itemIds = emptyList(),
+                        expectedAllocationVersion = joined.summary.allocationVersion
+                    )
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `paid participant allocation is frozen while unrelated unpaid allocation can proceed`() = runBlocking {
+        seedSplitBill("paid-freeze", listOf(ITEM_A to "10.0000", ITEM_B to "10.0000"))
+        val first = billSplitService.joinGuestBill(
+            "paid-freeze",
+            JoinBillRequest("Paid Participant"),
+            "paid-join-key"
+        )
+        val firstSelection = billSplitService.selectGuestItems(
+            "paid-freeze",
+            SelectBillItemsRequest(
+                participantToken = first.participantToken,
+                itemIds = listOf(UUID.fromString(ITEM_A)),
+                expectedAllocationVersion = first.summary.allocationVersion
+            )
+        )
+        val firstId = uuid("SELECT id FROM bill_participants WHERE participant_token = '${first.participantToken}'")
+        val paid = billSplitService.markPaid(
+            USER_A_UUID,
+            UUID.fromString(BILL_A),
+            com.duit.bill.MarkPaidRequest(
+                participantId = firstId,
+                isPaid = true,
+                expectedAllocationVersion = firstSelection.allocationVersion
+            )
+        )
+        assertTrue(paid.isPaid)
+        assertEquals("10.0000", paid.paidAmount)
+        assertNotNull(paid.paidAt)
+        assertEquals(paid.allocationVersion, paid.paidAllocationVersion)
+
+        val second = billSplitService.joinGuestBill(
+            "paid-freeze",
+            JoinBillRequest("Unpaid Participant"),
+            "unpaid-join-key"
+        )
+        val unaffected = billSplitService.selectGuestItems(
+            "paid-freeze",
+            SelectBillItemsRequest(
+                participantToken = second.participantToken,
+                itemIds = listOf(UUID.fromString(ITEM_B)),
+                expectedAllocationVersion = second.summary.allocationVersion
+            )
+        )
+        assertEquals("10.0000", unaffected.totalOwed)
+        assertEquals(5L, unaffected.allocationVersion)
+
+        assertThrows(BillPaidAllocationConflictException::class.java) {
+            runBlocking {
+                billSplitService.selectGuestItems(
+                    "paid-freeze",
+                    SelectBillItemsRequest(
+                        participantToken = second.participantToken,
+                        itemIds = listOf(UUID.fromString(ITEM_A), UUID.fromString(ITEM_B)),
+                        expectedAllocationVersion = unaffected.allocationVersion
+                    )
+                )
+            }
+        }
+        assertEquals(1L, scalar("SELECT count(*) FROM bill_item_claims WHERE bill_item_id = '$ITEM_A'"))
+        assertEquals("10.0000", text("SELECT total_owed::text FROM bill_participants WHERE id = '$firstId'"))
+    }
+
+    @Test
     fun `receipt confirmation is replayable and same image owns at most one financial event`() = runBlocking {
         val sameExtraction = UUID.randomUUID()
         insertReceiptExtraction(sameExtraction, "a".repeat(64))
@@ -964,6 +1124,10 @@ class IntegrityConcurrencyIntegrationTest {
         .map { row, _ -> requireNotNull(row.get(0, Instant::class.java)) }
         .one().awaitSingle()
 
+    private suspend fun uuid(sql: String): UUID = databaseClient.sql(sql)
+        .map { row, _ -> requireNotNull(row.get(0, UUID::class.java)) }
+        .one().awaitSingle()
+
     private fun request(amount: String = "12.0000") = CreateTransactionRequest(
         amount = amount,
         currency = "MYR",
@@ -977,6 +1141,28 @@ class IntegrityConcurrencyIntegrationTest {
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
+
+    private suspend fun seedSplitBill(shareToken: String, items: List<Pair<String, String>>) {
+        val subtotal = items.fold(BigDecimal.ZERO) { acc, (_, value) -> acc + BigDecimal(value) }
+            .setScale(4)
+            .toPlainString()
+        databaseClient.sql(
+            """
+            INSERT INTO bills(
+              id,owner_user_id,share_token,currency,subtotal,tax_amount,service_charge,total_amount,expires_at,allocation_version
+            ) VALUES (
+              '$BILL_A','$USER_A','$shareToken','MYR',$subtotal,0.0000,0.0000,$subtotal,'2027-01-01T00:00:00Z',0
+            );
+            INSERT INTO bill_items(id,bill_id,name,quantity,unit_price,line_total)
+            VALUES ${billItemValues(items)}
+            """.trimIndent()
+        ).fetch().rowsUpdated().awaitSingle()
+    }
+
+    private fun billItemValues(items: List<Pair<String, String>>) =
+        items.joinToString(",") { (id, value) ->
+            "('$id','$BILL_A','Item $id',1.0000,$value,$value)"
+        }
 
     private suspend fun seedTwoBills() {
         databaseClient.sql(
