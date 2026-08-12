@@ -21,6 +21,7 @@ data class Bill(
     @Column("total_amount") val totalAmount: BigDecimal,
     @Column("expires_at") val expiresAt: Instant,
     @Column("payment_qr_profile_id") val paymentQrProfileId: UUID? = null,
+    @Column("allocation_version") val allocationVersion: Long = 0,
     @Column("created_at") val createdAt: Instant = Instant.now(),
     @Column("updated_at") val updatedAt: Instant = Instant.now()
 )
@@ -42,11 +43,16 @@ data class BillParticipant(
     @Column("bill_id") val billId: UUID,
     @Column("display_name") val displayName: String,
     @Column("participant_token") val participantToken: String,
-    @Column("subtotal_share") val subtotalShare: BigDecimal = BigDecimal.ZERO,
-    @Column("tax_share") val taxShare: BigDecimal = BigDecimal.ZERO,
-    @Column("service_charge_share") val serviceChargeShare: BigDecimal = BigDecimal.ZERO,
-    @Column("total_owed") val totalOwed: BigDecimal = BigDecimal.ZERO,
+    @Column("subtotal_share") val subtotalShare: BigDecimal = BigDecimal("0.0000"),
+    @Column("tax_share") val taxShare: BigDecimal = BigDecimal("0.0000"),
+    @Column("service_charge_share") val serviceChargeShare: BigDecimal = BigDecimal("0.0000"),
+    @Column("total_owed") val totalOwed: BigDecimal = BigDecimal("0.0000"),
     @Column("is_paid") val isPaid: Boolean = false,
+    @Column("paid_at") val paidAt: Instant? = null,
+    @Column("paid_amount") val paidAmount: BigDecimal? = null,
+    @Column("paid_allocation_version") val paidAllocationVersion: Long? = null,
+    @Column("join_key_hash") val joinKeyHash: String? = null,
+    @Column("join_request_hash") val joinRequestHash: String? = null,
     @Column("joined_at") val joinedAt: Instant = Instant.now(),
     @Column("updated_at") val updatedAt: Instant = Instant.now()
 )
@@ -57,7 +63,7 @@ data class BillItemClaim(
     @Column("participant_id") val participantId: UUID,
     @Column("bill_item_id") val billItemId: UUID,
     @Column("bill_id") val billId: UUID,
-    @Column("allocated_amount") val allocatedAmount: BigDecimal = BigDecimal.ZERO,
+    @Column("allocated_amount") val allocatedAmount: BigDecimal = BigDecimal("0.0000"),
     @Column("selected_at") val selectedAt: Instant = Instant.now()
 )
 

@@ -9,6 +9,12 @@ import java.util.UUID
 interface BillRepository : CoroutineCrudRepository<Bill, UUID> {
     suspend fun findByIdAndOwnerUserId(id: UUID, ownerUserId: UUID): Bill?
     suspend fun findByShareToken(shareToken: String): Bill?
+
+    @Query("SELECT * FROM bills WHERE id = :id AND owner_user_id = :ownerUserId FOR UPDATE")
+    suspend fun lockByIdAndOwnerUserId(id: UUID, ownerUserId: UUID): Bill?
+
+    @Query("SELECT * FROM bills WHERE share_token = :shareToken FOR UPDATE")
+    suspend fun lockByShareToken(shareToken: String): Bill?
 }
 
 interface BillItemRepository : CoroutineCrudRepository<BillItem, UUID> {
@@ -22,6 +28,7 @@ interface BillParticipantRepository : CoroutineCrudRepository<BillParticipant, U
     fun findByBillIdOrderByJoinedAtAsc(billId: UUID): Flow<BillParticipant>
     suspend fun findByParticipantToken(participantToken: String): BillParticipant?
     suspend fun findByIdAndBillId(id: UUID, billId: UUID): BillParticipant?
+    suspend fun findByBillIdAndJoinKeyHash(billId: UUID, joinKeyHash: String): BillParticipant?
 }
 
 interface BillItemClaimRepository : CoroutineCrudRepository<BillItemClaim, UUID> {

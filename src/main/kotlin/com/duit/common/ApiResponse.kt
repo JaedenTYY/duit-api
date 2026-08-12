@@ -88,6 +88,12 @@ enum class ErrorCode {
     ERR_BILL_004,
     ERR_BILL_005,
     ERR_BILL_006,
+    ERR_BILL_STALE_409,
+    ERR_BILL_PAID_ALLOCATION_CONFLICT_409,
+    ERR_BILL_JOIN_IDEMPOTENCY_CONFLICT_409,
+    ERR_BILL_RECONCILIATION_REQUIRED_409,
+    ERR_BILL_EXPIRED_410,
+    ERR_BILL_CLOSED_410,
     ERR_INSIGHT_001,
     ERR_ANOMALY_001,
     ERR_ANOMALY_002,
@@ -365,7 +371,14 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
     fun handleBillExpired(
         @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.BillExpiredException,
         exchange: ServerWebExchange
-    ) = apiError(exchange, ErrorCode.ERR_BILL_003, "Bill split has expired")
+    ) = apiError(exchange, ErrorCode.ERR_BILL_EXPIRED_410, "Bill split has expired")
+
+    @ExceptionHandler(com.duit.bill.BillClosedException::class)
+    @ResponseStatus(HttpStatus.GONE)
+    fun handleBillClosed(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.BillClosedException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_BILL_CLOSED_410, "Bill split is closed")
 
     @ExceptionHandler(com.duit.bill.BillValidationException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
@@ -373,6 +386,46 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.BillValidationException,
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_BILL_004, "Invalid bill split request")
+
+    @ExceptionHandler(com.duit.bill.StaleBillException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleStaleBill(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.StaleBillException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_BILL_STALE_409, "Bill changed; refresh and review the latest split")
+
+    @ExceptionHandler(com.duit.bill.BillPaidAllocationConflictException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleBillPaidAllocationConflict(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.BillPaidAllocationConflictException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_BILL_PAID_ALLOCATION_CONFLICT_409,
+        "A settled participant would be changed; mark them unpaid before changing the split"
+    )
+
+    @ExceptionHandler(com.duit.bill.BillJoinIdempotencyConflictException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleBillJoinIdempotencyConflict(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.BillJoinIdempotencyConflictException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_BILL_JOIN_IDEMPOTENCY_CONFLICT_409,
+        "Join Idempotency-Key was used for a different request"
+    )
+
+    @ExceptionHandler(com.duit.bill.BillReconciliationRequiredException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleBillReconciliationRequired(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.BillReconciliationRequiredException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_BILL_RECONCILIATION_REQUIRED_409,
+        "Legacy paid bill requires owner reconciliation before allocation changes"
+    )
 
     @ExceptionHandler(com.duit.bill.ParticipantNotFoundException::class)
     @ResponseStatus(HttpStatus.NOT_FOUND)

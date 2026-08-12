@@ -104,10 +104,11 @@ class GuestBillController(private val billSplitService: BillSplitService) {
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun join(
         @PathVariable shareToken: String,
+        @RequestHeader("Idempotency-Key") idempotencyKey: String,
         @Valid @RequestBody request: JoinBillRequest,
         exchange: ServerWebExchange
     ): ApiResponse<JoinBillResponse> =
-        billSplitService.joinGuestBill(shareToken, request).toApiResponse(exchange)
+        billSplitService.joinGuestBill(shareToken, request, idempotencyKey).toApiResponse(exchange)
 
     @PostMapping("/{shareToken}/items")
     suspend fun selectItems(

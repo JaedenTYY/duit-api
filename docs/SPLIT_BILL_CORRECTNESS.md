@@ -1,0 +1,185 @@
+# Split-bill correctness model
+
+Phase 2 Item 3 defines split-bill correctness for Duit. Duit does not process
+payments; `isPaid` means the owner observed an external settlement for the
+participant's current allocation.
+
+## Payable precision
+
+Split allocation uses `SupportedCurrency.displayScale` from
+`FinancialDecimalPolicy`:
+
+- MYR, SGD, USD, THB: 2 payable decimal places.
+- IDR: 0 payable decimal places.
+
+Amounts remain persisted as PostgreSQL `NUMERIC(12,4)`. Allocation converts a
+validated stored amount to integer payable units once at the allocation
+boundary, applies deterministic integer allocation, then writes payable-unit
+results padded to scale 4.
+
+## Allocation invariants
+
+The pure `BillAllocationCalculator` receives one immutable bill snapshot:
+bill financials, items, participants and claims. It does not read the database,
+use the clock, generate IDs or depend on collection iteration order.
+
+For every result:
+
+- item claim allocations plus unallocated item value equal the item amount;
+- participant subtotal plus unallocated subtotal equals bill subtotal;
+- participant tax plus unallocated tax equals bill tax;
+- participant service charge plus unallocated service equals bill service;
+- participant total owed plus unallocated total equals bill grand total.
+
+There is no tolerance or epsilon.
+
+Receipt differences are neutral reconciliation values:
+
+- `lineAdjustment = subtotal - sum(items)`;
+- `totalAdjustment = total - subtotal - tax - service`.
+
+Duit does not label those values as discounts, tips, promotions or rounding
+unless a source explicitly provides that semantic meaning.
+
+## Claim semantics
+
+Selecting an item means selecting the whole receipt line. Quantity-level claims
+are not introduced in Item 3.
+
+Selection is a full replacement. An empty item set is valid and means the
+participant currently claims nothing.
+
+The owner is not automatically a participant and does not absorb unallocated
+balances. Unallocated value remains explicit.
+
+## Concurrency and retry
+
+Every state-changing bill mutation locks the `bills` row first:
+
+- guest join;
+- guest selection replacement;
+- owner paid/unpaid toggle;
+- owner payment QR assignment.
+
+The service then validates status/expiry/revision, calculates one complete
+candidate allocation, validates paid freezes, persists complete derived state,
+increments `bills.allocation_version` once when the logical state changes, and
+commits.
+
+Guest join requires `Idempotency-Key`. The raw key is never stored. The
+participant row stores SHA-256 hashes for `(bill_id, key)` and the canonical
+join request. Repeating the same key and same display-name semantics returns
+the same participant token. Reusing the same key for a different canonical name
+returns `ERR_BILL_JOIN_IDEMPOTENCY_CONFLICT_409`.
+
+Selection, paid toggles and QR assignment require `expectedAllocationVersion`.
+Stale writes return `ERR_BILL_STALE_409` unless the request is an idempotent
+replay of the current state.
+
+## Paid snapshot
+
+New paid rows store:
+
+- `paid_at`;
+- `paid_amount`;
+- `paid_allocation_version`.
+
+Paid participant allocations are frozen. A mutation that would change a paid
+participant's selected item IDs, per-claim amounts, subtotal share, tax share,
+service share or total owed is rejected with
+`ERR_BILL_PAID_ALLOCATION_CONFLICT_409`.
+
+Legacy `allocation_version = 0` bills are not mass-reallocated by migration. A
+legacy paid row without reliable paid snapshot metadata must be explicitly
+reconciled or marked unpaid before an allocation-changing mutation can proceed.
+Duit does not invent historical `paid_at` or `paid_amount` values.
+
+## Expiry and closure
+
+Guest join and selection check expiry after acquiring the bill row lock using
+database transaction time. `expires_at <= CURRENT_TIMESTAMP` returns
+`ERR_BILL_EXPIRED_410`.
+
+Owner paid/unpaid and QR assignment remain allowed after expiry for settlement
+cleanup. `status = closed` blocks mutations. Item 3 does not add automatic bill
+closure.
+
+## Read-only preflight before production migration
+
+Run these checks against the target before applying V11.2. Do not mutate data.
+
+```sql
+SELECT 'duplicate_participant_item_claims' AS check_name, count(*) AS violations
+FROM (
+  SELECT participant_id, bill_item_id
+  FROM bill_item_claims
+  GROUP BY participant_id, bill_item_id
+  HAVING count(*) > 1
+) s;
+
+SELECT 'cross_bill_claims' AS check_name, count(*) AS violations
+FROM bill_item_claims c
+JOIN bill_participants p ON p.id = c.participant_id
+JOIN bill_items i ON i.id = c.bill_item_id
+WHERE p.bill_id <> i.bill_id;
+
+SELECT 'negative_claim_allocations' AS check_name, count(*) AS violations
+FROM bill_item_claims
+WHERE allocated_amount < 0;
+
+SELECT 'negative_participant_shares' AS check_name, count(*) AS violations
+FROM bill_participants
+WHERE subtotal_share < 0
+   OR tax_share < 0
+   OR service_charge_share < 0
+   OR total_owed < 0;
+
+SELECT 'multiple_default_qr_profiles' AS check_name, count(*) AS violations
+FROM (
+  SELECT user_id
+  FROM payment_qr_profiles
+  WHERE is_default
+  GROUP BY user_id
+  HAVING count(*) > 1
+) s;
+
+SELECT 'bill_component_mismatches' AS check_name, count(*) AS rows_to_review
+FROM bills
+WHERE subtotal + tax_amount + service_charge <> total_amount;
+
+SELECT 'item_subtotal_mismatches' AS check_name, count(*) AS rows_to_review
+FROM bills b
+LEFT JOIN bill_items i ON i.bill_id = b.id
+GROUP BY b.id
+HAVING COALESCE(sum(i.line_total), 0) <> b.subtotal;
+
+SELECT 'claim_sums_exceed_item_values' AS check_name, count(*) AS violations
+FROM bill_items i
+JOIN bill_item_claims c ON c.bill_item_id = i.id
+GROUP BY i.id, i.line_total
+HAVING sum(c.allocated_amount) > i.line_total;
+
+SELECT 'existing_paid_participants' AS check_name, count(*) AS rows_requiring_operator_decision
+FROM bill_participants
+WHERE is_paid;
+
+SELECT 'invalid_bill_statuses' AS check_name, count(*) AS violations
+FROM bills
+WHERE status NOT IN ('draft', 'active', 'expired', 'closed');
+
+SELECT 'invalid_financial_ranges' AS check_name, count(*) AS violations
+FROM bills b
+WHERE b.subtotal < 0
+   OR b.tax_amount < 0
+   OR b.service_charge < 0
+   OR b.total_amount < 0
+   OR EXISTS (
+      SELECT 1 FROM bill_items i
+      WHERE i.bill_id = b.id
+        AND (i.quantity <= 0 OR i.unit_price < 0 OR i.line_total < 0)
+   );
+```
+
+Any definite corruption or historical paid participant rows require explicit
+operator review before production migration. Clean synthetic development
+databases may proceed.

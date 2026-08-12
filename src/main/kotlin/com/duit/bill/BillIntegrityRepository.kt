@@ -3,6 +3,7 @@ package com.duit.bill
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.stereotype.Repository
+import java.time.Instant
 import java.util.UUID
 
 @Repository
@@ -17,4 +18,11 @@ class BillIntegrityRepository(
             .awaitSingleOrNull()
             ?: throw BillNotFoundException()
     }
+
+    suspend fun currentTimestamp(): Instant =
+        databaseClient.sql("SELECT CURRENT_TIMESTAMP")
+            .map { row, _ -> row.get(0, Instant::class.java) }
+            .one()
+            .awaitSingleOrNull()
+            ?: Instant.now()
 }

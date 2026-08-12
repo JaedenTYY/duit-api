@@ -1,0 +1,208 @@
+package com.duit.bill
+
+import com.duit.financial.SupportedCurrency
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import java.math.BigDecimal
+import java.time.Instant
+import java.util.UUID
+import kotlin.random.Random
+
+class BillAllocationCalculatorTest {
+    private val calculator = BillAllocationCalculator()
+
+    @Test
+    fun `splits MYR item payable remainders deterministically`() {
+        assertItemSplit("10.0000", 3, listOf("3.3400", "3.3300", "3.3300"))
+        assertItemSplit("0.0100", 2, listOf("0.0100", "0.0000"))
+        assertItemSplit("0.0500", 3, listOf("0.0200", "0.0200", "0.0100"))
+    }
+
+    @Test
+    fun `fully allocated subtotal and tax conserve grand total`() {
+        val result = calculate(
+            subtotal = "100.0000",
+            tax = "6.0000",
+            service = "0.0000",
+            total = "106.0000",
+            itemTotals = listOf("33.3333", "33.3333", "33.3334"),
+            participantCount = 3,
+            claims = listOf(0 to 0, 1 to 1, 2 to 2)
+        )
+
+        assertEquals(listOf("35.3400", "35.3300", "35.3300"), result.participantTotals())
+        assertEquals("0.0000", result.unallocatedTotal.toPlainString())
+        assertEquals("106.0000", result.participants.values.fold(BigDecimal.ZERO) { sum, allocation -> sum + allocation.totalOwed }.plain())
+    }
+
+    @Test
+    fun `uneven subtotal weights allocate tax service and total directly`() {
+        val result = calculate(
+            subtotal = "100.0000",
+            tax = "6.0000",
+            service = "10.0000",
+            total = "116.0000",
+            itemTotals = listOf("70.0000", "30.0000"),
+            participantCount = 2,
+            claims = listOf(0 to 0, 1 to 1)
+        )
+
+        assertEquals(listOf("81.2000", "34.8000"), result.participantTotals())
+    }
+
+    @Test
+    fun `partial bill keeps unallocated tax and total instead of charging active participants`() {
+        val result = calculate(
+            subtotal = "100.0000",
+            tax = "6.0000",
+            service = "0.0000",
+            total = "106.0000",
+            itemTotals = listOf("50.0000", "50.0000"),
+            participantCount = 1,
+            claims = listOf(0 to 0)
+        )
+
+        assertEquals("3.0000", result.participants.values.single().taxShare.toPlainString())
+        assertEquals("3.0000", result.unallocatedTax.toPlainString())
+        assertEquals("53.0000", result.participants.values.single().totalOwed.toPlainString())
+        assertEquals("53.0000", result.unallocatedTotal.toPlainString())
+    }
+
+    @Test
+    fun `receipt reconciliation can be positive or negative and still conserves total`() {
+        val positiveLine = calculate(
+            subtotal = "12.0000",
+            tax = "0.0000",
+            service = "0.0000",
+            total = "12.0000",
+            itemTotals = listOf("10.0000"),
+            participantCount = 1,
+            claims = listOf(0 to 0)
+        )
+        val negativeTotal = calculate(
+            subtotal = "10.0000",
+            tax = "1.0000",
+            service = "1.0000",
+            total = "11.0000",
+            itemTotals = listOf("10.0000"),
+            participantCount = 1,
+            claims = listOf(0 to 0)
+        )
+
+        assertEquals("2.0000", positiveLine.lineAdjustment.toPlainString())
+        assertEquals("-1.0000", negativeTotal.totalAdjustment.toPlainString())
+        assertEquals("11.0000", negativeTotal.participants.values.single().totalOwed.toPlainString())
+    }
+
+    @Test
+    fun `many participants conserve one ringgit exactly`() {
+        val result = calculate(
+            subtotal = "1.0000",
+            tax = "0.0000",
+            service = "0.0000",
+            total = "1.0000",
+            itemTotals = listOf("1.0000"),
+            participantCount = 100,
+            claims = (0 until 100).map { it to 0 }
+        )
+
+        assertEquals(100, result.participants.size)
+        assertEquals(setOf("0.0100"), result.participantTotals().toSet())
+        assertEquals("1.0000", result.participants.values.fold(BigDecimal.ZERO) { sum, allocation -> sum + allocation.totalOwed }.plain())
+    }
+
+    @Test
+    fun `IDR uses zero-decimal payable units padded to scale four`() {
+        val result = calculate(
+            currency = SupportedCurrency.IDR,
+            subtotal = "125.0000",
+            tax = "0.0000",
+            service = "0.0000",
+            total = "125.0000",
+            itemTotals = listOf("125.0000"),
+            participantCount = 1,
+            claims = listOf(0 to 0)
+        )
+
+        assertEquals("125.0000", result.participants.values.single().totalOwed.toPlainString())
+    }
+
+    @Test
+    fun `deterministic generated allocations conserve components and ignore input collection order`() {
+        val random = Random(20260812)
+        repeat(100) {
+            val participantCount = random.nextInt(1, 20)
+            val itemCount = random.nextInt(1, 20)
+            val itemTotals = List(itemCount) { BigDecimal(random.nextInt(1, 5_000)).movePointLeft(2).plain() }
+            val subtotal = itemTotals.map(::BigDecimal).fold(BigDecimal.ZERO) { sum, amount -> sum + amount }.plain()
+            val tax = BigDecimal(random.nextInt(0, 2_000)).movePointLeft(2).plain()
+            val service = BigDecimal(random.nextInt(0, 2_000)).movePointLeft(2).plain()
+            val total = (BigDecimal(subtotal) + BigDecimal(tax) + BigDecimal(service)).plain()
+            val claims = (0 until itemCount).flatMap { item ->
+                (0 until participantCount).filter { random.nextBoolean() }.map { it to item }
+            }.ifEmpty { listOf(0 to 0) }
+
+            val first = calculate(subtotal, tax, service, total, itemTotals, participantCount, claims)
+            val second = calculate(subtotal, tax, service, total, itemTotals.reversed(), participantCount, remapClaimsForReversedItems(claims, itemCount))
+
+            assertEquals(first.participantTotals(), second.participantTotals())
+            assertEquals(
+                BigDecimal(total).setScale(4),
+                (first.participants.values.fold(BigDecimal.ZERO) { sum, allocation -> sum + allocation.totalOwed } + first.unallocatedTotal).setScale(4)
+            )
+            first.participants.values.forEach { assert(it.totalOwed.signum() >= 0) }
+        }
+    }
+
+    private fun assertItemSplit(amount: String, participantCount: Int, expected: List<String>) {
+        val result = calculate(
+            subtotal = amount,
+            tax = "0.0000",
+            service = "0.0000",
+            total = amount,
+            itemTotals = listOf(amount),
+            participantCount = participantCount,
+            claims = (0 until participantCount).map { it to 0 }
+        )
+        assertEquals(expected, result.claimAllocations.entries.sortedBy { it.key.participantId.toString() }.map { it.value.toPlainString() })
+    }
+
+    private fun calculate(
+        subtotal: String,
+        tax: String,
+        service: String,
+        total: String,
+        itemTotals: List<String>,
+        participantCount: Int,
+        claims: List<Pair<Int, Int>>,
+        currency: SupportedCurrency = SupportedCurrency.MYR
+    ): BillAllocationResult {
+        val participantIds = (0 until participantCount).map { UUID(0L, it.toLong() + 1) }
+        val itemIds = itemTotals.indices.map { UUID(1L, it.toLong() + 1) }
+        val joinedBase = Instant.parse("2026-01-01T00:00:00Z")
+        return calculator.calculate(
+            BillAllocationInput(
+                currency = currency,
+                subtotal = BigDecimal(subtotal),
+                taxAmount = BigDecimal(tax),
+                serviceCharge = BigDecimal(service),
+                totalAmount = BigDecimal(total),
+                items = itemTotals.mapIndexed { index, value -> BillAllocationItem(itemIds[index], BigDecimal(value)) },
+                participants = participantIds.mapIndexed { index, id ->
+                    BillAllocationParticipant(id, joinedBase.plusSeconds(index.toLong()))
+                },
+                claims = claims.map { (participant, item) ->
+                    BillAllocationClaim(participantIds[participant], itemIds[item])
+                }
+            )
+        )
+    }
+
+    private fun remapClaimsForReversedItems(claims: List<Pair<Int, Int>>, itemCount: Int): List<Pair<Int, Int>> =
+        claims.map { (participant, item) -> participant to (itemCount - 1 - item) }
+
+    private fun BillAllocationResult.participantTotals(): List<String> =
+        participants.entries.sortedBy { it.key.toString() }.map { it.value.totalOwed.toPlainString() }
+
+    private fun BigDecimal.plain(): String = setScale(4).toPlainString()
+}
