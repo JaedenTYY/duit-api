@@ -64,7 +64,7 @@ class AnomalyDetectionServiceTest {
         assertNull(result.alert)
         assertEquals(1, savedModel.captured.hst!!.referenceSamples)
         assertEquals(1, savedModel.captured.observationCount)
-        verify(exactly = 0) { alertRepository.save(any(), any(), any()) }
+        verify(exactly = 0) { alertRepository.save(any(), any(), any(), any()) }
     }
 
     @Test
@@ -101,8 +101,8 @@ class AnomalyDetectionServiceTest {
         every { alertRepository.transactionContext(any(), any()) } returns
             Mono.just(TransactionContext("New Merchant", "Food & Dining"))
         every { modelRepository.save(userId, capture(savedModel)) } returns Mono.empty()
-        every { alertRepository.save(userId, requireNotNull(transaction.id), any()) } answers {
-            Mono.just(alert(transaction, thirdArg()))
+        every { alertRepository.save(userId, requireNotNull(transaction.id), transaction.occurredAt, any()) } answers {
+            Mono.just(alert(transaction, arg(3)))
         }
 
         val result = service.processTransaction(transaction)
@@ -114,7 +114,7 @@ class AnomalyDetectionServiceTest {
         assertEquals(5, savedModel.captured.observationCount)
         assertEquals(Instant.parse("2026-07-01T04:00:00Z"), savedModel.captured.firstObservedAt)
         assertEquals(2, savedModel.captured.dismissedSignatures["preserved"])
-        verify(exactly = 1) { alertRepository.save(userId, transaction.id!!, any()) }
+        verify(exactly = 1) { alertRepository.save(userId, transaction.id!!, transaction.occurredAt, any()) }
     }
 
     @Test
@@ -142,7 +142,7 @@ class AnomalyDetectionServiceTest {
         assertTrue(result.scoring.coldStart)
         assertEquals(3, savedModel.captured.hst!!.referenceSamples)
         assertEquals(3, savedModel.captured.observationCount)
-        verify(exactly = 0) { alertRepository.save(any(), any(), any()) }
+        verify(exactly = 0) { alertRepository.save(any(), any(), any(), any()) }
     }
 
     @Test
@@ -215,7 +215,7 @@ class AnomalyDetectionServiceTest {
             Mono.just(TransactionContext("New Merchant", "Other"))
         every { modelRepository.save(userId, any()) } returns Mono.empty()
         every {
-            alertRepository.save(userId, transaction.id!!, capture(persistedScore))
+            alertRepository.save(userId, transaction.id!!, transaction.occurredAt, capture(persistedScore))
         } answers { Mono.just(alert(transaction, persistedScore.captured)) }
 
         val result = service.processTransaction(transaction)
@@ -251,7 +251,7 @@ class AnomalyDetectionServiceTest {
 
         assertFalse(result.scoring.isAnomaly)
         assertNull(result.alert)
-        verify(exactly = 0) { alertRepository.save(any(), any(), any()) }
+        verify(exactly = 0) { alertRepository.save(any(), any(), any(), any()) }
     }
 
     @Test
@@ -269,7 +269,7 @@ class AnomalyDetectionServiceTest {
         val savedModel = slot<OnlineAnomalyModel>()
         every { alertRepository.findByIdAndUserId(existing.id, userId) } returns Mono.just(existing)
         every {
-            alertRepository.resolve(existing.id, userId, AnomalyStatus.dismissed)
+            alertRepository.resolvePending(existing.id, userId, AnomalyStatus.dismissed)
         } returns Mono.just(dismissed)
         every { modelRepository.initializeAndLock(userId) } returns Mono.just(model)
         every { modelRepository.save(userId, capture(savedModel)) } returns Mono.empty()
@@ -283,7 +283,7 @@ class AnomalyDetectionServiceTest {
         assertEquals(scoring.score, response.anomalyScore)
         assertEquals(1, savedModel.captured.dismissedSignatures[scoring.features.feedbackSignature])
         verify(exactly = 1) {
-            alertRepository.resolve(existing.id, userId, AnomalyStatus.dismissed)
+            alertRepository.resolvePending(existing.id, userId, AnomalyStatus.dismissed)
         }
     }
 
@@ -312,8 +312,8 @@ class AnomalyDetectionServiceTest {
             currentModel = secondArg()
             Mono.empty()
         }
-        every { alertRepository.save(userId, transaction.id!!, any()) } answers {
-            Mono.just(alert(transaction, thirdArg()).copy(id = uniqueAlertId))
+        every { alertRepository.save(userId, transaction.id!!, transaction.occurredAt, any()) } answers {
+            Mono.just(alert(transaction, arg(3)).copy(id = uniqueAlertId))
         }
         every {
             processingResultRepository.save(
@@ -350,7 +350,7 @@ class AnomalyDetectionServiceTest {
                 uniqueAlertId
             )
         }
-        verify(exactly = 1) { alertRepository.save(userId, transaction.id!!, any()) }
+        verify(exactly = 1) { alertRepository.save(userId, transaction.id!!, transaction.occurredAt, any()) }
     }
 
     @Test
@@ -410,7 +410,7 @@ class AnomalyDetectionServiceTest {
                 null
             )
         }
-        verify(exactly = 0) { alertRepository.save(any(), any(), any()) }
+        verify(exactly = 0) { alertRepository.save(any(), any(), any(), any()) }
     }
 
     @Test
@@ -494,8 +494,8 @@ class AnomalyDetectionServiceTest {
         every { alertRepository.transactionContext(any(), any()) } returns
             Mono.just(TransactionContext("New Merchant", "Other"))
         every { modelRepository.save(userId, any()) } returns Mono.empty()
-        every { alertRepository.save(userId, transaction.id!!, any()) } answers {
-            Mono.just(alert(transaction, thirdArg()))
+        every { alertRepository.save(userId, transaction.id!!, transaction.occurredAt, any()) } answers {
+            Mono.just(alert(transaction, arg(3)))
         }
 
         service.processTransaction(transaction)
@@ -508,7 +508,7 @@ class AnomalyDetectionServiceTest {
             processingResultRepository.findByTransactionIdAndUserId(transaction.id!!, userId)
             alertRepository.transactionContext(any(), any())
             modelRepository.save(userId, any())
-            alertRepository.save(userId, transaction.id!!, any())
+            alertRepository.save(userId, transaction.id!!, transaction.occurredAt, any())
             processingResultRepository.save(
                 transaction.id!!,
                 transaction.occurredAt,

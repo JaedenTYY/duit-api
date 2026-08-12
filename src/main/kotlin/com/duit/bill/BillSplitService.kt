@@ -12,6 +12,7 @@ import java.math.RoundingMode
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import com.duit.privacy.DeletionGuard
 
 @Service
 class BillSplitService(
@@ -23,7 +24,9 @@ class BillSplitService(
     private val paymentQrProfileRepository: PaymentQrProfileRepository,
     private val paymentQrProfileService: PaymentQrProfileService,
     private val tokenService: BillTokenService,
-    private val shareCalculator: BillShareCalculator
+    private val shareCalculator: BillShareCalculator,
+    private val billPersistenceService: BillPersistenceService,
+    private val deletionGuard: DeletionGuard
 ) {
     private val moneyScale = 4
     private val displayScale = 2
@@ -33,8 +36,8 @@ class BillSplitService(
         receiptService.validateReceiptImage(upload.bytes, upload.contentType)
     }
 
-    @Transactional
     suspend fun createFromReceipt(ownerUserId: UUID, upload: ReceiptUpload): BillResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
         val extraction = receiptService.processReceipt(
             ownerUserId,
             upload.bytes,
@@ -91,8 +94,8 @@ class BillSplitService(
         }
 
         val selectedProfile = paymentQrProfileService.defaultOrSelectedProfile(ownerUserId, null)
-        val savedBill = billRepository.save(
-            Bill(
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        val draftBill = Bill(
                 ownerUserId = ownerUserId,
                 merchantName = receipt.merchantName?.trim(),
                 shareToken = tokenService.newShareToken(),
@@ -105,22 +108,19 @@ class BillSplitService(
                 expiresAt = Instant.now().plus(DEFAULT_EXPIRY),
                 paymentQrProfileId = selectedProfile?.id
             )
-        )
-        val billId = requireNotNull(savedBill.id) { "Persisted bill must have an ID" }
-
-        val savedItems = billItemRepository.saveAll(
+        val persisted = billPersistenceService.persist(
+            draftBill,
             items.map {
-                BillItem(
-                    billId = billId,
+                NewBillItem(
                     name = it.name,
                     quantity = it.quantity,
                     unitPrice = it.unitPrice,
                     lineTotal = it.lineTotal
                 )
             }
-        ).toList()
+        )
 
-        return savedBill.toOwnerResponse(savedItems, selectedProfile, emptyList())
+        return persisted.bill.toOwnerResponse(persisted.items, selectedProfile, emptyList())
     }
 
     suspend fun getOwnerBill(ownerUserId: UUID, billId: UUID): BillResponse {
@@ -141,6 +141,7 @@ class BillSplitService(
 
     @Transactional
     suspend fun markPaid(ownerUserId: UUID, billId: UUID, request: MarkPaidRequest): BillParticipantResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
         val bill = billRepository.findByIdAndOwnerUserId(billId, ownerUserId)
             ?: throw BillNotFoundException()
         val participant = billParticipantRepository.findByIdAndBillId(request.participantId, billId)
@@ -159,6 +160,7 @@ class BillSplitService(
         billId: UUID,
         request: BillPaymentQrProfileRequest
     ): BillResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
         val bill = billRepository.findByIdAndOwnerUserId(billId, ownerUserId)
             ?: throw BillNotFoundException()
         val qrProfile = request.paymentQrProfileId?.let {
@@ -221,7 +223,8 @@ class BillSplitService(
             requestedItemIds.map { itemId ->
                 BillItemClaim(
                     participantId = participant.id,
-                    billItemId = itemId
+                    billItemId = itemId,
+                    billId = billId
                 )
             }
         ).toList()

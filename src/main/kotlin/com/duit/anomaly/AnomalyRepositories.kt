@@ -111,15 +111,18 @@ class AnomalyAlertRepository(
     fun save(
         userId: UUID,
         transactionId: UUID,
+        transactionOccurredAt: Instant,
         result: AnomalyScoringResult
     ): Mono<AnomalyAlert> =
         databaseClient.sql(
             """
             INSERT INTO anomaly_alerts (
-                user_id, transaction_id, anomaly_score, threshold, features, title, explanation
+                user_id, transaction_id, transaction_occurred_at,
+                anomaly_score, threshold, features, title, explanation
             )
             VALUES (
-                :userId, :transactionId, :score, :threshold, CAST(:features AS JSONB), :title, :explanation
+                :userId, :transactionId, :transactionOccurredAt,
+                :score, :threshold, CAST(:features AS JSONB), :title, :explanation
             )
             ON CONFLICT (transaction_id) DO NOTHING
             RETURNING id, user_id, transaction_id, anomaly_score, threshold,
@@ -128,6 +131,7 @@ class AnomalyAlertRepository(
         )
             .bind("userId", userId)
             .bind("transactionId", transactionId)
+            .bind("transactionOccurredAt", transactionOccurredAt)
             .bind("score", result.score)
             .bind("threshold", result.threshold)
             .bind("features", objectMapper.writeValueAsString(result.features))
@@ -181,12 +185,12 @@ class AnomalyAlertRepository(
             .map(::mapAlert)
             .one()
 
-    fun resolve(id: UUID, userId: UUID, status: AnomalyStatus): Mono<AnomalyAlert> =
+    fun resolvePending(id: UUID, userId: UUID, status: AnomalyStatus): Mono<AnomalyAlert> =
         databaseClient.sql(
             """
             UPDATE anomaly_alerts
             SET status = :status
-            WHERE id = :id AND user_id = :userId
+            WHERE id = :id AND user_id = :userId AND status = 'pending'
             RETURNING id, user_id, transaction_id, anomaly_score, threshold,
                       features::text AS features, title, explanation, status, created_at
             """.trimIndent()

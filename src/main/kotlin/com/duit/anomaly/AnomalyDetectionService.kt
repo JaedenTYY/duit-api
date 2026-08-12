@@ -53,6 +53,7 @@ class AnomalyDetectionService(
             alertRepository.save(
                 transaction.userId,
                 transactionId,
+                transaction.occurredAt,
                 scoringOutcome.scoring
             ).awaitSingle()
         } else {
@@ -127,10 +128,17 @@ class AnomalyDetectionService(
             ?: throw AnomalyNotFoundException("Anomaly alert not found")
 
         if (existing.status != AnomalyStatus.pending) {
-            return existing.toResponse()
+            if (existing.status == status) return existing.toResponse()
+            throw AnomalyConflictException()
         }
 
-        val resolved = alertRepository.resolve(alertId, userId, status).awaitSingle()
+        val resolved = alertRepository.resolvePending(alertId, userId, status).awaitSingleOrNull()
+        if (resolved == null) {
+            val winner = alertRepository.findByIdAndUserId(alertId, userId).awaitSingleOrNull()
+                ?: throw AnomalyNotFoundException("Anomaly alert not found")
+            if (winner.status == status) return winner.toResponse()
+            throw AnomalyConflictException()
+        }
         if (status == AnomalyStatus.dismissed) {
             val model = modelRepository.initializeAndLock(userId).awaitSingle()
             val updatedModel = modelUpdater.recordDismissal(model, resolved.features.feedbackSignature)
@@ -142,3 +150,4 @@ class AnomalyDetectionService(
 
 class AnomalyNotFoundException(message: String) : RuntimeException(message)
 class InvalidAnomalyResolutionException(message: String) : RuntimeException(message)
+class AnomalyConflictException : RuntimeException("Anomaly alert was resolved differently")

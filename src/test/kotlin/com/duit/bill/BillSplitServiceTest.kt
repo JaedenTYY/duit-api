@@ -39,6 +39,8 @@ class BillSplitServiceTest {
     private val qrRepository = mockk<PaymentQrProfileRepository>()
     private val qrService = mockk<PaymentQrProfileService>()
     private val tokenService = mockk<BillTokenService>()
+    private val billPersistenceService = BillPersistenceService(billRepository, billItemRepository)
+    private val deletionGuard = mockk<com.duit.privacy.DeletionGuard>(relaxed = true)
     private val service = BillSplitService(
         receiptService,
         billRepository,
@@ -48,7 +50,9 @@ class BillSplitServiceTest {
         qrRepository,
         qrService,
         tokenService,
-        BillShareCalculator()
+        BillShareCalculator(),
+        billPersistenceService,
+        deletionGuard
     )
 
     @Test
@@ -101,11 +105,15 @@ class BillSplitServiceTest {
             ocrService = mockOcrService,
             aiExtractionService = aiExtractionService,
             receiptExtractionRepository = extractionRepository,
-            receiptItemRepository = receiptItemRepository,
+            receiptPersistenceService = com.duit.receipt.ReceiptPersistenceService(
+                extractionRepository,
+                receiptItemRepository,
+                jacksonObjectMapper()
+            ),
+            receiptIntegrityRepository = mockk(),
             merchantService = mockk(),
             transactionRepository = mockk(),
             categoryRepository = mockk(),
-            objectMapper = jacksonObjectMapper(),
             categoryResolutionService = mockCategoryResolutionService,
             preferenceService = mockk(),
             anomalyDetectionService = mockk(),
@@ -133,12 +141,15 @@ class BillSplitServiceTest {
             qrRepository,
             qrService,
             tokenService,
-            BillShareCalculator()
+            BillShareCalculator(),
+            billPersistenceService,
+            deletionGuard
         )
 
         coEvery { extractionRepository.save(any()) } answers {
             firstArg<ReceiptExtraction>().copy(id = UUID.randomUUID())
         }
+        coEvery { extractionRepository.countByUserIdAndImageHash(ownerId, any()) } returns 1
         every { receiptItemRepository.saveAll(any<Iterable<com.duit.receipt.ReceiptItem>>()) } returns flowOf()
         coEvery { qrService.defaultOrSelectedProfile(ownerId, null) } returns null
         every { tokenService.newShareToken() } returns "mock-share-token"
@@ -313,6 +324,7 @@ class BillSplitServiceTest {
         val selectedItem = item(billId, lineTotal = "40.00")
         val claim = BillItemClaim(
             id = UUID.randomUUID(),
+            billId = billId,
             participantId = participantId,
             billItemId = selectedItem.id!!,
             allocatedAmount = BigDecimal("40.00")
