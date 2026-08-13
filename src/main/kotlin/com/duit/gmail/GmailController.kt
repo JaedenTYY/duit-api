@@ -27,6 +27,7 @@ import jakarta.validation.Valid
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.headers.Header
 import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
 import io.swagger.v3.oas.annotations.responses.ApiResponse as OpenApiResponse
 import io.swagger.v3.oas.annotations.responses.ApiResponses
 import io.swagger.v3.oas.annotations.security.SecurityRequirements
@@ -65,7 +66,13 @@ class GmailController(
             OpenApiResponse(
                 responseCode = "302",
                 description = "Redirect to the frontend Gmail connection result page",
-                headers = [Header(name = "Location", description = "Frontend completion URL")],
+                headers = [
+                    Header(
+                        name = "Location",
+                        description = "Frontend completion URL",
+                        schema = Schema(type = "string"),
+                    ),
+                ],
                 content = [Content()]
             )
         ]

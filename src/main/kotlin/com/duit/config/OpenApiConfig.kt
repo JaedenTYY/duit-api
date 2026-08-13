@@ -179,6 +179,7 @@ class OpenApiConfig {
                         "Location",
                         io.swagger.v3.oas.models.headers.Header()
                             .description("Frontend completion URL")
+                            .schema(Schema<Any>().type("string"))
                     )
             )
 
