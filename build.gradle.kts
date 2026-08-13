@@ -154,6 +154,15 @@ tasks.register<JavaExec>("evaluateHst") {
     args(layout.buildDirectory.file("reports/hst/evaluation.txt").get().asFile.absolutePath)
 }
 
+tasks.register<JavaExec>("exportOpenApi") {
+    group = "documentation"
+    description = "Exports the springdoc OpenAPI document in deterministic JSON form"
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.duit.contract.OpenApiExporterKt")
+    args(layout.buildDirectory.file("openapi/openapi.json").get().asFile.absolutePath)
+}
+
 tasks.register("resolveAndLockAll") {
     group = "dependency management"
     description = "Resolves every project configuration and updates Gradle lock state; requires --write-locks"
