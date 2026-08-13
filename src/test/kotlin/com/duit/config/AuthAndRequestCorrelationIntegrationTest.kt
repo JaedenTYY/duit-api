@@ -9,6 +9,7 @@ import com.duit.common.RequestCorrelation
 import com.duit.common.toApiResponse
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.ninjasquad.springmockk.MockkBean
+import io.swagger.v3.oas.annotations.Hidden
 import io.jsonwebtoken.JwtException
 import io.mockk.clearMocks
 import io.mockk.coEvery
@@ -513,6 +514,7 @@ class AuthAndRequestCorrelationIntegrationTest {
 }
 
 @RestController
+@Hidden
 class RequestCorrelationTestController {
     @GetMapping("/auth/test-support/success")
     fun publicSuccess(exchange: ServerWebExchange): ApiResponse<String> =

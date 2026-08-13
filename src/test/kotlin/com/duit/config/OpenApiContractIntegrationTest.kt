@@ -50,6 +50,8 @@ class OpenApiContractIntegrationTest {
         assertThat(paths.has("/gmail/callback")).isTrue()
         assertThat(paths.has("/api/ping")).isTrue()
         assertThat(paths.has("/api/demo/seed")).isFalse()
+        assertThat(paths.fieldNames().asSequence().toList())
+            .noneMatch { it.contains("/test-support/") }
     }
 
     @Test
