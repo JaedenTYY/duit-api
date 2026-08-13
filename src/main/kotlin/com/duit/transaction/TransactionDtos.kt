@@ -43,6 +43,7 @@ data class CreateTransactionRequest(
     @field:Size(max = 255, message = "Merchant name is too long")
     val merchantName: String?,
 
+    @field:Schema(defaultValue = "false", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     val rememberMerchantCategory: Boolean = false
 )
 
@@ -61,6 +62,7 @@ data class UpdateTransactionRequest(
     val categoryId: UUID? = null,
 
     @field:Size(max = 500, message = "Description is too long")
+    @field:Schema(description = "When omitted or null, description is unchanged; null does not clear the existing value.", maxLength = 500)
     val description: String? = null,
 
     val occurredAt: Instant? = null,
@@ -69,6 +71,7 @@ data class UpdateTransactionRequest(
     @field:Schema(description = "Positive plain decimal string with maximum scale 6.", example = "3.456789")
     val fxRate: String? = null,
 
+    @field:Schema(defaultValue = "false", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     val rememberMerchantCategory: Boolean = false
 )
 

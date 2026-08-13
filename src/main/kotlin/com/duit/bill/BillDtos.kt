@@ -1,5 +1,7 @@
 package com.duit.bill
 
+import com.duit.common.validation.NoDuplicateUuids
+import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 import java.time.Instant
@@ -84,7 +86,8 @@ data class GuestBillResponse(
 
 data class JoinBillRequest(
     @field:NotBlank
-    @field:Size(max = 120)
+    @field:Size(min = 1, max = 120)
+    @get:Schema(minLength = 1, maxLength = 120, description = "Participant display name. Blank names are rejected after normal request validation.")
     val displayName: String
 )
 
@@ -95,7 +98,11 @@ data class JoinBillResponse(
 
 data class SelectBillItemsRequest(
     @field:NotBlank
+    @field:Size(min = 1, max = 128)
+    @get:Schema(minLength = 1, maxLength = 128, description = "Opaque guest participant capability token.")
     val participantToken: String,
+    @field:NoDuplicateUuids
+    @field:Schema(description = "Complete replacement set of selected item IDs. Empty array is valid and means the participant claims no items.")
     val itemIds: List<UUID> = emptyList(),
     val expectedAllocationVersion: Long
 )
@@ -135,22 +142,29 @@ data class BillPaymentQrProfileRequest(
 
 data class CreatePaymentQrProfileRequest(
     @field:NotBlank
-    @field:Size(max = 50)
+    @field:Size(min = 1, max = 50)
+    @get:Schema(minLength = 1, maxLength = 50)
     val provider: String,
     @field:NotBlank
-    @field:Size(max = 120)
+    @field:Size(min = 1, max = 120)
+    @get:Schema(minLength = 1, maxLength = 120)
     val displayName: String,
     val qrImageUrl: String?,
     val qrPayload: String?,
+    @get:Schema(defaultValue = "false", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     val isDefault: Boolean = false
 )
 
 data class UpdatePaymentQrProfileRequest(
     @field:Size(max = 50)
+    @field:Schema(maxLength = 50, description = "When omitted or null, provider is unchanged.")
     val provider: String?,
     @field:Size(max = 120)
+    @field:Schema(maxLength = 120, description = "When omitted or null, displayName is unchanged.")
     val displayName: String?,
+    @field:Schema(description = "When omitted or null, qrImageUrl is unchanged; null does not clear the existing value.")
     val qrImageUrl: String?,
+    @field:Schema(description = "When omitted or null, qrPayload is unchanged; null does not clear the existing value.")
     val qrPayload: String?,
     val isDefault: Boolean?
 )

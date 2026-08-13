@@ -9,6 +9,7 @@ import com.duit.ratelimit.RateLimitSubjectTypes
 import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.core.io.buffer.DataBufferLimitException
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.http.codec.multipart.FilePart
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.DeleteMapping
@@ -23,6 +24,11 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
 import reactor.core.publisher.Mono
 import java.util.UUID
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.parameters.RequestBody as OpenApiRequestBody
+import jakarta.validation.Valid
 
 @RestController
 @RequestMapping("/statements")
@@ -31,8 +37,20 @@ class StatementController(
     private val importService: StatementImportService,
     private val rateLimitCoordinator: RateLimitCoordinator
 ) {
-    @PostMapping("/upload")
+    @PostMapping("/upload", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     @ResponseStatus(HttpStatus.CREATED)
+    @Operation(
+        summary = "Upload a PDF bank statement",
+        requestBody = OpenApiRequestBody(
+            required = true,
+            content = [
+                Content(
+                    mediaType = MediaType.MULTIPART_FORM_DATA_VALUE,
+                    schema = Schema(implementation = StatementUploadRequest::class)
+                )
+            ]
+        )
+    )
     fun upload(
         @AuthenticationPrincipal userId: UUID,
         @RequestPart("file") file: FilePart,
@@ -89,7 +107,7 @@ class StatementController(
     fun confirm(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable uploadId: UUID,
-        @RequestBody request: ConfirmStatementRequest,
+        @Valid @RequestBody request: ConfirmStatementRequest,
         exchange: ServerWebExchange
     ): Mono<ApiResponse<StatementImportResponse>> =
         importService.confirm(userId, uploadId, request).map { it.toApiResponse(exchange) }
@@ -101,3 +119,13 @@ class StatementController(
         @PathVariable uploadId: UUID
     ): Mono<Void> = statementService.delete(userId, uploadId)
 }
+
+data class StatementUploadRequest(
+    @field:Schema(
+        description = "PDF bank statement file. Supported content type: application/pdf. Maximum size: 10 MB.",
+        type = "string",
+        format = "binary",
+        requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    val file: String
+)

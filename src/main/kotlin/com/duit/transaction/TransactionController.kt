@@ -3,11 +3,16 @@ package com.duit.transaction
 import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
 import jakarta.validation.Valid
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Schema
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.*
 import org.springframework.web.server.ServerWebExchange
 import java.time.Instant
@@ -15,6 +20,7 @@ import java.util.UUID
 
 @RestController
 @RequestMapping("/transactions")
+@Validated
 class TransactionController(
     private val transactionService: TransactionService,
     private val idempotencyService: com.duit.integrity.IdempotencyService
@@ -23,12 +29,27 @@ class TransactionController(
     @GetMapping
     suspend fun listTransactions(
         @AuthenticationPrincipal userId: UUID,
-        @RequestParam(defaultValue = "20") limit: Int,
-        @RequestParam(required = false) cursor: Instant?,
-        @RequestParam(required = false) cursorId: UUID?,
+        @RequestParam(defaultValue = "20")
+        @Min(1, message = "Transaction page limit must be at least 1")
+        @Max(100, message = "Transaction page limit must be at most 100")
+        @Parameter(
+            description = "Page size. Defaults to 20; maximum 100.",
+            schema = Schema(type = "integer", format = "int32", defaultValue = "20", minimum = "1", maximum = "100")
+        )
+        limit: Int,
+        @RequestParam(required = false)
+        @Parameter(description = "Cursor timestamp from the previous page; must be supplied with cursorId.")
+        cursor: Instant?,
+        @RequestParam(required = false)
+        @Parameter(description = "Cursor UUID from the previous page; must be supplied with cursor.")
+        cursorId: UUID?,
         exchange: ServerWebExchange
-    ): ApiResponse<TransactionPageResponse> =
-        transactionService.getTransactions(userId, limit, cursor, cursorId).toApiResponse(exchange)
+    ): ApiResponse<TransactionPageResponse> {
+        require((cursor == null) == (cursorId == null)) {
+            "cursor and cursorId must be supplied together"
+        }
+        return transactionService.getTransactions(userId, limit, cursor, cursorId).toApiResponse(exchange)
+    }
 
     @GetMapping("/{id}")
     suspend fun getTransaction(
@@ -72,7 +93,11 @@ class TransactionController(
     suspend fun getMonthlySummary(
         @AuthenticationPrincipal userId: UUID,
         @RequestParam year: Int,
-        @RequestParam month: Int,
+        @RequestParam
+        @Min(1, message = "Month must be between 1 and 12")
+        @Max(12, message = "Month must be between 1 and 12")
+        @Parameter(description = "Month number interpreted in Asia/Kuala_Lumpur reporting time.", schema = Schema(minimum = "1", maximum = "12"))
+        month: Int,
         exchange: ServerWebExchange
     ): ApiResponse<MonthlySummaryResponse> =
         transactionService.getMonthlySummary(userId, year, month).toApiResponse(exchange)

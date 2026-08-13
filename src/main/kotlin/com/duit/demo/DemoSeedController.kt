@@ -14,6 +14,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
+import io.swagger.v3.oas.annotations.Hidden
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -23,6 +24,7 @@ import kotlin.random.Random
 @RestController
 @RequestMapping("/api/demo")
 @Profile("dev", "demo")
+@Hidden
 class DemoSeedController(
     private val userRepository: UserRepository,
     private val categoryRepository: CategoryRepository,

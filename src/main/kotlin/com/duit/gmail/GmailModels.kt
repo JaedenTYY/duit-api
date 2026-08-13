@@ -3,7 +3,7 @@ package com.duit.gmail
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
-import jakarta.validation.constraints.NotNull
+import io.swagger.v3.oas.annotations.media.Schema
 
 const val GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 
@@ -94,7 +94,7 @@ data class GmailSyncResponse(
 )
 
 data class GmailDisconnectRequest(
-    @field:NotNull
+    @field:Schema(defaultValue = "false", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     val deleteExtractions: Boolean = false
 )
 

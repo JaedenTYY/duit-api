@@ -14,6 +14,11 @@ import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
 import com.duit.ratelimit.RateLimitSubjectTypes
 import jakarta.validation.Valid
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.parameters.RequestBody as OpenApiRequestBody
+import org.springframework.http.MediaType
 
 @RestController
 @RequestMapping("/receipt")
@@ -23,8 +28,20 @@ class ReceiptController(
     private val rateLimitCoordinator: RateLimitCoordinator
 ) {
 
-    @PostMapping("/upload")
+    @PostMapping("/upload", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     @ResponseStatus(HttpStatus.CREATED)
+    @Operation(
+        summary = "Upload a receipt image for OCR and AI extraction",
+        requestBody = OpenApiRequestBody(
+            required = true,
+            content = [
+                Content(
+                    mediaType = MediaType.MULTIPART_FORM_DATA_VALUE,
+                    schema = Schema(implementation = ReceiptUploadRequest::class)
+                )
+            ]
+        )
+    )
     suspend fun uploadReceipt(
         @AuthenticationPrincipal userId: UUID,
         @RequestPart("file") file: FilePart,
@@ -53,3 +70,13 @@ class ReceiptController(
     ): ApiResponse<TransactionResponse> =
         receiptService.confirmExtraction(userId, request).toApiResponse(exchange)
 }
+
+data class ReceiptUploadRequest(
+    @field:Schema(
+        description = "Receipt image file. Supported content types: image/jpeg, image/png, image/webp. Maximum size: 10 MB.",
+        type = "string",
+        format = "binary",
+        requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    val file: String
+)

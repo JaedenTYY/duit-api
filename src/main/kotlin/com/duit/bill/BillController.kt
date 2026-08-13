@@ -25,17 +25,41 @@ import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
 import com.duit.ratelimit.RateLimitSubjectTypes
 import com.duit.receipt.ReceiptUploadReader
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.enums.ParameterIn
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.parameters.RequestBody as OpenApiRequestBody
+import io.swagger.v3.oas.annotations.security.SecurityRequirements
+import jakarta.validation.constraints.Pattern
+import jakarta.validation.constraints.Size
+import org.springframework.http.MediaType
+import org.springframework.validation.annotation.Validated
 
 @RestController
 @RequestMapping("/bills")
+@Validated
 class BillController(
     private val billSplitService: BillSplitService,
     private val receiptUploadReader: ReceiptUploadReader,
     private val rateLimitCoordinator: RateLimitCoordinator
 ) {
 
-    @PostMapping("/from-receipt")
+    @PostMapping("/from-receipt", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     @ResponseStatus(HttpStatus.CREATED)
+    @Operation(
+        summary = "Create a split bill from a receipt image",
+        requestBody = OpenApiRequestBody(
+            required = true,
+            content = [
+                Content(
+                    mediaType = MediaType.MULTIPART_FORM_DATA_VALUE,
+                    schema = Schema(implementation = ReceiptImageUploadRequest::class)
+                )
+            ]
+        )
+    )
     suspend fun createFromReceipt(
         @AuthenticationPrincipal userId: UUID,
         @RequestPart("file") file: FilePart,
@@ -74,7 +98,7 @@ class BillController(
     suspend fun markPaid(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @RequestBody request: MarkPaidRequest,
+        @Valid @RequestBody request: MarkPaidRequest,
         exchange: ServerWebExchange
     ): ApiResponse<BillParticipantResponse> =
         billSplitService.markPaid(userId, id, request).toApiResponse(exchange)
@@ -83,7 +107,7 @@ class BillController(
     suspend fun setPaymentQrProfile(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @RequestBody request: BillPaymentQrProfileRequest,
+        @Valid @RequestBody request: BillPaymentQrProfileRequest,
         exchange: ServerWebExchange
     ): ApiResponse<BillResponse> =
         billSplitService.setPaymentQrProfile(userId, id, request).toApiResponse(exchange)
@@ -91,6 +115,8 @@ class BillController(
 
 @RestController
 @RequestMapping("/guest/bills")
+@Validated
+@SecurityRequirements
 class GuestBillController(private val billSplitService: BillSplitService) {
 
     @GetMapping("/{shareToken}")
@@ -104,7 +130,15 @@ class GuestBillController(private val billSplitService: BillSplitService) {
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun join(
         @PathVariable shareToken: String,
-        @RequestHeader("Idempotency-Key") idempotencyKey: String,
+        @RequestHeader("Idempotency-Key")
+        @Size(min = 1, max = 128)
+        @Pattern(regexp = "[A-Za-z0-9._:-]+")
+        @Parameter(
+            `in` = ParameterIn.HEADER,
+            description = "Required opaque join operation key. Same bill + same key + same canonical display name returns the same participant for the bill lifetime.",
+            schema = Schema(minLength = 1, maxLength = 128, pattern = "[A-Za-z0-9._:-]+")
+        )
+        idempotencyKey: String,
         @Valid @RequestBody request: JoinBillRequest,
         exchange: ServerWebExchange
     ): ApiResponse<JoinBillResponse> =
@@ -121,7 +155,14 @@ class GuestBillController(private val billSplitService: BillSplitService) {
     @GetMapping("/{shareToken}/summary")
     suspend fun summary(
         @PathVariable shareToken: String,
-        @RequestHeader("X-Participant-Token") participantToken: String,
+        @RequestHeader("X-Participant-Token")
+        @Size(min = 1, max = 128)
+        @Parameter(
+            `in` = ParameterIn.HEADER,
+            description = "Required opaque guest participant capability token. Treat it as sensitive bearer material.",
+            schema = Schema(minLength = 1, maxLength = 128)
+        )
+        participantToken: String,
         exchange: ServerWebExchange
     ): ApiResponse<GuestBillSummaryResponse> =
         billSplitService.getGuestSummary(shareToken, participantToken).toApiResponse(exchange)
@@ -165,3 +206,13 @@ class PaymentQrProfileController(private val paymentQrProfileService: PaymentQrP
         paymentQrProfileService.deleteProfile(userId, id)
     }
 }
+
+data class ReceiptImageUploadRequest(
+    @field:Schema(
+        description = "Receipt image file. Supported content types: image/jpeg, image/png, image/webp. Maximum size: 10 MB.",
+        type = "string",
+        format = "binary",
+        requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    val file: String
+)
