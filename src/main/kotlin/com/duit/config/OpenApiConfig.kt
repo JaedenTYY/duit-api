@@ -1,11 +1,13 @@
 package com.duit.config
 
+import com.duit.merchant.MerchantCanonicalizer
 import io.swagger.v3.oas.models.OpenAPI
 import io.swagger.v3.oas.models.Components
 import io.swagger.v3.oas.models.media.Content
 import io.swagger.v3.oas.models.media.MediaType
 import io.swagger.v3.oas.models.media.Schema
 import io.swagger.v3.oas.models.responses.ApiResponse
+import io.swagger.v3.oas.models.headers.Header
 import io.swagger.v3.oas.models.info.Contact
 import io.swagger.v3.oas.models.info.Info
 import io.swagger.v3.oas.models.info.License
@@ -59,6 +61,35 @@ class OpenApiConfig {
             }
         }
 
+        fun addResponse(path: String, method: String, status: String, response: ApiResponse) {
+            operation(path, method)?.responses?.addApiResponse(status, response)
+        }
+
+        fun setQueryBounds(path: String, method: String, name: String, minLength: Int, maxLength: Int) {
+            val parameter = operation(path, method)?.parameters?.firstOrNull {
+                it.`in` == "query" && it.name == name
+            } ?: return
+            parameter.required = true
+            parameter.schema = (parameter.schema ?: Schema<Any>())
+                .minLength(minLength)
+                .maxLength(maxLength)
+        }
+
+        setQueryBounds(
+            "/merchants/search",
+            "get",
+            "q",
+            minLength = 1,
+            maxLength = MerchantCanonicalizer.MAX_MERCHANT_NAME_LENGTH
+        )
+        setQueryBounds(
+            "/merchants/categorise",
+            "get",
+            "name",
+            minLength = 1,
+            maxLength = MerchantCanonicalizer.MAX_MERCHANT_NAME_LENGTH
+        )
+
         add(
             "/transactions",
             "post",
@@ -68,6 +99,19 @@ class OpenApiConfig {
             "422" to "Financial or transaction domain validation failed",
             "429" to "Rate limit exceeded",
             "503" to "Temporary infrastructure failure"
+        )
+        addResponse(
+            "/transactions",
+            "post",
+            "409",
+            apiErrorResponse(
+                "Idempotency conflict or in-progress transaction creation. Retry-After is present only for ERR_IDEMPOTENCY_IN_PROGRESS_409."
+            ).addHeaderObject(
+                "Retry-After",
+                Header()
+                    .description("Whole seconds before retrying with the same Idempotency-Key when transaction creation is still in progress")
+                    .schema(integerHeaderSchema(minimum = 0))
+            )
         )
         add(
             "/transactions/{id}",
@@ -186,12 +230,16 @@ class OpenApiConfig {
         listOf(
             "/auth/register" to "post",
             "/auth/login" to "post",
+            "/transactions" to "post",
+            "/receipt/upload" to "post",
+            "/statements/upload" to "post",
+            "/guest/bills/{shareToken}/join" to "post",
             "/gmail/sync" to "post",
             "/insights/generate" to "post",
             "/privacy/export" to "post",
             "/privacy/delete-account" to "post"
         ).forEach { (path, method) ->
-            operation(path, method)?.responses?.addApiResponse("429", apiErrorResponse("Rate limit exceeded"))
+            operation(path, method)?.responses?.addApiResponse("429", rateLimitResponse())
         }
     }
 
@@ -204,4 +252,39 @@ class OpenApiConfig {
                     MediaType().schema(Schema<Any>().`$ref`("#/components/schemas/ApiError"))
                 )
             )
+
+    private fun rateLimitResponse() =
+        apiErrorResponse("Rate limit exceeded")
+            .addHeaderObject(
+                "Retry-After",
+                Header()
+                    .description("Whole seconds until the request may be retried")
+                    .schema(integerHeaderSchema(minimum = 0))
+            )
+            .addHeaderObject(
+                "RateLimit-Limit",
+                Header()
+                    .description("Effective request limit when applicable")
+                    .schema(integerHeaderSchema())
+            )
+            .addHeaderObject(
+                "RateLimit-Remaining",
+                Header()
+                    .description("Remaining requests when applicable")
+                    .schema(integerHeaderSchema())
+            )
+            .addHeaderObject(
+                "RateLimit-Reset",
+                Header()
+                    .description("Reset time as Unix epoch seconds when applicable")
+                    .schema(integerHeaderSchema())
+            )
+
+    private fun integerHeaderSchema(minimum: Int? = null): Schema<Any> =
+        Schema<Any>()
+            .type("integer")
+            .format("int64")
+            .also { schema ->
+                if (minimum != null) schema.minimum = java.math.BigDecimal.valueOf(minimum.toLong())
+            }
 }

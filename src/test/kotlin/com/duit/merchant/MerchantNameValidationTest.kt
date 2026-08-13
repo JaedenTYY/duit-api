@@ -1,7 +1,9 @@
 package com.duit.merchant
 
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -41,6 +43,33 @@ class MerchantNameValidationTest {
 
         coVerify(exactly = 0) { merchantRepository.findByCanonical(any()) }
         coVerify(exactly = 0) { merchantRepository.save(any()) }
+    }
+
+    @Test
+    fun `search rejects names without a canonical identity before repository access`() {
+        listOf("", "   ", "---", "a".repeat(256)).forEach { invalidName ->
+            assertThrows(InvalidMerchantNameException::class.java) {
+                runBlocking {
+                    service.search(invalidName)
+                }
+            }
+        }
+
+        coVerify(exactly = 0) { merchantRepository.searchByCanonicalPattern(any()) }
+    }
+
+    @Test
+    fun `search uses validated canonical pattern and preserves repository limit semantics`() = runBlocking {
+        every { merchantRepository.searchByCanonicalPattern("%validmerchant%") } returns
+            listOf(
+                Merchant(UUID.randomUUID(), "Valid Merchant 1", "validmerchant1", null),
+                Merchant(UUID.randomUUID(), "Valid Merchant 2", "validmerchant2", null)
+            ).asFlow()
+
+        val results = service.search(" Valid Merchant ")
+
+        assertEquals(2, results.size)
+        coVerify(exactly = 1) { merchantRepository.searchByCanonicalPattern("%validmerchant%") }
     }
 
     @Test

@@ -32,6 +32,15 @@ jobs:
           git diff --exit-code -- gradle.lockfile
       - name: Run unit tests
         run: ./gradlew clean test
+      - name: Verify deterministic OpenAPI export
+        run: |
+          ./gradlew exportOpenApi
+          cp build/openapi/openapi.json /tmp/duit-openapi-first.json
+          FIRST_SHA="$(sha256sum build/openapi/openapi.json | awk '{print $1}')"
+          ./gradlew exportOpenApi
+          SECOND_SHA="$(sha256sum build/openapi/openapi.json | awk '{print $1}')"
+          test "$FIRST_SHA" = "$SECOND_SHA"
+          cmp /tmp/duit-openapi-first.json build/openapi/openapi.json
       - name: Verify unit-test report exists
         run: test -d build/reports/tests/test
       - name: Run deterministic HST evaluation

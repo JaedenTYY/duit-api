@@ -113,7 +113,7 @@ class OpenApiContractIntegrationTest {
 
     @Test
     fun `custom headers and revision fields are represented in OpenAPI`() {
-        assertHeader(
+        val transactionKey = assertHeader(
             path = "/transactions",
             method = "post",
             name = "Idempotency-Key",
@@ -121,6 +121,9 @@ class OpenApiContractIntegrationTest {
             maxLength = 128,
             pattern = "[A-Za-z0-9._:-]+"
         )
+        assertThat(transactionKey.path("description").asText())
+            .contains("24-hour")
+            .doesNotContain("bill-lifetime")
         assertHeader(
             path = "/guest/bills/{shareToken}/join",
             method = "post",
@@ -142,6 +145,39 @@ class OpenApiContractIntegrationTest {
         assertThat(required("SelectBillItemsRequest")).contains("expectedAllocationVersion")
         assertThat(required("MarkPaidRequest")).contains("expectedAllocationVersion")
         assertThat(required("BillPaymentQrProfileRequest")).contains("expectedAllocationVersion")
+    }
+
+    @Test
+    fun `merchant query parameters document domain bounds`() {
+        val searchQuery = queryParameter("/merchants/search", "get", "q")
+        assertThat(searchQuery.path("required").asBoolean()).isTrue()
+        assertThat(searchQuery.path("schema").path("minLength").asInt()).isGreaterThanOrEqualTo(1)
+        assertThat(searchQuery.path("schema").path("maxLength").asInt()).isEqualTo(255)
+
+        val categoriseName = queryParameter("/merchants/categorise", "get", "name")
+        assertThat(categoriseName.path("required").asBoolean()).isTrue()
+        assertThat(categoriseName.path("schema").path("minLength").asInt()).isGreaterThanOrEqualTo(1)
+        assertThat(categoriseName.path("schema").path("maxLength").asInt()).isEqualTo(255)
+    }
+
+    @Test
+    fun `rate-limit and transaction retry headers are documented`() {
+        val rateLimit = operation("/transactions", "post")
+            .path("responses")
+            .path("429")
+            .path("headers")
+
+        assertThat(rateLimit.has("Retry-After")).isTrue()
+        assertThat(rateLimit.has("RateLimit-Limit")).isTrue()
+        assertThat(rateLimit.has("RateLimit-Remaining")).isTrue()
+        assertThat(rateLimit.has("RateLimit-Reset")).isTrue()
+        assertThat(rateLimit.path("Retry-After").path("schema").path("minimum").asInt()).isEqualTo(0)
+
+        val conflict = operation("/transactions", "post")
+            .path("responses")
+            .path("409")
+        assertThat(conflict.path("headers").has("Retry-After")).isTrue()
+        assertThat(conflict.path("description").asText()).contains("ERR_IDEMPOTENCY_IN_PROGRESS_409")
     }
 
     @Test
@@ -214,6 +250,11 @@ class OpenApiContractIntegrationTest {
     private fun required(schemaName: String): List<String> =
         schema(schemaName).path("required").map(JsonNode::asText)
 
+    private fun queryParameter(path: String, method: String, name: String): JsonNode =
+        operation(path, method)
+            .path("parameters")
+            .first { it.path("name").asText() == name }
+
     private fun assertHeader(
         path: String,
         method: String,
@@ -221,7 +262,7 @@ class OpenApiContractIntegrationTest {
         minLength: Int,
         maxLength: Int,
         pattern: String?
-    ) {
+    ): JsonNode {
         val parameter = operation(path, method)
             .path("parameters")
             .first { it.path("name").asText() == name }
@@ -231,5 +272,6 @@ class OpenApiContractIntegrationTest {
         assertThat(schema.path("minLength").asInt()).isEqualTo(minLength)
         assertThat(schema.path("maxLength").asInt()).isEqualTo(maxLength)
         if (pattern != null) assertThat(schema.path("pattern").asText()).isEqualTo(pattern)
+        return parameter
     }
 }

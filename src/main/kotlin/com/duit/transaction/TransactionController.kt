@@ -64,6 +64,11 @@ class TransactionController(
     suspend fun createTransaction(
         @AuthenticationPrincipal userId: UUID,
         @RequestHeader("Idempotency-Key")
+        @Parameter(
+            description = "Required operation key for manual transaction creation. Use 1-128 ASCII characters matching [A-Za-z0-9._:-]+. The server keeps a 24-hour idempotency window: the same key with the same canonical request replays the committed response, while the same key with a different request conflicts.",
+            required = true,
+            schema = Schema(minLength = 1, maxLength = 128, pattern = "[A-Za-z0-9._:-]+")
+        )
         @Size(min = 1, max = 128)
         @Pattern(regexp = "[A-Za-z0-9._:-]+")
         idempotencyKey: String,
