@@ -43,7 +43,7 @@ dependencies {
     // Database — R2DBC (reactive) + Flyway (uses JDBC for migrations only)
     implementation("org.springframework.boot:spring-boot-starter-data-r2dbc")
     // Boot 3.5.16 manages 42.7.11; 42.7.12 fixes CVE-2026-54291.
-    implementation("org.postgresql:postgresql:42.7.12")
+    implementation("org.postgresql:postgresql:42.7.13")
     implementation("org.postgresql:r2dbc-postgresql")
     implementation("org.flywaydb:flyway-core")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
