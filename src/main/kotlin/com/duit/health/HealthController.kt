@@ -8,9 +8,11 @@ import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
 import java.time.Clock
 import java.time.Instant
+import io.swagger.v3.oas.annotations.security.SecurityRequirements
 
 @RestController
 @RequestMapping("/api")
+@SecurityRequirements
 class HealthController(
     private val clock: Clock
 ) {

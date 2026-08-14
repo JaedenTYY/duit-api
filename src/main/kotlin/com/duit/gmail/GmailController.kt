@@ -24,6 +24,13 @@ import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
 import com.duit.ratelimit.RateLimitSubjectTypes
 import jakarta.validation.Valid
+import io.swagger.v3.oas.annotations.Operation
+import io.swagger.v3.oas.annotations.headers.Header
+import io.swagger.v3.oas.annotations.media.Content
+import io.swagger.v3.oas.annotations.media.Schema
+import io.swagger.v3.oas.annotations.responses.ApiResponse as OpenApiResponse
+import io.swagger.v3.oas.annotations.responses.ApiResponses
+import io.swagger.v3.oas.annotations.security.SecurityRequirements
 
 @RestController
 @RequestMapping("/gmail")
@@ -49,6 +56,27 @@ class GmailController(
         connectionService.connect(userId).map { it.toApiResponse(exchange) }
 
     @GetMapping("/callback")
+    @SecurityRequirements
+    @Operation(
+        summary = "Complete Google OAuth callback",
+        description = "Google redirects the browser here with code/state or error. The backend then redirects to the configured frontend completion URL."
+    )
+    @ApiResponses(
+        value = [
+            OpenApiResponse(
+                responseCode = "302",
+                description = "Redirect to the frontend Gmail connection result page",
+                headers = [
+                    Header(
+                        name = "Location",
+                        description = "Frontend completion URL",
+                        schema = Schema(type = "string"),
+                    ),
+                ],
+                content = [Content()]
+            )
+        ]
+    )
     fun callback(
         @RequestParam(required = false) code: String?,
         @RequestParam(required = false) state: String?,
@@ -101,7 +129,7 @@ class GmailController(
     fun confirm(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @RequestBody request: ConfirmEmailExtractionRequest,
+        @Valid @RequestBody request: ConfirmEmailExtractionRequest,
         exchange: ServerWebExchange
     ): Mono<ApiResponse<EmailExtractionResponse>> =
         extractionService.confirm(userId, id, request).map { it.toApiResponse(exchange) }

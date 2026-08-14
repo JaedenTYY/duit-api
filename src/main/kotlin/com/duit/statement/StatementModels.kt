@@ -82,6 +82,11 @@ data class StatementUploadResponse(
 )
 
 data class ConfirmStatementRequest(
+    @field:NoDuplicateStatementRowIds
+    @field:io.swagger.v3.oas.annotations.media.Schema(
+        requiredMode = io.swagger.v3.oas.annotations.media.Schema.RequiredMode.NOT_REQUIRED,
+        description = "Rows selected for import. Omitted or empty rows are rejected by statement domain validation."
+    )
     val rows: List<ConfirmStatementRow> = emptyList()
 )
 

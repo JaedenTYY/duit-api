@@ -24,6 +24,7 @@ import org.springframework.web.server.NotAcceptableStatusException
 import org.springframework.web.server.ServerWebExchange
 import org.springframework.web.server.ServerWebInputException
 import org.springframework.web.server.UnsupportedMediaTypeStatusException
+import jakarta.validation.ConstraintViolationException
 import reactor.core.publisher.Mono
 import java.time.Instant
 import java.util.UUID
@@ -210,6 +211,21 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
                 "Request payload is too large"
             )
         )
+
+    @ExceptionHandler(ConstraintViolationException::class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    fun handleConstraintViolation(
+        ex: ConstraintViolationException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange = exchange,
+        code = ErrorCode.ERR_VALIDATION_001,
+        message = "Request validation failed",
+        fields = ex.constraintViolations.associate { violation ->
+            val field = violation.propertyPath.lastOrNull()?.name ?: "parameter"
+            field to violation.message
+        }.ifEmpty { null }
+    )
 
     @ExceptionHandler(EmailAlreadyExistsException::class)
     @ResponseStatus(HttpStatus.CONFLICT)

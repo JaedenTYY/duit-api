@@ -9,6 +9,7 @@ import com.duit.common.RequestCorrelation
 import com.duit.common.toApiResponse
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.ninjasquad.springmockk.MockkBean
+import io.swagger.v3.oas.annotations.Hidden
 import io.jsonwebtoken.JwtException
 import io.mockk.clearMocks
 import io.mockk.coEvery
@@ -393,6 +394,53 @@ class AuthAndRequestCorrelationIntegrationTest {
     }
 
     @Test
+    fun `CORS preflight permits transaction idempotency headers without wildcard expansion`() {
+        webClient.options()
+            .uri("/transactions")
+            .header(HttpHeaders.ORIGIN, "http://localhost:5173")
+            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+            .header(
+                HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS,
+                "authorization,content-type,idempotency-key"
+            )
+            .exchange()
+            .expectStatus().isOk
+            .expectHeader().valueEquals(
+                HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN,
+                "http://localhost:5173"
+            )
+            .expectHeader().value(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS) { value ->
+                val allowed = value.split(',').map { it.trim().lowercase() }.toSet()
+                assertTrue("authorization" in allowed)
+                assertTrue("content-type" in allowed)
+                assertTrue("idempotency-key" in allowed)
+                assertTrue("*" !in allowed)
+                assertTrue("x-unapproved-contract-header" !in allowed)
+            }
+    }
+
+    @Test
+    fun `CORS preflight permits guest participant token header without wildcard expansion`() {
+        webClient.options()
+            .uri("/guest/bills/share-token/summary")
+            .header(HttpHeaders.ORIGIN, "http://localhost:5173")
+            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "x-participant-token")
+            .exchange()
+            .expectStatus().isOk
+            .expectHeader().valueEquals(
+                HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN,
+                "http://localhost:5173"
+            )
+            .expectHeader().value(HttpHeaders.ACCESS_CONTROL_ALLOW_HEADERS) { value ->
+                val allowed = value.split(',').map { it.trim().lowercase() }.toSet()
+                assertTrue("x-participant-token" in allowed)
+                assertTrue("*" !in allowed)
+                assertTrue("x-unapproved-contract-header" !in allowed)
+            }
+    }
+
+    @Test
     fun `completion log contains the authoritative request ID`(output: CapturedOutput) {
         val requestId = UUID.fromString("2a53bf0c-8518-4dc7-94b0-27e55c2741ab")
 
@@ -466,6 +514,7 @@ class AuthAndRequestCorrelationIntegrationTest {
 }
 
 @RestController
+@Hidden
 class RequestCorrelationTestController {
     @GetMapping("/auth/test-support/success")
     fun publicSuccess(exchange: ServerWebExchange): ApiResponse<String> =

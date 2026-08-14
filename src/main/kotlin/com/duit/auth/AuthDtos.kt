@@ -21,7 +21,8 @@ data class RegisterRequest(
     val password: String,
 
     @field:NotBlank(message = "Full name is required")
-    @field:Size(max = 255, message = "Full name is too long")
+    @field:Size(min = 1, max = 255, message = "Full name must be between 1 and 255 characters")
+    @get:Schema(minLength = 1, maxLength = 255)
     val fullName: String
 )
 

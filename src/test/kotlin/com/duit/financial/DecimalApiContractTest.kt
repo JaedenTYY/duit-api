@@ -54,6 +54,27 @@ class DecimalApiContractTest {
     }
 
     @Test
+    fun `request rejects exponent syntax for authoritative money strings`() {
+        val request = objectMapper.readValue<CreateTransactionRequest>(
+            """
+            {
+              "amount":"1e3",
+              "currency":"MYR",
+              "categoryId":null,
+              "description":null,
+              "occurredAt":"2026-07-01T00:00:00Z",
+              "fxRate":null,
+              "merchantName":null
+            }
+            """.trimIndent()
+        )
+
+        assertThrows(FinancialValidationException::class.java) {
+            FinancialDecimalPolicy.parseAmount(request.amount)
+        }
+    }
+
+    @Test
     fun `response serializes authoritative money without numeric coercion`() {
         val response = TransactionResponse(
             id = UUID.randomUUID(),

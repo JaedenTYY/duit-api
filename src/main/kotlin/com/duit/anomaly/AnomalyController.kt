@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
+import jakarta.validation.Valid
 import java.util.UUID
 
 @RestController
@@ -36,7 +37,7 @@ class AnomalyController(
     suspend fun resolve(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @RequestBody request: ResolveAnomalyRequest,
+        @Valid @RequestBody request: ResolveAnomalyRequest,
         exchange: ServerWebExchange
     ): ApiResponse<AnomalyAlertResponse> =
         anomalyDetectionService.resolve(userId, id, request).toApiResponse(exchange)
@@ -45,7 +46,7 @@ class AnomalyController(
     suspend fun resolveWithPatch(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
-        @RequestBody request: ResolveAnomalyRequest,
+        @Valid @RequestBody request: ResolveAnomalyRequest,
         exchange: ServerWebExchange
     ): ApiResponse<AnomalyAlertResponse> =
         anomalyDetectionService.resolve(userId, id, request).toApiResponse(exchange)

@@ -2,7 +2,11 @@ package com.duit.merchant
 
 import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
+import io.swagger.v3.oas.annotations.Parameter
+import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
+import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.Size
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.validation.annotation.Validated
@@ -30,7 +34,15 @@ class MerchantController(
     @GetMapping("/search")
     suspend fun search(
         @AuthenticationPrincipal userId: UUID,
-        @RequestParam q: String,
+        @Parameter(
+            description = "Merchant search query. It must contain a canonical merchant identity after normalisation.",
+            required = true,
+            schema = Schema(minLength = 1, maxLength = 255)
+        )
+        @RequestParam
+        @NotBlank
+        @Size(max = MerchantCanonicalizer.MAX_MERCHANT_NAME_LENGTH)
+        q: String,
         exchange: ServerWebExchange
     ): ApiResponse<List<MerchantResponse>> =
         merchantService.search(q).toApiResponse(exchange)
@@ -38,7 +50,15 @@ class MerchantController(
     @GetMapping("/categorise")
     suspend fun categorise(
         @AuthenticationPrincipal userId: UUID,
-        @RequestParam name: String,
+        @Parameter(
+            description = "Merchant display name to categorise. It must contain a canonical merchant identity after normalisation.",
+            required = true,
+            schema = Schema(minLength = 1, maxLength = 255)
+        )
+        @RequestParam
+        @NotBlank
+        @Size(max = MerchantCanonicalizer.MAX_MERCHANT_NAME_LENGTH)
+        name: String,
         exchange: ServerWebExchange
     ): ApiResponse<CategorisationResult> =
         resolutionService.resolveByMerchantName(

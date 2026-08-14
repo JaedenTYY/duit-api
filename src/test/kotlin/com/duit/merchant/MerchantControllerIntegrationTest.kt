@@ -4,8 +4,8 @@ import com.duit.auth.JwtService
 import com.duit.auth.ValidatedAccessToken
 import com.duit.common.ErrorCode
 import com.ninjasquad.springmockk.MockkBean
-import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coEvery
 import io.mockk.every
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -33,11 +33,17 @@ class MerchantControllerIntegrationTest {
     @MockkBean
     private lateinit var deletionMarkerStore: DeletionMarkerStore
 
-    @MockkBean(relaxed = true)
-    private lateinit var merchantService: MerchantService
-
     @MockkBean
     private lateinit var merchantRepository: MerchantRepository
+
+    @MockkBean
+    private lateinit var embeddingService: EmbeddingService
+
+    @MockkBean
+    private lateinit var similarityRepository: MerchantSimilarityRepository
+
+    @MockkBean
+    private lateinit var rateLimitCoordinator: com.duit.ratelimit.RateLimitCoordinator
 
     @MockkBean
     private lateinit var preferenceService: UserMerchantCategoryPreferenceService
@@ -58,6 +64,11 @@ class MerchantControllerIntegrationTest {
         )
         coEvery { jwtService.isTokenBlocked("merchant-validation-jti") } returns false
         every { deletionMarkerStore.isMarked(any()) } returns reactor.core.publisher.Mono.just(false)
+        coEvery {
+            rateLimitCoordinator.protectSuspend<CategorisationResult>(any(), any(), any())
+        } coAnswers {
+            arg<suspend () -> CategorisationResult>(2).invoke()
+        }
     }
 
     @ParameterizedTest
@@ -65,24 +76,29 @@ class MerchantControllerIntegrationTest {
     fun `invalid empty whitespace or punctuation merchant name returns controlled response without insertion`(
         name: String
     ) {
-        categorise(name)
-            .expectStatus().isEqualTo(422)
-            .expectBody()
-            .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_MERCHANT_003.name)
-            .jsonPath("$.error.message").isEqualTo("Merchant name is invalid")
+        val response = categorise(name)
 
-        coVerify(exactly = 0) { merchantService.findOrCreate(any(), any(), any()) }
+        if (name.isBlank()) {
+            response.expectStatus().isBadRequest
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_VALIDATION_001.name)
+        } else {
+            response.expectStatus().isEqualTo(422)
+                .expectBody()
+                .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_MERCHANT_003.name)
+                .jsonPath("$.error.message").isEqualTo("Merchant name is invalid")
+        }
+
         coVerify(exactly = 0) { merchantRepository.save(any()) }
     }
 
     @Test
     fun `merchant name longer than 255 characters returns controlled response without insertion`() {
         categorise("a".repeat(256))
-            .expectStatus().isEqualTo(422)
+            .expectStatus().isBadRequest
             .expectBody()
-            .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_MERCHANT_003.name)
+            .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_VALIDATION_001.name)
 
-        coVerify(exactly = 0) { merchantService.findOrCreate(any(), any(), any()) }
         coVerify(exactly = 0) { merchantRepository.save(any()) }
     }
 
@@ -99,8 +115,69 @@ class MerchantControllerIntegrationTest {
             .jsonPath("$.data.source").isEqualTo(CategorisationSource.NONE.name)
 
         coVerify(exactly = 1) { merchantRepository.findByCanonical("validmerchant") }
-        coVerify(exactly = 0) { merchantService.findOrCreate(any(), any(), any()) }
         coVerify(exactly = 0) { merchantRepository.save(any()) }
+    }
+
+    @Test
+    fun `blank merchant search returns validation response before service search`() {
+        search("")
+            .expectStatus().isBadRequest
+            .expectBody()
+            .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_VALIDATION_001.name)
+
+        coVerify(exactly = 0) { merchantRepository.searchByCanonicalPattern(any()) }
+    }
+
+    @Test
+    fun `overlong merchant search returns validation response before service search`() {
+        search("a".repeat(256))
+            .expectStatus().isBadRequest
+            .expectBody()
+            .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_VALIDATION_001.name)
+
+        coVerify(exactly = 0) { merchantRepository.searchByCanonicalPattern(any()) }
+    }
+
+    @Test
+    fun `punctuation only merchant search returns invalid merchant response without LIKE all query`() {
+        search("---")
+            .expectStatus().isEqualTo(422)
+            .expectBody()
+            .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_MERCHANT_003.name)
+
+        coVerify(exactly = 0) { merchantRepository.searchByCanonicalPattern(any()) }
+    }
+
+    @Test
+    fun `valid merchant search still uses repository limited search`() {
+        coEvery { merchantRepository.searchByCanonicalPattern("%validmerchant%") } returns
+            kotlinx.coroutines.flow.flowOf(
+                Merchant(UUID.randomUUID(), "Valid Merchant 1", "validmerchant1", null),
+                Merchant(UUID.randomUUID(), "Valid Merchant 2", "validmerchant2", null)
+            )
+
+        search(" Valid Merchant ")
+            .expectStatus().isOk
+            .expectBody()
+            .jsonPath("$.data.length()").isEqualTo(2)
+
+        coVerify(exactly = 1) { merchantRepository.searchByCanonicalPattern("%validmerchant%") }
+    }
+
+    @Test
+    fun `blank merchant categorise returns validation response`() {
+        categorise("")
+            .expectStatus().isBadRequest
+            .expectBody()
+            .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_VALIDATION_001.name)
+    }
+
+    @Test
+    fun `overlong merchant categorise returns validation response`() {
+        categorise("a".repeat(256))
+            .expectStatus().isBadRequest
+            .expectBody()
+            .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_VALIDATION_001.name)
     }
 
     private fun categorise(name: String): WebTestClient.ResponseSpec =
@@ -108,6 +185,16 @@ class MerchantControllerIntegrationTest {
             .uri { builder ->
                 builder.path("/merchants/categorise")
                     .queryParam("name", name)
+                    .build()
+            }
+            .header("Authorization", "Bearer valid-token")
+            .exchange()
+
+    private fun search(query: String): WebTestClient.ResponseSpec =
+        webTestClient.get()
+            .uri { builder ->
+                builder.path("/merchants/search")
+                    .queryParam("q", query)
                     .build()
             }
             .header("Authorization", "Bearer valid-token")

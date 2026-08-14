@@ -90,7 +90,8 @@ class MerchantService(
     }
 
     suspend fun search(query: String): List<MerchantResponse> {
-        val pattern = "%${canonicalise(query)}%"
+        val validated = canonicalizer.validate(query)
+        val pattern = "%${validated.canonical}%"
         return merchantRepository.searchByCanonicalPattern(pattern)
             .map { it.toResponse() }
             .toList()
