@@ -35,6 +35,7 @@ import com.duit.statement.StatementImportService
 import com.duit.statement.StatementPersistenceService
 import com.duit.statement.StatementRepository
 import com.duit.transaction.CreateTransactionRequest
+import com.duit.transaction.ManualTransactionCommandPolicy
 import com.duit.transaction.StaleTransactionException
 import com.duit.transaction.TransactionService
 import com.duit.transaction.UpdateTransactionRequest
@@ -100,6 +101,9 @@ class IntegrityConcurrencyIntegrationTest {
 
     @Autowired
     private lateinit var commandPolicy: ManualTransactionCommandPolicy
+
+    @Autowired
+    private lateinit var keyPolicy: IdempotencyKeyPolicy
 
     @Autowired
     private lateinit var transactionService: TransactionService
@@ -274,7 +278,7 @@ class IntegrityConcurrencyIntegrationTest {
                     timeout = "25ms",
                     userId = USER_A_UUID,
                     operation = ManualTransactionCommandPolicy.OPERATION,
-                    keyHash = commandPolicy.keyHash("reset-key"),
+                    keyHash = keyPolicy.keyHash("reset-key"),
                     requestHash = commandPolicy.requestHash(command),
                     expiresAt = Instant.now().plus(Duration.ofHours(24))
                 )
@@ -333,7 +337,7 @@ class IntegrityConcurrencyIntegrationTest {
                             timeout = "25ms",
                             userId = USER_A_UUID,
                             operation = ManualTransactionCommandPolicy.OPERATION,
-                            keyHash = commandPolicy.keyHash(operationKey),
+                            keyHash = keyPolicy.keyHash(operationKey),
                             requestHash = commandPolicy.requestHash(command),
                             expiresAt = Instant.now().plus(Duration.ofHours(24))
                         )
@@ -917,6 +921,44 @@ class IntegrityConcurrencyIntegrationTest {
         assertTrue(outcomes.single { it.isFailure }.exceptionOrNull() is ReceiptConflictException)
         assertEquals(1L, scalar("SELECT count(*) FROM transactions WHERE source = 'receipt'"))
         assertEquals(1L, scalar("SELECT count(*) FROM receipt_extractions WHERE status = 'confirmed'"))
+    }
+
+    @Test
+    fun `receipt confirmation transaction write failure leaves no terminal receipt state or item links`() = runBlocking {
+        val extractionId = UUID.randomUUID()
+        insertReceiptExtraction(extractionId, "f".repeat(64))
+        databaseClient.sql(
+            """
+            CREATE FUNCTION fail_receipt_transaction_insert() RETURNS trigger LANGUAGE plpgsql AS
+            'BEGIN IF NEW.source = ''receipt'' AND NEW.description = ''fail-receipt-ledger'' THEN RAISE EXCEPTION ''injected receipt ledger failure''; END IF; RETURN NEW; END';
+            CREATE TRIGGER fail_receipt_transaction_insert
+              BEFORE INSERT ON transactions
+              FOR EACH ROW EXECUTE FUNCTION fail_receipt_transaction_insert()
+            """.trimIndent()
+        ).fetch().rowsUpdated().awaitSingle()
+        try {
+            assertThrows(RuntimeException::class.java) {
+                runBlocking {
+                    receiptService.confirmExtraction(
+                        USER_A_UUID,
+                        confirmReceipt(extractionId).copy(description = "fail-receipt-ledger")
+                    )
+                }
+            }
+
+            assertEquals(0L, scalar("SELECT count(*) FROM transactions WHERE source = 'receipt'"))
+            assertEquals("pending", text("SELECT status FROM receipt_extractions WHERE id = '$extractionId'"))
+            assertEquals(0L, scalar("SELECT count(*) FROM receipt_items WHERE receipt_extraction_id = '$extractionId'"))
+            assertEquals(
+                0L,
+                scalar("SELECT count(*) FROM receipt_extractions WHERE id = '$extractionId' AND transaction_id IS NOT NULL")
+            )
+        } finally {
+            databaseClient.sql("DROP TRIGGER IF EXISTS fail_receipt_transaction_insert ON transactions")
+                .fetch().rowsUpdated().awaitSingle()
+            databaseClient.sql("DROP FUNCTION IF EXISTS fail_receipt_transaction_insert()")
+                .fetch().rowsUpdated().awaitSingle()
+        }
     }
 
     @Test

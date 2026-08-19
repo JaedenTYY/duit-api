@@ -1,9 +1,8 @@
-package com.duit.integrity
+package com.duit.transaction
 
 import com.duit.financial.FinancialDecimalPolicy
 import com.duit.financial.ValidatedConversion
 import com.duit.merchant.MerchantCanonicalizer
-import com.duit.transaction.CreateTransactionRequest
 import org.springframework.stereotype.Component
 import java.security.MessageDigest
 import java.time.Instant
@@ -51,11 +50,6 @@ class ManualTransactionCommandPolicy(
         return sha256(canonical)
     }
 
-    fun keyHash(rawKey: String): String {
-        if (!KEY_PATTERN.matches(rawKey)) throw InvalidIdempotencyKeyException()
-        return sha256(rawKey)
-    }
-
     private fun StringBuilder.field(value: String?) {
         if (value == null) append("-1:")
         else append(value.toByteArray(Charsets.UTF_8).size).append(':').append(value)
@@ -68,10 +62,5 @@ class ManualTransactionCommandPolicy(
 
     companion object {
         const val OPERATION = "transaction.create.v1"
-        private val KEY_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
     }
 }
-
-class InvalidIdempotencyKeyException : RuntimeException("Invalid idempotency key")
-class IdempotencyConflictException : RuntimeException("Idempotency key was used for a different request")
-class IdempotencyInProgressException : RuntimeException("Idempotent operation is still in progress")

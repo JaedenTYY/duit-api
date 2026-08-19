@@ -119,12 +119,9 @@ class BillSplitServiceTest {
                 jacksonObjectMapper()
             ),
             receiptIntegrityRepository = mockk(),
-            merchantService = mockk(),
-            transactionRepository = mockk(),
-            categoryRepository = mockk(),
+            categoryService = mockk(),
             categoryResolutionService = mockCategoryResolutionService,
-            preferenceService = mockk(),
-            anomalyDetectionService = mockk(),
+            transactionService = mockk(),
             deletionGuard = mockk(relaxed = true)
         )
         coEvery {

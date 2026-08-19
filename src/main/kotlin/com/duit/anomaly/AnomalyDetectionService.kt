@@ -1,6 +1,7 @@
 package com.duit.anomaly
 
 import com.duit.transaction.Transaction
+import com.duit.transaction.TransactionPostWriteProcessor
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.stereotype.Service
@@ -145,6 +146,15 @@ class AnomalyDetectionService(
             modelRepository.save(userId, updatedModel).awaitSingleOrNull()
         }
         return resolved.toResponse()
+    }
+}
+
+@Service
+class AnomalyTransactionPostWriteProcessor(
+    private val anomalyDetectionService: AnomalyDetectionService
+) : TransactionPostWriteProcessor {
+    override suspend fun process(transaction: Transaction) {
+        anomalyDetectionService.processTransaction(transaction)
     }
 }
 

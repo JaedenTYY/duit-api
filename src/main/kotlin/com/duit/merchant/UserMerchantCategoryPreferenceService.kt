@@ -1,6 +1,6 @@
 package com.duit.merchant
 
-import com.duit.category.CategoryRepository
+import com.duit.category.CategoryService
 import org.springframework.stereotype.Service
 import java.util.UUID
 
@@ -8,7 +8,7 @@ import java.util.UUID
 class UserMerchantCategoryPreferenceService(
     private val preferenceRepository: UserMerchantCategoryPreferenceRepository,
     private val merchantRepository: MerchantRepository,
-    private val categoryRepository: CategoryRepository
+    private val categoryService: CategoryService
 ) {
     suspend fun find(userId: UUID, merchantId: UUID): UserMerchantCategoryPreference? =
         preferenceRepository.findByUserIdAndMerchantId(userId, merchantId)
@@ -30,7 +30,7 @@ class UserMerchantCategoryPreferenceService(
     }
 
     suspend fun requireCategory(categoryId: UUID) {
-        if (categoryRepository.findById(categoryId) == null) {
+        if (categoryService.findById(categoryId) == null) {
             throw MerchantCategoryNotFoundException("Category not found")
         }
     }
