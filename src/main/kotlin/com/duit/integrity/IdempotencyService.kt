@@ -1,6 +1,7 @@
 package com.duit.integrity
 
 import com.duit.transaction.CreateTransactionRequest
+import com.duit.transaction.ManualTransactionCommandPolicy
 import com.duit.transaction.TransactionResponse
 import com.duit.transaction.TransactionService
 import com.fasterxml.jackson.databind.ObjectMapper
@@ -19,6 +20,7 @@ import java.util.UUID
 class IdempotencyService(
     private val repository: FinancialIdempotencyRepository,
     private val commandPolicy: ManualTransactionCommandPolicy,
+    private val keyPolicy: IdempotencyKeyPolicy,
     private val transactionService: TransactionService,
     private val objectMapper: ObjectMapper,
     private val meterRegistry: MeterRegistry,
@@ -34,7 +36,7 @@ class IdempotencyService(
         request: CreateTransactionRequest
     ): TransactionResponse {
         val command = commandPolicy.normalize(request)
-        val keyHash = commandPolicy.keyHash(rawKey)
+        val keyHash = keyPolicy.keyHash(rawKey)
         val requestHash = commandPolicy.requestHash(command)
         val operation = ManualTransactionCommandPolicy.OPERATION
 

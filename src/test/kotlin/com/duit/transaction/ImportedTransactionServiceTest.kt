@@ -1,7 +1,5 @@
 package com.duit.transaction
 
-import com.duit.anomaly.AnomalyDetectionService
-import com.duit.anomaly.AnomalyProcessingResult
 import com.duit.category.Category
 import com.duit.category.CategoryRepository
 import com.duit.merchant.CategorisationResult
@@ -9,7 +7,6 @@ import com.duit.merchant.CategorisationSource
 import com.duit.merchant.ConfidenceLevel
 import com.duit.merchant.Merchant
 import com.duit.merchant.MerchantCategoryResolutionService
-import com.duit.merchant.MerchantRepository
 import com.duit.merchant.MerchantService
 import com.duit.merchant.MerchantLookupResult
 import com.duit.merchant.SemanticCallMode
@@ -29,25 +26,26 @@ class ImportedTransactionServiceTest {
     private val transactionSummaryRepository = mockk<TransactionSummaryRepository>()
     private val categoryRepository = mockk<CategoryRepository>()
     private val merchantService = mockk<MerchantService>()
-    private val merchantRepository = mockk<MerchantRepository>()
     private val categoryResolutionService = mockk<MerchantCategoryResolutionService>()
     private val preferenceService = mockk<UserMerchantCategoryPreferenceService>()
-    private val anomalyDetectionService = mockk<AnomalyDetectionService>()
+    private val postWriteProcessor = mockk<TransactionPostWriteProcessor>()
     private val service = TransactionService(
         transactionRepository = transactionRepository,
         transactionMutationRepository = mockk(),
         transactionProvenanceRepository = mockk(),
         transactionSummaryRepository = transactionSummaryRepository,
-        categoryRepository = categoryRepository,
         merchantService = merchantService,
-        merchantRepository = merchantRepository,
         categoryResolutionService = categoryResolutionService,
         preferenceService = preferenceService,
-        anomalyDetectionService = anomalyDetectionService,
+        postWriteProcessors = listOf(postWriteProcessor),
         deletionGuard = mockk(relaxed = true),
         reportingPeriodPolicy = com.duit.financial.ReportingPeriodPolicy(),
-        manualTransactionCommandPolicy = com.duit.integrity.ManualTransactionCommandPolicy(
+        manualTransactionCommandPolicy = ManualTransactionCommandPolicy(
             com.duit.merchant.MerchantCanonicalizer()
+        ),
+        responseAssembler = TransactionResponseAssembler(
+            com.duit.category.CategoryService(categoryRepository),
+            merchantService
         )
     )
 
@@ -84,9 +82,9 @@ class ImportedTransactionServiceTest {
         coEvery { transactionRepository.save(any()) } answers {
             firstArg<Transaction>().copy(id = transactionId)
         }
-        coEvery { anomalyDetectionService.processTransaction(any()) } returns mockk<AnomalyProcessingResult>()
+        coEvery { postWriteProcessor.process(any()) } returns Unit
         coEvery { categoryRepository.findById(categoryId) } returns category
-        coEvery { merchantRepository.findById(merchantId) } returns merchant
+        coEvery { merchantService.findById(merchantId) } returns merchant
 
         val response = service.createImportedTransaction(
             userId = userId,
@@ -110,7 +108,7 @@ class ImportedTransactionServiceTest {
         }
         coVerify(exactly = 1) { transactionRepository.save(match { it.source == "statement" }) }
         coVerify(exactly = 1) {
-            anomalyDetectionService.processTransaction(match { it.id == transactionId })
+            postWriteProcessor.process(match { it.id == transactionId })
         }
         coVerify(exactly = 0) { preferenceService.upsert(any(), any(), any(), any()) }
     }

@@ -2,6 +2,7 @@ package com.duit.integrity
 
 import com.duit.merchant.MerchantCanonicalizer
 import com.duit.transaction.CreateTransactionRequest
+import com.duit.transaction.ManualTransactionCommandPolicy
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -11,6 +12,7 @@ import java.util.UUID
 
 class ManualTransactionCommandPolicyTest {
     private val policy = ManualTransactionCommandPolicy(MerchantCanonicalizer())
+    private val keyPolicy = IdempotencyKeyPolicy()
 
     @Test
     fun `equivalent normalized MYR commands have one canonical fingerprint`() {
@@ -35,15 +37,15 @@ class ManualTransactionCommandPolicyTest {
     @Test
     fun `idempotency key syntax is bounded and only the hash is returned`() {
         val raw = "Client_operation:1.2-3"
-        val hash = policy.keyHash(raw)
+        val hash = keyPolicy.keyHash(raw)
 
         assertEquals(64, hash.length)
         assertNotEquals(raw, hash)
         listOf("", "a".repeat(129), "contains space", "unicode-💰").forEach { invalid ->
-            assertThrows(InvalidIdempotencyKeyException::class.java) { policy.keyHash(invalid) }
+            assertThrows(InvalidIdempotencyKeyException::class.java) { keyPolicy.keyHash(invalid) }
         }
-        policy.keyHash("a")
-        policy.keyHash("a".repeat(128))
+        keyPolicy.keyHash("a")
+        keyPolicy.keyHash("a".repeat(128))
     }
 
     private fun request(

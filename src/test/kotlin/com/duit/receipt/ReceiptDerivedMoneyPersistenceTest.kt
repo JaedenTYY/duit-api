@@ -1,6 +1,7 @@
 package com.duit.receipt
 
 import com.duit.financial.FinancialValidationException
+import com.duit.transaction.TransactionService
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -64,12 +65,9 @@ class ReceiptDerivedMoneyPersistenceTest {
                 jacksonObjectMapper()
             ),
             receiptIntegrityRepository = mockk(),
-            merchantService = mockk(),
-            transactionRepository = mockk(),
-            categoryRepository = mockk(),
+            categoryService = mockk(),
             categoryResolutionService = mockk(),
-            preferenceService = mockk(),
-            anomalyDetectionService = mockk(),
+            transactionService = mockk(),
             deletionGuard = mockk(relaxed = true)
         )
 
@@ -93,7 +91,7 @@ class ReceiptDerivedMoneyPersistenceTest {
         val userId = UUID.randomUUID()
         val extractionId = UUID.randomUUID()
         val extractionRepository = mockk<ReceiptExtractionRepository>()
-        val transactionRepository = mockk<com.duit.transaction.TransactionRepository>(relaxed = true)
+        val transactionService = mockk<TransactionService>()
         coEvery { extractionRepository.findByIdAndUserIdForUpdate(extractionId, userId) } returns ReceiptExtraction(
             id = extractionId,
             userId = userId,
@@ -102,18 +100,28 @@ class ReceiptDerivedMoneyPersistenceTest {
             confidence = "high",
             status = "pending"
         )
+        coEvery {
+            transactionService.createReceiptTransaction(
+                userId = userId,
+                amount = "50000000.0000",
+                currency = "SGD",
+                merchantName = null,
+                categoryId = null,
+                description = null,
+                occurredAt = Instant.parse("2026-07-01T00:00:00Z"),
+                fxRate = "2.000000",
+                rememberMerchantCategory = false
+            )
+        } throws FinancialValidationException("amountMyr", "Derived MYR amount exceeds supported maximum")
         val service = ReceiptService(
             ocrService = mockk(),
             aiExtractionService = mockk(),
             receiptExtractionRepository = extractionRepository,
             receiptPersistenceService = mockk(),
             receiptIntegrityRepository = mockk(),
-            merchantService = mockk(),
-            transactionRepository = transactionRepository,
-            categoryRepository = mockk(),
+            categoryService = mockk(),
             categoryResolutionService = mockk(),
-            preferenceService = mockk(),
-            anomalyDetectionService = mockk(),
+            transactionService = transactionService,
             deletionGuard = mockk(relaxed = true)
         )
 
@@ -136,7 +144,19 @@ class ReceiptDerivedMoneyPersistenceTest {
         }
 
         assertEquals("amountMyr", error.field)
-        coVerify(exactly = 0) { transactionRepository.save(any()) }
+        coVerify(exactly = 1) {
+            transactionService.createReceiptTransaction(
+                userId = userId,
+                amount = "50000000.0000",
+                currency = "SGD",
+                merchantName = null,
+                categoryId = null,
+                description = null,
+                occurredAt = Instant.parse("2026-07-01T00:00:00Z"),
+                fxRate = "2.000000",
+                rememberMerchantCategory = false
+            )
+        }
         coVerify(exactly = 0) { extractionRepository.save(any()) }
     }
 }

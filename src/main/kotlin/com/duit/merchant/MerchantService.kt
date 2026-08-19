@@ -22,6 +22,8 @@ class MerchantService(
 
     fun canonicalise(name: String): String = canonicalizer.canonicalise(name)
 
+    suspend fun findById(id: UUID): Merchant? = merchantRepository.findById(id)
+
     suspend fun findOrCreate(
         userId: UUID,
         name: String,

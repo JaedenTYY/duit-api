@@ -1,11 +1,9 @@
 package com.duit.transaction
 
-import com.duit.anomaly.AnomalyDetectionService
 import com.duit.category.CategoryRepository
 import com.duit.financial.FinancialValidationException
 import com.duit.financial.ReportingPeriodPolicy
 import com.duit.merchant.MerchantCategoryResolutionService
-import com.duit.merchant.MerchantRepository
 import com.duit.merchant.MerchantService
 import com.duit.merchant.UserMerchantCategoryPreferenceService
 import com.duit.privacy.DeletionGuard
@@ -29,16 +27,18 @@ class TransactionFinancialCorrectnessTest {
         transactionMutationRepository = mutationRepository,
         transactionProvenanceRepository = mockk(),
         transactionSummaryRepository = mockk(),
-        categoryRepository = mockk<CategoryRepository>(),
         merchantService = mockk<MerchantService>(),
-        merchantRepository = mockk<MerchantRepository>(),
         categoryResolutionService = mockk<MerchantCategoryResolutionService>(),
         preferenceService = mockk<UserMerchantCategoryPreferenceService>(),
-        anomalyDetectionService = mockk<AnomalyDetectionService>(relaxed = true),
+        postWriteProcessors = listOf(mockk(relaxed = true)),
         deletionGuard = mockk<DeletionGuard>(relaxed = true),
         reportingPeriodPolicy = ReportingPeriodPolicy(),
-        manualTransactionCommandPolicy = com.duit.integrity.ManualTransactionCommandPolicy(
+        manualTransactionCommandPolicy = ManualTransactionCommandPolicy(
             com.duit.merchant.MerchantCanonicalizer()
+        ),
+        responseAssembler = TransactionResponseAssembler(
+            com.duit.category.CategoryService(mockk<CategoryRepository>()),
+            mockk<MerchantService>()
         )
     )
 

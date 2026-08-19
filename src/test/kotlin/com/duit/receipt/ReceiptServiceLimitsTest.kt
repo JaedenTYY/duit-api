@@ -1,11 +1,8 @@
 package com.duit.receipt
 
-import com.duit.anomaly.AnomalyDetectionService
-import com.duit.category.CategoryRepository
+import com.duit.category.CategoryService
 import com.duit.merchant.MerchantCategoryResolutionService
-import com.duit.merchant.UserMerchantCategoryPreferenceService
-import com.duit.merchant.MerchantService
-import com.duit.transaction.TransactionRepository
+import com.duit.transaction.TransactionService
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -20,12 +17,9 @@ class ReceiptServiceLimitsTest {
         receiptExtractionRepository = mockk<ReceiptExtractionRepository>(),
         receiptPersistenceService = mockk(),
         receiptIntegrityRepository = mockk(),
-        merchantService = mockk<MerchantService>(),
-        transactionRepository = mockk<TransactionRepository>(),
-        categoryRepository = mockk<CategoryRepository>(),
+        categoryService = mockk<CategoryService>(),
         categoryResolutionService = mockk<MerchantCategoryResolutionService>(),
-        preferenceService = mockk<UserMerchantCategoryPreferenceService>(),
-        anomalyDetectionService = mockk<AnomalyDetectionService>(),
+        transactionService = mockk<TransactionService>(),
         deletionGuard = mockk(relaxed = true),
         maxImageBytes = maxImageBytes
     )

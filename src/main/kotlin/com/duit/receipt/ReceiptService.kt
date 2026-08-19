@@ -1,16 +1,11 @@
 package com.duit.receipt
 
-import com.duit.anomaly.AnomalyDetectionService
-import com.duit.merchant.MerchantService
 import com.duit.merchant.MerchantCategoryResolutionService
-import com.duit.merchant.UserMerchantCategoryPreferenceService
-import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import com.duit.merchant.SemanticCallMode
 import com.duit.merchant.userFacingMessage
-import com.duit.transaction.Transaction
-import com.duit.transaction.TransactionRepository
 import com.duit.transaction.TransactionResponse
-import com.duit.category.CategoryRepository
+import com.duit.transaction.TransactionService
+import com.duit.category.CategoryService
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -27,12 +22,9 @@ class ReceiptService(
     private val receiptExtractionRepository: ReceiptExtractionRepository,
     private val receiptPersistenceService: ReceiptPersistenceService,
     private val receiptIntegrityRepository: ReceiptIntegrityRepository,
-    private val merchantService: MerchantService,
-    private val transactionRepository: TransactionRepository,
-    private val categoryRepository: CategoryRepository,
+    private val categoryService: CategoryService,
     private val categoryResolutionService: MerchantCategoryResolutionService,
-    private val preferenceService: UserMerchantCategoryPreferenceService,
-    private val anomalyDetectionService: AnomalyDetectionService,
+    private val transactionService: TransactionService,
     private val deletionGuard: DeletionGuard,
     @Value("\${receipt.max-image-bytes:10485760}") private val maxImageBytes: Int = 10 * 1024 * 1024,
     @Value("\${receipt.allowed-content-types:image/jpeg,image/png,image/webp}") allowedContentTypes: String = "image/jpeg,image/png,image/webp"
@@ -83,7 +75,7 @@ class ReceiptService(
             confidence = extractedData.confidence,
             duplicateImageWarning = duplicateImageWarning,
             suggestedCategoryId = categorisation?.categoryId,
-            suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
+            suggestedCategoryName = categorisation?.categoryId?.let { categoryService.findById(it)?.name },
             similarityScore = categorisation?.similarityScore,
             categorisationConfidence = categorisation?.confidence?.name,
             categorisationMessage = categorisation?.userFacingMessage()
@@ -100,9 +92,11 @@ class ReceiptService(
             "confirmed" -> {
                 val transactionId = extraction.transactionId ?: throw ReceiptConflictException()
                 val occurredAt = extraction.transactionOccurredAt ?: throw ReceiptConflictException()
-                val transaction = transactionRepository.findByIdAndOccurredAtAndUserId(transactionId, occurredAt, userId)
-                    ?: throw ReceiptConflictException()
-                return transaction.toResponse()
+                return try {
+                    transactionService.getTransactionForSourceReference(userId, transactionId, occurredAt)
+                } catch (_: com.duit.transaction.TransactionNotFoundException) {
+                    throw ReceiptConflictException()
+                }
             }
             "transaction_deleted", "discarded" -> throw ReceiptConflictException()
             "pending" -> Unit
@@ -118,62 +112,20 @@ class ReceiptService(
             ) throw ReceiptConflictException()
         }
 
-        request.categoryId?.let { preferenceService.requireCategory(it) }
-        val merchantLookup = request.merchantName?.let {
-            merchantService.findOrCreate(
-                userId,
-                it,
-                if (request.categoryId == null) {
-                    SemanticCallMode.INTERACTIVE
-                } else {
-                    SemanticCallMode.NO_PROVIDER_CALL
-                }
-            )
-        }
-        val merchant = merchantLookup?.merchant
-        val categorisation = merchant?.takeIf { request.categoryId == null }?.let {
-            merchantLookup.semanticCategorisation
-                ?: categoryResolutionService.resolveForMerchant(
-                    userId,
-                    it,
-                    SemanticCallMode.INTERACTIVE
-                )
-        }
-        val merchantId = merchant?.id
-        
-        val conversion = FinancialDecimalPolicy.conversion(request.amount, request.currency, request.fxRate)
-
-        // Use categorisation if categoryId is not provided
-        val finalCategoryId = request.categoryId ?: categorisation?.categoryId?.takeIf {
-            categorisation.isAutomaticCategory()
-        }
-
         deletionGuard.ensureActiveSuspend(userId)
-        val transaction = transactionRepository.save(
-            Transaction(
-                userId = userId,
-                amount = conversion.amount,
-                currency = conversion.currency.name,
-                amountMyr = conversion.amountMyr,
-                fxRate = conversion.fxRate,
-                merchantId = merchantId,
-                categoryId = finalCategoryId,
-                description = request.description,
-                occurredAt = request.occurredAt,
-                source = "receipt"
-            )
+        val transaction = transactionService.createReceiptTransaction(
+            userId = userId,
+            amount = request.amount,
+            currency = request.currency,
+            merchantName = request.merchantName,
+            categoryId = request.categoryId,
+            description = request.description,
+            occurredAt = request.occurredAt,
+            fxRate = request.fxRate,
+            rememberMerchantCategory = request.rememberMerchantCategory
         )
 
-        if (request.rememberMerchantCategory && merchant?.id != null && finalCategoryId != null) {
-            preferenceService.upsert(
-                userId = userId,
-                merchantId = merchant.id,
-                categoryId = finalCategoryId,
-                source = UserMerchantCategoryPreferenceSource.RECEIPT_REVIEW
-            )
-        }
-
-        val transactionId = requireNotNull(transaction.id)
+        val transactionId = transaction.id
         val extractionId = requireNotNull(extraction.id)
         try {
             receiptIntegrityRepository.markConfirmed(
@@ -187,38 +139,7 @@ class ReceiptService(
         }
         receiptIntegrityRepository.linkItems(extractionId, transactionId, transaction.occurredAt)
 
-        anomalyDetectionService.processTransaction(transaction)
-        return transaction.toResponse(categorisation)
-    }
-
-    private suspend fun Transaction.toResponse(categorisation: com.duit.merchant.CategorisationResult? = null): TransactionResponse {
-        val category = categoryId?.let { categoryRepository.findById(it) }
-        val merchantName = merchantId?.let { merchantService.search(it.toString()).firstOrNull()?.name }
-        
-        return TransactionResponse(
-            id = id ?: error("Transaction ID must not be null"),
-            userId = userId,
-            amount = amount.toPlainString(),
-            currency = currency,
-            amountMyr = amountMyr.toPlainString(),
-            fxRate = fxRate.toPlainString(),
-            merchantId = merchantId,
-            merchantName = merchantName,
-            categoryId = categoryId,
-            categoryName = category?.name,
-            categoryIcon = category?.icon,
-            categoryColor = category?.color,
-            description = description,
-            source = source,
-            occurredAt = occurredAt,
-            version = version,
-            createdAt = createdAt,
-            suggestedCategoryId = categorisation?.categoryId,
-            suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
-            similarityScore = categorisation?.similarityScore,
-            categorisationConfidence = categorisation?.confidence?.name,
-            categorisationMessage = categorisation?.userFacingMessage()
-        )
+        return transaction
     }
 
     private suspend fun mockReceiptExtraction(
@@ -256,7 +177,7 @@ class ReceiptService(
             confidence = extractedData.confidence,
             duplicateImageWarning = duplicateImageWarning,
             suggestedCategoryId = categorisation?.categoryId,
-            suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
+            suggestedCategoryName = categorisation?.categoryId?.let { categoryService.findById(it)?.name },
             similarityScore = categorisation?.similarityScore,
             categorisationConfidence = categorisation?.confidence?.name,
             categorisationMessage = categorisation?.userFacingMessage()

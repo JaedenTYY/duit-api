@@ -6,20 +6,15 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.toList
 import java.util.UUID
 
 @RestController
 @RequestMapping("/categories")
-class CategoryController(private val categoryRepository: CategoryRepository) {
+class CategoryController(private val categoryService: CategoryService) {
 
     @GetMapping
     suspend fun listCategories(exchange: ServerWebExchange): ApiResponse<List<CategoryResponse>> =
-        categoryRepository.findAll()
-            .map { it.toResponse() }
-            .toList()
-            .toApiResponse(exchange)
+        categoryService.list().toApiResponse(exchange)
 }
 
 data class CategoryResponse(

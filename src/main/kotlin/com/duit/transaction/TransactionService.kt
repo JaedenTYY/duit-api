@@ -1,18 +1,14 @@
 package com.duit.transaction
 
-import com.duit.category.CategoryRepository
 import com.duit.financial.FinancialDecimalPolicy
 import com.duit.financial.FinancialValidationException
 import com.duit.financial.ReportingPeriodPolicy
 import com.duit.financial.SupportedCurrency
-import com.duit.anomaly.AnomalyDetectionService
 import com.duit.merchant.MerchantService
-import com.duit.merchant.MerchantRepository
 import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.UserMerchantCategoryPreferenceService
 import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import com.duit.merchant.SemanticCallMode
-import com.duit.merchant.userFacingMessage
 import kotlinx.coroutines.reactor.awaitSingle
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -22,8 +18,6 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
 import com.duit.privacy.DeletionGuard
-import com.duit.integrity.ManualTransactionCommandPolicy
-import com.duit.integrity.NormalizedManualTransactionCommand
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 
 @Service
@@ -32,15 +26,14 @@ class TransactionService(
     private val transactionMutationRepository: TransactionMutationRepository,
     private val transactionProvenanceRepository: TransactionProvenanceRepository,
     private val transactionSummaryRepository: TransactionSummaryRepository,
-    private val categoryRepository: CategoryRepository,
     private val merchantService: MerchantService,
-    private val merchantRepository: MerchantRepository,
     private val categoryResolutionService: MerchantCategoryResolutionService,
     private val preferenceService: UserMerchantCategoryPreferenceService,
-    private val anomalyDetectionService: AnomalyDetectionService,
+    private val postWriteProcessors: List<TransactionPostWriteProcessor>,
     private val deletionGuard: DeletionGuard,
     private val reportingPeriodPolicy: ReportingPeriodPolicy,
-    private val manualTransactionCommandPolicy: ManualTransactionCommandPolicy
+    private val manualTransactionCommandPolicy: ManualTransactionCommandPolicy,
+    private val responseAssembler: TransactionResponseAssembler
 ) {
     suspend fun getTransactions(
         userId: UUID,
@@ -59,7 +52,7 @@ class TransactionService(
         val hasMore = allTransactions.size > limit
         val resultTransactions = if (hasMore) allTransactions.take(limit) else allTransactions
 
-        val responseList = resultTransactions.map { it.toResponse() }
+        val responseList = resultTransactions.map { responseAssembler.toResponse(it) }
         
         val lastItem = resultTransactions.lastOrNull()
         return TransactionPageResponse(
@@ -73,7 +66,7 @@ class TransactionService(
     suspend fun getTransaction(userId: UUID, transactionId: UUID): TransactionResponse {
         val transaction = transactionRepository.findByIdAndUserId(transactionId, userId)
             ?: throw TransactionNotFoundException("Transaction not found or access denied")
-        return transaction.toResponse()
+        return responseAssembler.toResponse(transaction)
     }
 
     @Transactional
@@ -139,8 +132,8 @@ class TransactionService(
                 source = UserMerchantCategoryPreferenceSource.TRANSACTION_CREATE
             )
         }
-        anomalyDetectionService.processTransaction(saved)
-        return saved.toResponse(categorisation)
+        processPostWrite(saved)
+        return responseAssembler.toResponse(saved, categorisation)
     }
 
     @Transactional
@@ -201,8 +194,85 @@ class TransactionService(
                 }
             )
         }
-        anomalyDetectionService.processTransaction(saved)
-        return saved.toResponse(categorisation)
+        processPostWrite(saved)
+        return responseAssembler.toResponse(saved, categorisation)
+    }
+
+    @Transactional
+    suspend fun createReceiptTransaction(
+        userId: UUID,
+        amount: String,
+        currency: String,
+        merchantName: String?,
+        categoryId: UUID?,
+        description: String?,
+        occurredAt: Instant,
+        fxRate: String?,
+        rememberMerchantCategory: Boolean
+    ): TransactionResponse {
+        deletionGuard.ensureActiveSuspend(userId)
+        categoryId?.let { preferenceService.requireCategory(it) }
+        val merchantLookup = merchantName?.let {
+            merchantService.findOrCreate(
+                userId,
+                it,
+                if (categoryId == null) {
+                    SemanticCallMode.INTERACTIVE
+                } else {
+                    SemanticCallMode.NO_PROVIDER_CALL
+                }
+            )
+        }
+        val merchant = merchantLookup?.merchant
+        val categorisation = merchant?.takeIf { categoryId == null }?.let {
+            merchantLookup.semanticCategorisation
+                ?: categoryResolutionService.resolveForMerchant(
+                    userId,
+                    it,
+                    SemanticCallMode.INTERACTIVE
+                )
+        }
+        val finalCategoryId = categoryId ?: categorisation?.categoryId?.takeIf {
+            categorisation.isAutomaticCategory()
+        }
+        val conversion = FinancialDecimalPolicy.conversion(amount, currency, fxRate)
+
+        deletionGuard.ensureActiveSuspend(userId)
+        val saved = transactionRepository.save(
+            Transaction(
+                userId = userId,
+                amount = conversion.amount,
+                currency = conversion.currency.name,
+                amountMyr = conversion.amountMyr,
+                fxRate = conversion.fxRate,
+                merchantId = merchant?.id,
+                categoryId = finalCategoryId,
+                description = description,
+                occurredAt = occurredAt,
+                source = "receipt"
+            )
+        )
+
+        if (rememberMerchantCategory && merchant?.id != null && finalCategoryId != null) {
+            preferenceService.upsert(
+                userId = userId,
+                merchantId = merchant.id,
+                categoryId = finalCategoryId,
+                source = UserMerchantCategoryPreferenceSource.RECEIPT_REVIEW
+            )
+        }
+        processPostWrite(saved)
+        return responseAssembler.toResponse(saved, categorisation)
+    }
+
+    suspend fun getTransactionForSourceReference(
+        userId: UUID,
+        transactionId: UUID,
+        occurredAt: Instant
+    ): TransactionResponse {
+        val transaction = transactionRepository.findByIdAndOccurredAtAndUserId(transactionId, occurredAt, userId)
+            ?: throw TransactionNotFoundException("Transaction not found or access denied")
+        return responseAssembler.toResponse(transaction)
     }
 
     @Transactional
@@ -268,7 +338,7 @@ class TransactionService(
                 source = UserMerchantCategoryPreferenceSource.TRANSACTION_EDIT
             )
         }
-        return saved.toResponse()
+        return responseAssembler.toResponse(saved)
     }
 
     @Transactional
@@ -319,34 +389,8 @@ class TransactionService(
         )
     }
 
-    private suspend fun Transaction.toResponse(categorisation: com.duit.merchant.CategorisationResult? = null): TransactionResponse {
-        val category = categoryId?.let { categoryRepository.findById(it) }
-        val merchantNameStr = merchantId?.let { merchantRepository.findById(it)?.name }
-
-        return TransactionResponse(
-            id = id ?: error("Transaction ID must not be null after save"),
-            userId = userId,
-            amount = amount.toPlainString(),
-            currency = currency,
-            amountMyr = amountMyr.toPlainString(),
-            fxRate = fxRate.toPlainString(),
-            merchantId = merchantId,
-            merchantName = merchantNameStr,
-            categoryId = categoryId,
-            categoryName = category?.name,
-            categoryIcon = category?.icon,
-            categoryColor = category?.color,
-            description = description,
-            source = source,
-            occurredAt = occurredAt,
-            version = version,
-            createdAt = createdAt,
-            suggestedCategoryId = categorisation?.categoryId,
-            suggestedCategoryName = categorisation?.categoryId?.let { categoryRepository.findById(it)?.name },
-            similarityScore = categorisation?.similarityScore,
-            categorisationConfidence = categorisation?.confidence?.name,
-            categorisationMessage = categorisation?.userFacingMessage()
-        )
+    private suspend fun processPostWrite(transaction: Transaction) {
+        postWriteProcessors.forEach { it.process(transaction) }
     }
 }
 

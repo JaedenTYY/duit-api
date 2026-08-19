@@ -1,11 +1,9 @@
 package com.duit.transaction
 
-import com.duit.anomaly.AnomalyDetectionService
 import com.duit.category.Category
 import com.duit.category.CategoryRepository
 import com.duit.merchant.Merchant
 import com.duit.merchant.MerchantCategoryResolutionService
-import com.duit.merchant.MerchantRepository
 import com.duit.merchant.MerchantService
 import com.duit.merchant.MerchantLookupResult
 import com.duit.merchant.SemanticCallMode
@@ -28,25 +26,26 @@ class TransactionMerchantPreferenceTest {
     private val transactionSummaryRepository = mockk<TransactionSummaryRepository>()
     private val categoryRepository = mockk<CategoryRepository>()
     private val merchantService = mockk<MerchantService>()
-    private val merchantRepository = mockk<MerchantRepository>()
     private val resolutionService = mockk<MerchantCategoryResolutionService>()
     private val preferenceService = mockk<UserMerchantCategoryPreferenceService>()
-    private val anomalyDetectionService = mockk<AnomalyDetectionService>()
+    private val postWriteProcessor = mockk<TransactionPostWriteProcessor>()
     private val service = TransactionService(
         transactionRepository = transactionRepository,
         transactionMutationRepository = mutationRepository,
         transactionProvenanceRepository = mockk(),
         transactionSummaryRepository = transactionSummaryRepository,
-        categoryRepository = categoryRepository,
         merchantService = merchantService,
-        merchantRepository = merchantRepository,
         categoryResolutionService = resolutionService,
         preferenceService = preferenceService,
-        anomalyDetectionService = anomalyDetectionService,
+        postWriteProcessors = listOf(postWriteProcessor),
         deletionGuard = mockk(relaxed = true),
         reportingPeriodPolicy = com.duit.financial.ReportingPeriodPolicy(),
-        manualTransactionCommandPolicy = com.duit.integrity.ManualTransactionCommandPolicy(
+        manualTransactionCommandPolicy = ManualTransactionCommandPolicy(
             com.duit.merchant.MerchantCanonicalizer()
+        ),
+        responseAssembler = TransactionResponseAssembler(
+            com.duit.category.CategoryService(categoryRepository),
+            merchantService
         )
     )
 
@@ -68,9 +67,9 @@ class TransactionMerchantPreferenceTest {
         coEvery { transactionRepository.save(any()) } answers {
             firstArg<Transaction>().copy(id = UUID.randomUUID())
         }
-        coEvery { anomalyDetectionService.processTransaction(any()) } returns mockk(relaxed = true)
+        coEvery { postWriteProcessor.process(any()) } returns Unit
         coEvery { categoryRepository.findById(explicitCategoryId) } returns category
-        coEvery { merchantRepository.findById(merchantId) } returns merchant
+        coEvery { merchantService.findById(merchantId) } returns merchant
 
         val response = service.createTransaction(
             userId,
@@ -106,8 +105,8 @@ class TransactionMerchantPreferenceTest {
         coEvery { transactionRepository.save(any()) } answers {
             firstArg<Transaction>().copy(id = UUID.randomUUID())
         }
-        coEvery { anomalyDetectionService.processTransaction(any()) } returns mockk(relaxed = true)
-        coEvery { merchantRepository.findById(merchantId) } returns merchant
+        coEvery { postWriteProcessor.process(any()) } returns Unit
+        coEvery { merchantService.findById(merchantId) } returns merchant
 
         service.createTransaction(
             userId,
@@ -147,7 +146,7 @@ class TransactionMerchantPreferenceTest {
             reactor.core.publisher.Mono.just(arg<Transaction>(1).copy(version = transaction.version + 1))
         }
         coEvery { categoryRepository.findById(correctedCategoryId) } returns category
-        coEvery { merchantRepository.findById(merchantId) } returns merchant
+        coEvery { merchantService.findById(merchantId) } returns merchant
 
         val response = service.updateTransaction(
             userId,
@@ -160,7 +159,6 @@ class TransactionMerchantPreferenceTest {
         )
 
         assertEquals(correctedCategoryId, response.categoryId)
-        coVerify(exactly = 0) { merchantRepository.save(any()) }
         coVerify(exactly = 0) { preferenceService.upsert(any(), any(), any(), any()) }
     }
 
@@ -179,7 +177,7 @@ class TransactionMerchantPreferenceTest {
             reactor.core.publisher.Mono.just(arg<Transaction>(1).copy(version = transaction.version + 1))
         }
         coEvery { categoryRepository.findById(correctedCategoryId) } returns category
-        coEvery { merchantRepository.findById(merchantId) } returns merchant
+        coEvery { merchantService.findById(merchantId) } returns merchant
         coEvery {
             preferenceService.upsert(
                 userId,
@@ -207,7 +205,6 @@ class TransactionMerchantPreferenceTest {
                 UserMerchantCategoryPreferenceSource.TRANSACTION_EDIT
             )
         }
-        coVerify(exactly = 0) { merchantRepository.save(any()) }
     }
 
     private fun transaction(userId: UUID, merchantId: UUID, categoryId: UUID) = Transaction(
