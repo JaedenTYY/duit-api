@@ -162,4 +162,46 @@ class FinancialDecimalPolicyTest {
         assertNull(legacy.percentage)
         assertEquals(FinancialTrend.STABLE, legacy.trend)
     }
+
+    @Test
+    fun `deterministic decimal boundary matrix preserves accepted values and rejects transport lookalikes`() {
+        val acceptedAmounts = listOf("0.0001", "1", "1.0", "1.0000", "99999999.9999")
+        val rejectedAmountTransforms = listOf<(String) -> String>(
+            { "+$it" },
+            { "-$it" },
+            { "${it.substringBefore('.')}.00000" },
+            { if (it.contains(".")) it.replace(".", ",") else "$it,00" },
+            { "$it e0".replace(" ", "") }
+        )
+
+        acceptedAmounts.forEach { raw ->
+            val parsed = FinancialDecimalPolicy.parseAmount(raw)
+            assertEquals(
+                BigDecimal(raw).setScale(FinancialDecimalPolicy.AMOUNT_SCALE),
+                parsed,
+                "$raw should round-trip to the canonical amount scale without changing value"
+            )
+            rejectedAmountTransforms.forEach { transform ->
+                assertThrows(FinancialValidationException::class.java) {
+                    FinancialDecimalPolicy.parseAmount(transform(raw))
+                }
+            }
+        }
+
+        (0..FinancialDecimalPolicy.FX_RATE_SCALE).forEach { scale ->
+            val raw = if (scale == 0) "1" else "1." + "0".repeat(scale - 1) + "1"
+            assertEquals(
+                BigDecimal(raw).setScale(FinancialDecimalPolicy.FX_RATE_SCALE),
+                FinancialDecimalPolicy.parseFxRate(raw),
+                "$raw should be accepted at FX scale $scale"
+            )
+        }
+        assertThrows(FinancialValidationException::class.java) {
+            FinancialDecimalPolicy.parseFxRate("1.0000001")
+        }
+        assertEquals(
+            FinancialDecimalPolicy.MYR_RATE,
+            FinancialDecimalPolicy.conversion("99999999.9999", "MYR", null).fxRate
+        )
+    }
 }

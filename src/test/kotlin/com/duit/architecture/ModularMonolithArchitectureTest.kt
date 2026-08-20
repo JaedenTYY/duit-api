@@ -143,8 +143,43 @@ class ModularMonolithArchitectureTest {
         )
     }
 
+    @Test
+    fun `critical test suites are not disabled`() {
+        val disablingAnnotations = listOf("@" + "Disabled", "@" + "Ignore")
+        val violations = testSources()
+            .flatMap { source ->
+                disablingAnnotations
+                    .filter { it in source.text }
+                    .map { "${source.relativePath} contains $it" }
+            }
+            .toList()
+
+        assertTrue(
+            violations.isEmpty(),
+            "Critical regression suites must fail loudly in CI instead of being disabled.\n" +
+                violations.joinToString("\n")
+        )
+    }
+
     private fun productionSources(): List<SourceFile> =
         Files.walk(sourceRoot)
+            .filter { it.toString().endsWith(".kt") }
+            .map { path ->
+                val text = path.readText()
+                SourceFile(
+                    path = path,
+                    relativePath = path.invariantSeparatorsPathString,
+                    rootPackage = Regex("^package com\\.duit\\.([^.\\n]+)", RegexOption.MULTILINE)
+                        .find(text)
+                        ?.groupValues
+                        ?.get(1),
+                    text = text
+                )
+            }
+            .toList()
+
+    private fun testSources(): List<SourceFile> =
+        Files.walk(Path.of("src/test/kotlin"))
             .filter { it.toString().endsWith(".kt") }
             .map { path ->
                 val text = path.readText()
