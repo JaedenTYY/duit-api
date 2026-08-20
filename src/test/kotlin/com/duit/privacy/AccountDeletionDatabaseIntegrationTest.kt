@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -207,6 +208,43 @@ class AccountDeletionDatabaseIntegrationTest {
         Unit
     }
 
+    @Test
+    fun `personal data lifecycle registry classifies every current persistence table`() = runBlocking {
+        val registeredTables = PERSONAL_DATA_TABLES.associateBy { it.table }
+        val applicationTables = applicationTables()
+        val directOwnershipColumns = directOwnershipColumns()
+
+        assertEquals(
+            applicationTables,
+            registeredTables.keys.toSet(),
+            "Every current application table must have an explicit privacy lifecycle classification"
+        )
+        assertEquals(
+            PERSONAL_DATA_TABLES
+                .filter { it.ownershipColumn != null }
+                .map { it.table }
+                .toSet(),
+            directOwnershipColumns.keys.toSet(),
+            "Every table with a direct user ownership column must be classified as direct user-owned data"
+        )
+        PERSONAL_DATA_TABLES
+            .filter { it.ownershipColumn != null }
+            .forEach { classification ->
+                assertThat(directOwnershipColumns[classification.table])
+                    .describedAs("${classification.table} must keep the registered direct ownership column")
+                    .isEqualTo(classification.ownershipColumn)
+            }
+        assertThat(PERSONAL_DATA_TABLES.mapNotNull { it.exportEntry }.distinct())
+            .describedAs("Export-required personal data tables must map to the documented ZIP entries")
+            .containsExactlyInAnyOrder(*EXPORT_REQUIRED_ENTRIES.toTypedArray())
+        assertThat(
+            PERSONAL_DATA_TABLES
+                .filter { it.lifecycle == PersonalDataLifecycle.GLOBAL_OR_SHARED }
+                .map { it.table }
+        ).containsExactlyInAnyOrder("categories", "merchants")
+        Unit
+    }
+
     private suspend fun userOwnedCounts(userId: UUID): Map<String, Long> = linkedMapOf(
         "users" to scalar("SELECT COUNT(*) FROM users WHERE id = '$userId'"),
         "transactions" to scalar("SELECT COUNT(*) FROM transactions WHERE user_id = '$userId'"),
@@ -221,6 +259,8 @@ class AccountDeletionDatabaseIntegrationTest {
         "bill_participants" to scalar("SELECT COUNT(*) FROM bill_participants p JOIN bills b ON b.id=p.bill_id WHERE b.owner_user_id = '$userId'"),
         "bill_item_claims" to scalar("SELECT COUNT(*) FROM bill_item_claims c JOIN bill_participants p ON p.id=c.participant_id JOIN bills b ON b.id=p.bill_id WHERE b.owner_user_id = '$userId'"),
         "anomaly_models" to scalar("SELECT COUNT(*) FROM anomaly_models WHERE user_id = '$userId'"),
+        "gmail_source_tombstones" to scalar("SELECT COUNT(*) FROM gmail_source_tombstones WHERE user_id = '$userId'"),
+        "financial_idempotency_records" to scalar("SELECT COUNT(*) FROM financial_idempotency_records WHERE user_id = '$userId'"),
         "statement_uploads" to scalar("SELECT COUNT(*) FROM statement_uploads WHERE user_id = '$userId'"),
         "statement_rows" to scalar("SELECT COUNT(*) FROM statement_rows r JOIN statement_uploads u ON u.id=r.upload_id WHERE u.user_id = '$userId'"),
         "gmail_connections" to scalar("SELECT COUNT(*) FROM gmail_connections WHERE user_id = '$userId'"),
@@ -242,6 +282,8 @@ class AccountDeletionDatabaseIntegrationTest {
         "bill_participants" to fingerprints("SELECT p.* FROM bill_participants p JOIN bills b ON b.id=p.bill_id WHERE b.owner_user_id = '$userId'"),
         "bill_item_claims" to fingerprints("SELECT c.* FROM bill_item_claims c JOIN bill_participants p ON p.id=c.participant_id JOIN bills b ON b.id=p.bill_id WHERE b.owner_user_id = '$userId'"),
         "anomaly_models" to fingerprints("SELECT * FROM anomaly_models WHERE user_id = '$userId'"),
+        "gmail_source_tombstones" to fingerprints("SELECT * FROM gmail_source_tombstones WHERE user_id = '$userId'"),
+        "financial_idempotency_records" to fingerprints("SELECT * FROM financial_idempotency_records WHERE user_id = '$userId'"),
         "statement_uploads" to fingerprints("SELECT * FROM statement_uploads WHERE user_id = '$userId'"),
         "statement_rows" to fingerprints("SELECT r.* FROM statement_rows r JOIN statement_uploads u ON u.id=r.upload_id WHERE u.user_id = '$userId'"),
         "gmail_connections" to fingerprints("SELECT * FROM gmail_connections WHERE user_id = '$userId'"),
@@ -262,10 +304,59 @@ class AccountDeletionDatabaseIntegrationTest {
         return scalar("SELECT COUNT(*) FROM $table")
     }
 
+    private suspend fun applicationTables(): Set<String> = databaseClient.sql(
+        """
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = 'public'
+          AND table_type = 'BASE TABLE'
+          AND table_name <> 'flyway_schema_history'
+        ORDER BY table_name
+        """.trimIndent()
+    )
+        .map { row, _ -> requireNotNull(row.get("table_name", String::class.java)) }
+        .all()
+        .collectList()
+        .awaitSingle()
+        .toSet()
+
+    private suspend fun directOwnershipColumns(): Map<String, String> = databaseClient.sql(
+        """
+        SELECT table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND column_name IN ('user_id', 'owner_user_id')
+        ORDER BY table_name, column_name
+        """.trimIndent()
+    )
+        .map { row, _ ->
+            requireNotNull(row.get("table_name", String::class.java)) to
+                requireNotNull(row.get("column_name", String::class.java))
+        }
+        .all()
+        .collectList()
+        .awaitSingle()
+        .toMap()
+
     private suspend fun scalar(sql: String): Long = databaseClient.sql(sql)
         .map { row, _ -> requireNotNull(row.get(0, java.lang.Long::class.java)).toLong() }
         .one()
         .awaitSingle()
+
+    private data class PersonalDataTable(
+        val table: String,
+        val lifecycle: PersonalDataLifecycle,
+        val ownershipColumn: String? = null,
+        val exportEntry: String? = null
+    )
+
+    private enum class PersonalDataLifecycle {
+        ACCOUNT_ROOT,
+        DIRECT_USER_OWNED,
+        INDIRECT_CASCADE_OWNED,
+        DELETION_ONLY_INFRASTRUCTURE,
+        GLOBAL_OR_SHARED
+    }
 
     companion object {
         private val USER_A = UUID.fromString("10000000-0000-0000-0000-000000000001")
@@ -320,6 +411,14 @@ class AccountDeletionDatabaseIntegrationTest {
                 ('77000000-0000-0000-0000-000000000017','71000000-0000-0000-0000-000000000011','75000000-0000-0000-0000-000000000015','73000000-0000-0000-0000-000000000013',10),
                 ('78000000-0000-0000-0000-000000000018','72000000-0000-0000-0000-000000000012','76000000-0000-0000-0000-000000000016','74000000-0000-0000-0000-000000000014',20);
               INSERT INTO anomaly_models(user_id,state) VALUES ('$USER_A','{}'),('$USER_B','{}');
+              INSERT INTO gmail_source_tombstones(user_id,gmail_message_id,reason) VALUES
+                ('$USER_A','message-deleted-a','disconnect_delete'),
+                ('$USER_B','message-deleted-b','disconnect_delete');
+              INSERT INTO financial_idempotency_records(
+                  user_id, operation, key_hash, request_hash, state, expires_at
+              ) VALUES
+                ('$USER_A','transaction.create',repeat('1',64),repeat('2',64),'in_progress','2026-01-02T00:00:00Z'),
+                ('$USER_B','transaction.create',repeat('3',64),repeat('4',64),'in_progress','2026-01-02T00:00:00Z');
               INSERT INTO statement_uploads(id,user_id,file_name,file_hash) VALUES
                 ('79000000-0000-0000-0000-000000000019','$USER_A','a.pdf',repeat('a',64)),
                 ('80000000-0000-0000-0000-000000000020','$USER_B','b.pdf',repeat('b',64));
@@ -361,5 +460,53 @@ class AccountDeletionDatabaseIntegrationTest {
             registry.add("spring.flyway.user", postgres::getUsername)
             registry.add("spring.flyway.password", postgres::getPassword)
         }
+
+        private val EXPORT_REQUIRED_ENTRIES = listOf(
+            "profile.json",
+            "transactions.csv",
+            "receipts.json",
+            "receipt-items.json",
+            "statement-imports.json",
+            "statement-rows.json",
+            "gmail.json",
+            "bills.json",
+            "bill-items.json",
+            "bill-participants.json",
+            "bill-item-claims.json",
+            "insights.json",
+            "anomaly-data.json",
+            "merchant-preferences.json",
+            "payment-qr-profiles.json"
+        )
+
+        private val PERSONAL_DATA_TABLES = listOf(
+            PersonalDataTable("users", PersonalDataLifecycle.ACCOUNT_ROOT, exportEntry = "profile.json"),
+            PersonalDataTable("transactions", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "transactions.csv"),
+            PersonalDataTable("receipt_extractions", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "receipts.json"),
+            PersonalDataTable("receipt_items", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "receipt-items.json"),
+            PersonalDataTable("statement_uploads", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "statement-imports.json"),
+            PersonalDataTable("statement_rows", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "statement-rows.json"),
+            PersonalDataTable("gmail_connections", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "gmail.json"),
+            PersonalDataTable("email_extractions", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "gmail.json"),
+            PersonalDataTable("gmail_source_tombstones", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
+            PersonalDataTable("financial_idempotency_records", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
+            PersonalDataTable("insights", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "insights.json"),
+            PersonalDataTable("anomaly_alerts", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "anomaly-data.json"),
+            PersonalDataTable("anomaly_transaction_scores", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "anomaly-data.json"),
+            PersonalDataTable("anomaly_models", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
+            PersonalDataTable("payment_qr_profiles", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "payment-qr-profiles.json"),
+            PersonalDataTable("bills", PersonalDataLifecycle.DIRECT_USER_OWNED, "owner_user_id", "bills.json"),
+            PersonalDataTable("bill_items", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-items.json"),
+            PersonalDataTable("bill_participants", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-participants.json"),
+            PersonalDataTable("bill_item_claims", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-item-claims.json"),
+            PersonalDataTable(
+                "user_merchant_category_preferences",
+                PersonalDataLifecycle.DIRECT_USER_OWNED,
+                "user_id",
+                "merchant-preferences.json"
+            ),
+            PersonalDataTable("categories", PersonalDataLifecycle.GLOBAL_OR_SHARED),
+            PersonalDataTable("merchants", PersonalDataLifecycle.GLOBAL_OR_SHARED)
+        )
     }
 }
