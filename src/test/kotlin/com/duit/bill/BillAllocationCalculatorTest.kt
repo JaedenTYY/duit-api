@@ -2,6 +2,7 @@ package com.duit.bill
 
 import com.duit.financial.SupportedCurrency
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 import java.time.Instant
@@ -154,6 +155,84 @@ class BillAllocationCalculatorTest {
         }
     }
 
+    @Test
+    fun `seeded property allocations conserve totals stay non-negative and keep unclaimed basis explicit`() {
+        val seed = 20260820
+        val random = Random(seed)
+
+        repeat(300) { caseIndex ->
+            val currency = when (caseIndex % 5) {
+                0 -> SupportedCurrency.IDR
+                1 -> SupportedCurrency.SGD
+                2 -> SupportedCurrency.USD
+                3 -> SupportedCurrency.THB
+                else -> SupportedCurrency.MYR
+            }
+            val participantCount = random.nextInt(1, 12)
+            val itemCount = random.nextInt(1, 16)
+            val itemTotals = List(itemCount) { randomPositiveAmount(random, currency) }
+            val subtotal = itemTotals.map(::BigDecimal).fold(BigDecimal.ZERO, BigDecimal::add).plain()
+            val tax = randomNonNegativeAmount(random, currency)
+            val service = randomNonNegativeAmount(random, currency)
+            val total = (BigDecimal(subtotal) + BigDecimal(tax) + BigDecimal(service)).plain()
+            val claims = generatedClaims(random, participantCount, itemCount)
+            val result = calculate(
+                currency = currency,
+                subtotal = subtotal,
+                tax = tax,
+                service = service,
+                total = total,
+                itemTotals = itemTotals,
+                participantCount = participantCount,
+                claims = claims
+            )
+            val repeated = calculate(
+                currency = currency,
+                subtotal = subtotal,
+                tax = tax,
+                service = service,
+                total = total,
+                itemTotals = itemTotals,
+                participantCount = participantCount,
+                claims = claims
+            )
+
+            assertEquals(result, repeated, "seed=$seed case=$caseIndex must be deterministic")
+            assertEquals(
+                BigDecimal(total).setScale(4),
+                result.participants.values.fold(result.unallocatedTotal) { sum, allocation ->
+                    sum + allocation.totalOwed
+                }.setScale(4),
+                "seed=$seed case=$caseIndex must conserve total"
+            )
+            assertEquals(
+                BigDecimal(subtotal).setScale(4),
+                result.participants.values.fold(result.unallocatedSubtotal) { sum, allocation ->
+                    sum + allocation.subtotalShare
+                }.setScale(4),
+                "seed=$seed case=$caseIndex must conserve subtotal"
+            )
+            result.claimAllocations.values.forEach {
+                assertNonNegativePayableAmount(it, currency, seed, caseIndex)
+            }
+            result.participants.values.forEach { allocation ->
+                assertNonNegativePayableAmount(allocation.subtotalShare, currency, seed, caseIndex)
+                assertNonNegativePayableAmount(allocation.taxShare, currency, seed, caseIndex)
+                assertNonNegativePayableAmount(allocation.serviceChargeShare, currency, seed, caseIndex)
+                assertNonNegativePayableAmount(allocation.totalOwed, currency, seed, caseIndex)
+            }
+            assertNonNegativePayableAmount(result.unallocatedSubtotal, currency, seed, caseIndex)
+            assertNonNegativePayableAmount(result.unallocatedTax, currency, seed, caseIndex)
+            assertNonNegativePayableAmount(result.unallocatedServiceCharge, currency, seed, caseIndex)
+            assertNonNegativePayableAmount(result.unallocatedTotal, currency, seed, caseIndex)
+            assertEquals(
+                unclaimedSubtotal(itemTotals, claims, itemCount, currency),
+                result.unallocatedSubtotal,
+                "seed=$seed case=$caseIndex must keep unclaimed item basis in the unallocated bucket"
+            )
+        }
+    }
+
     private fun assertItemSplit(amount: String, participantCount: Int, expected: List<String>) {
         val result = calculate(
             subtotal = amount,
@@ -200,6 +279,58 @@ class BillAllocationCalculatorTest {
 
     private fun remapClaimsForReversedItems(claims: List<Pair<Int, Int>>, itemCount: Int): List<Pair<Int, Int>> =
         claims.map { (participant, item) -> participant to (itemCount - 1 - item) }
+
+    private fun generatedClaims(random: Random, participantCount: Int, itemCount: Int): List<Pair<Int, Int>> {
+        val claims = mutableListOf<Pair<Int, Int>>()
+        repeat(itemCount) { item ->
+            val claimantCount = random.nextInt(0, participantCount + 1)
+            val participants = (0 until participantCount).shuffled(random).take(claimantCount)
+            participants.forEach { claims += it to item }
+            if (participants.isNotEmpty() && random.nextInt(0, 5) == 0) {
+                claims += participants.first() to item
+            }
+        }
+        return claims
+    }
+
+    private fun randomPositiveAmount(random: Random, currency: SupportedCurrency): String =
+        BigDecimal(random.nextLong(1L, 50_000L))
+            .movePointLeft(currency.displayScale)
+            .setScale(4)
+            .toPlainString()
+
+    private fun randomNonNegativeAmount(random: Random, currency: SupportedCurrency): String =
+        BigDecimal(random.nextLong(0L, 5_000L))
+            .movePointLeft(currency.displayScale)
+            .setScale(4)
+            .toPlainString()
+
+    private fun unclaimedSubtotal(
+        itemTotals: List<String>,
+        claims: List<Pair<Int, Int>>,
+        itemCount: Int,
+        currency: SupportedCurrency
+    ): BigDecimal {
+        val claimedItems = claims.map { it.second }.toSet()
+        return (0 until itemCount)
+            .filter { it !in claimedItems }
+            .map { BigDecimal(itemTotals[it]).setScale(currency.displayScale, com.duit.financial.FinancialDecimalPolicy.ROUNDING_MODE) }
+            .fold(BigDecimal.ZERO.setScale(currency.displayScale), BigDecimal::add)
+            .setScale(4)
+    }
+
+    private fun assertNonNegativePayableAmount(
+        amount: BigDecimal,
+        currency: SupportedCurrency,
+        seed: Int,
+        caseIndex: Int
+    ) {
+        assertTrue(amount.signum() >= 0, "seed=$seed case=$caseIndex amount $amount must not be negative")
+        assertTrue(
+            amount.movePointRight(currency.displayScale).stripTrailingZeros().scale() <= 0,
+            "seed=$seed case=$caseIndex amount $amount must use ${currency.name} payable units"
+        )
+    }
 
     private fun BillAllocationResult.participantTotals(): List<String> =
         participants.entries.sortedBy { it.key.toString() }.map { it.value.totalOwed.toPlainString() }
