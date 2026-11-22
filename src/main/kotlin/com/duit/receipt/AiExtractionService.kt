@@ -6,17 +6,24 @@ import com.duit.financial.SupportedCurrency
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
+import com.duit.provider.*
+import jakarta.annotation.PostConstruct
 
 @Service
 class AiExtractionService(
     providers: List<AiExtractionProvider>,
     @Value("\${ai.provider:gemini}") private val configuredProvider: String,
-    @Value("\${app.mock-ai:false}") private val mockAi: Boolean
+    @Value("\${app.mock-ai:false}") private val mockAi: Boolean,
+    @Value("\${receipt.max-ocr-chars:12000}") private val maxOcrChars: Int = 12000,
+    private val providerMetrics: ProviderMetrics? = null
 ) {
     private val logger = LoggerFactory.getLogger(AiExtractionService::class.java)
-    private val providersByName = providers.associateBy { it.name.lowercase() }
+    private val providersByName = providerRegistry(providers) { it.name }
 
     fun isMockMode(): Boolean = selectedProviderName() == "mock"
+
+    @PostConstruct
+    fun validateSelection() { selectedProvider() }
 
     fun selectedProviderName(): String = if (mockAi) "mock" else configuredProvider.trim().lowercase()
 
@@ -31,11 +38,36 @@ class AiExtractionService(
         if (provider.name == "mock") {
             logger.warn("Using mock AI receipt extraction")
         }
-        return normalize(provider.extract(ocrText, ocrConfidence))
+        if (ocrText.isBlank() || ocrText.length > maxOcrChars || !ocrConfidence.isFinite() || ocrConfidence !in 0.0..1.0) {
+            throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
+        }
+        val data = providerMetrics.observeSuspend(ProviderOperation.RECEIPT, provider.name) {
+            providerBudget(65) {
+                try { provider.extract(ocrText, ocrConfidence) }
+                catch (error: Exception) {
+                    if (error is java.util.concurrent.CancellationException || error is ProviderFailure) throw error
+                    throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
+                }
+            }
+        }
+        return normalize(data).let {
+            if (ocrConfidence < 0.5) it.copy(confidence = "low", fieldsNeedingReview = (it.fieldsNeedingReview + "ocr_text").distinct())
+            else it
+        }
     }
 
     internal fun normalize(data: ExtractedReceiptData): ExtractedReceiptData {
         try {
+            if ((data.merchantName?.length ?: 0) > 255 || data.lineItems.size > 500 ||
+                data.lineItems.any { it.name.isBlank() || it.name.length > 255 } ||
+                data.fieldsNeedingReview.size > 32 || data.fieldsNeedingReview.any { it.length > 100 } ||
+                (data.merchantCategoryHint?.length ?: 0) > 255) {
+                throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
+            }
+            data.date?.let {
+                try { java.time.LocalDate.parse(it) }
+                catch (_: java.time.DateTimeException) { throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+            }
             val currency = SupportedCurrency.parse(data.currency).name
             val normalizedItems = data.lineItems.mapIndexed { index, item ->
                 val normalized = item.copy(
@@ -64,6 +96,7 @@ class AiExtractionService(
             }
             val total = FinancialDecimalPolicy.validateAmount(data.total, "total")
             val review = data.fieldsNeedingReview.toMutableSet()
+            if (data.merchantName.isNullOrBlank()) review += "merchant_name"
             val itemSubtotal = normalizedItems.fold(java.math.BigDecimal.ZERO) { sum, item ->
                 sum.add(item.second)
             }
@@ -84,7 +117,11 @@ class AiExtractionService(
                 serviceCharge = serviceCharge,
                 discountAmount = discount,
                 total = total,
-                confidence = if (review.isNotEmpty() && data.confidence == "high") "medium" else data.confidence,
+                confidence = when {
+                    data.merchantName.isNullOrBlank() || data.confidence !in setOf("high", "medium", "low") -> "low"
+                    review.isNotEmpty() && data.confidence == "high" -> "medium"
+                    else -> data.confidence
+                },
                 fieldsNeedingReview = review.sorted()
             )
         } catch (error: FinancialValidationException) {

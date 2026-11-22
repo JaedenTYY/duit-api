@@ -176,10 +176,19 @@ AI_PROVIDER=gemini
 APP_MOCK_AI=false
 ```
 
-Populate only the API keys for providers you actually enable. Keep
-`GMAIL_PROVIDER=mock` unless Gmail OAuth is configured. If enabled, set the
-client ID, client secret, exact API callback URL, frontend URL, and a separate
-token-encryption key.
+Production rejects mock OCR, AI, statements, Gmail, and embeddings. Configure
+`INSIGHT_AI_PROVIDER=gemini`, `STATEMENT_PROVIDER=qwen`, `GMAIL_PROVIDER=google`,
+and `GMAIL_AI_PROVIDER=qwen`. Supply Gemini/Qwen keys and the Gmail client ID,
+client secret, exact callback URL, frontend URL, and a separate base64 32-byte
+token encryption key. Startup validates selected providers without inference calls.
+
+Merchant semantics use a dedicated Hugging Face Sentence Transformers endpoint
+for `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions).
+Set `EMBEDDING_PROVIDER=huggingface`, `HF_EMBEDDING_ENDPOINT`, and
+`HF_EMBEDDING_API_KEY`. Keep `EMBEDDING_CORPUS_MODEL` empty until every existing
+merchant vector is regenerated with this model; semantic use stays unavailable.
+Never relabel existing mock/Qwen vectors as compatible. See
+[provider correctness](PROVIDER_CORRECTNESS.md) for contracts and activation limits.
 
 Set `PRIVACY_EXPORT_ROOT` to a dedicated non-public directory writable only by
 the API container identity. Production Compose mounts the dedicated

@@ -84,3 +84,48 @@ def test_provider_failure_log_does_not_include_provider_error_body(monkeypatch, 
 
     assert response.status_code == 500
     assert sensitive_provider_body not in caplog.text
+
+
+def test_malformed_image_rejected():
+    response = client.post("/ocr", files={"file": ("bad.jpg", b"not-image", "image/jpeg")})
+    assert response.status_code == 422
+    assert "not-image" not in response.text
+
+
+def test_upload_size_bound(monkeypatch):
+    monkeypatch.setattr(ocr_main, "MAX_FILE_SIZE", 16)
+    response = client.post("/ocr", files={"file": ("large.jpg", b"x" * 17, "image/jpeg")})
+    assert response.status_code == 413
+
+
+def test_blank_ocr_remains_reviewable_failure(monkeypatch):
+    monkeypatch.setattr(ocr_main, "process_with_tesseract", lambda *_: ocr_main.OcrResponse(text=" ", confidence=0, provider="tesseract"))
+    output = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(output, "PNG")
+    response = client.post("/ocr", files={"file": ("receipt.png", output.getvalue(), "image/png")})
+    assert response.status_code == 422
+
+
+def test_image_pixel_bound(monkeypatch):
+    monkeypatch.setattr(ocr_main, "MAX_IMAGE_PIXELS", 3)
+    output = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(output, "PNG")
+    response = client.post("/ocr", files={"file": ("receipt.png", output.getvalue(), "image/png")})
+    assert response.status_code == 422
+
+
+def test_selected_vision_requires_credentials_at_startup_without_live_request():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    result = subprocess.run(
+        [sys.executable, "-c", "import main"],
+        cwd=Path(ocr_main.__file__).parent,
+        env={**os.environ, "OCR_ENGINE": "google-vision", "GOOGLE_APPLICATION_CREDENTIALS": "/nonexistent/duit-test-credentials.json"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode != 0
+    assert "Google Vision sidecar credentials are unavailable or invalid" in result.stderr

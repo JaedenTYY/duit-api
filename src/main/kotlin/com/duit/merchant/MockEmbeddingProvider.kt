@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component
 
 @Component("mockEmbeddingProvider")
 class MockEmbeddingProvider : EmbeddingProvider {
+    override val name = "mock"
     override suspend fun getEmbedding(text: String): List<Float> {
         // Generate a pseudo-random but deterministic 384-dimensional vector based on the string hash
         val seed = text.hashCode().toLong()

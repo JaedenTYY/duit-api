@@ -44,6 +44,7 @@ class ReceiptService(
             return mockReceiptExtraction(userId, imageBytes, contentType, imageHash)
         }
 
+        val extractedData = com.duit.provider.providerBudget(95) {
         // STEP 1: OCR
         val ocrResult = ocrService.performOcr(imageBytes, contentType)
         if (ocrResult.confidence < 0.5) {
@@ -51,7 +52,8 @@ class ReceiptService(
         }
 
         // STEP 2: AI Extraction
-        val extractedData = aiExtractionService.extract(ocrResult.text, ocrResult.confidence)
+        aiExtractionService.extract(ocrResult.text, ocrResult.confidence)
+        }
         val receiptItems = validateReceiptItems(extractedData)
 
         // STEP 3: Persist

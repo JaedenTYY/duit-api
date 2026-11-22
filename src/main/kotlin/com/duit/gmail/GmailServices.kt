@@ -6,6 +6,7 @@ import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import com.duit.transaction.TransactionService
 import kotlinx.coroutines.reactor.mono
 import org.springframework.stereotype.Service
+import com.duit.provider.operationDeadline
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.reactive.TransactionalOperator
 import reactor.core.publisher.Flux
@@ -203,6 +204,10 @@ class GmailSyncService(
                     duplicateCount = outcomes.count { it == SyncOutcome.DUPLICATE },
                     ignoredCount = outcomes.count { it == SyncOutcome.IGNORED }
                 )
+            }
+            .operationDeadline(240)
+            .onErrorMap(java.util.concurrent.TimeoutException::class.java) {
+                com.duit.provider.ProviderFailure(com.duit.provider.ProviderFailureReason.TIMEOUT)
             }
 }
 

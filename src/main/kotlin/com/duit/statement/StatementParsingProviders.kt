@@ -2,12 +2,11 @@ package com.duit.statement
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
-import org.springframework.web.reactive.function.client.WebClient
+import com.duit.provider.*
 import reactor.core.publisher.Mono
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -58,10 +57,13 @@ abstract class JsonAiStatementParsingProvider(
 ) : StatementParsingProvider {
     protected fun parsePayload(rawJson: String): List<StatementDraftRow> {
         val payload = try {
-            objectMapper.readValue<StatementAiPayload>(rawJson)
+            objectMapper.readerFor(StatementAiPayload::class.java)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readValue<StatementAiPayload>(rawJson)
         } catch (error: Exception) {
-            throw StatementValidationException("AI provider returned invalid statement JSON")
+            throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         }
+        if (payload.rows.size > 500) throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         if (payload.rows.isEmpty()) {
             throw StatementValidationException("No transaction rows were found in the statement")
         }
@@ -143,10 +145,10 @@ class QwenStatementParsingProvider(
     @Value("\${qwen.model:qwen-plus}") private val model: String
 ) : JsonAiStatementParsingProvider(objectMapper) {
     override val name = "qwen"
-    private val client = WebClient.builder().baseUrl(baseUrl.trimEnd('/')).build()
+    private val client = ProviderHttp.client(baseUrl)
 
     override fun parse(rawText: String): Mono<List<StatementDraftRow>> {
-        if (apiKey.isBlank()) return Mono.error(StatementValidationException("Qwen API key is not configured"))
+        if (apiKey.isBlank()) return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
         return client.post()
             .uri("/chat/completions")
             .header("Authorization", "Bearer $apiKey")
@@ -164,11 +166,13 @@ class QwenStatementParsingProvider(
             )
             .retrieve()
             .bodyToMono(QwenStatementResponse::class.java)
+            .providerCall()
             .map { response ->
                 response.choices.firstOrNull()?.message?.content
-                    ?: throw StatementValidationException("Qwen returned no statement content")
+                    ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
             .map(::parsePayload)
+            .onErrorMap(StatementValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
     }
 }
 
@@ -180,10 +184,10 @@ class ClaudeStatementParsingProvider(
     @Value("\${anthropic.model:claude-sonnet-4-20250514}") private val model: String
 ) : JsonAiStatementParsingProvider(objectMapper) {
     override val name = "claude"
-    private val client = WebClient.builder().baseUrl(baseUrl.trimEnd('/')).build()
+    private val client = ProviderHttp.client(baseUrl)
 
     override fun parse(rawText: String): Mono<List<StatementDraftRow>> {
-        if (apiKey.isBlank()) return Mono.error(StatementValidationException("Claude API key is not configured"))
+        if (apiKey.isBlank()) return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
         return client.post()
             .uri("/v1/messages")
             .header("x-api-key", apiKey)
@@ -200,11 +204,13 @@ class ClaudeStatementParsingProvider(
             )
             .retrieve()
             .bodyToMono(ClaudeStatementResponse::class.java)
+            .providerCall()
             .map { response ->
                 response.content.firstOrNull()?.text
-                    ?: throw StatementValidationException("Claude returned no statement content")
+                    ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
             .map(::parsePayload)
+            .onErrorMap(StatementValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
     }
 }
 
@@ -212,24 +218,31 @@ class ClaudeStatementParsingProvider(
 class StatementParsingService(
     providers: List<StatementParsingProvider>,
     @Value("\${statement.provider:mock}") private val statementProvider: String,
-    @Value("\${ai.provider:claude}") private val aiProvider: String
+    @Value("\${statement.ai-provider:qwen}") private val aiProvider: String,
+    private val providerMetrics: ProviderMetrics? = null
 ) {
-    private val providersByName = providers.associateBy { it.name }
+    private val providersByName = providerRegistry(providers) { it.name }
+
+    @jakarta.annotation.PostConstruct
+    fun validateSelection() { selectedProvider() }
+
+    private fun selectedProvider(): StatementParsingProvider {
+        val configured = statementProvider.trim().lowercase()
+        val name = if (configured == "ai") aiProvider.trim().lowercase() else configured
+        return providersByName[name] ?: throw IllegalArgumentException("Unsupported statement provider")
+    }
 
     fun isMockMode(): Boolean = statementProvider.trim().lowercase() == "mock"
 
     fun parse(rawText: String): Mono<List<StatementDraftRow>> {
-        val configured = statementProvider.trim().lowercase()
-        val providerName = when (configured) {
-            "mock" -> "mock"
-            "ai" -> aiProvider.trim().lowercase()
-            else -> return Mono.error(
-                StatementValidationException("STATEMENT_PROVIDER must be 'mock' or 'ai'")
-            )
+        if (!isMockMode() && (rawText.isBlank() || rawText.length > 120_000)) {
+            return Mono.error(StatementValidationException("Invalid statement text length"))
         }
-        val provider = providersByName[providerName]
-            ?: return Mono.error(StatementValidationException("Unsupported statement AI provider '$providerName'"))
-        return provider.parse(rawText)
+        return providerMetrics.observeMono(ProviderOperation.STATEMENT, selectedProvider().name) {
+            Mono.defer { selectedProvider().parse(rawText) }
+                .operationDeadline(35)
+                .onErrorMap(java.util.concurrent.TimeoutException::class.java) { ProviderFailure(ProviderFailureReason.TIMEOUT) }
+        }
     }
 }
 

@@ -74,7 +74,8 @@ class MerchantService(
                 try {
                     val embedding = embeddingService.getEmbedding(validated.displayName)
                     similarityRepository.updateMerchantEmbedding(merchant.id!!, embedding)
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    if (error is java.util.concurrent.CancellationException) throw error
                     // Semantic enrichment is best-effort after the protected provider decision.
                 }
             }

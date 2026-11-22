@@ -22,6 +22,7 @@ class GlobalMerchantCategorisationService(
         val embedding = try {
             embeddingService.getEmbedding(merchantName)
         } catch (e: Exception) {
+            if (e is java.util.concurrent.CancellationException) throw e
             logger.warn("Merchant semantic categorisation unavailable")
             return CategorisationResult.none(merchantName)
         }
