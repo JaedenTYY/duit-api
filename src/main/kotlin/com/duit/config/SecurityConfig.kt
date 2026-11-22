@@ -106,7 +106,8 @@ class SecurityConfig(
             }
             .addFilterBefore(authOriginValidationFilter(), SecurityWebFiltersOrder.CORS)
             .addFilterAt(jwtAuthenticationFilter(), SecurityWebFiltersOrder.AUTHENTICATION)
-            .addFilterAfter(rateLimitWebFilter(), SecurityWebFiltersOrder.AUTHENTICATION)
+            // getPrincipal() is populated by the security-context exchange bridge.
+            .addFilterAfter(rateLimitWebFilter(), SecurityWebFiltersOrder.SECURITY_CONTEXT_SERVER_WEB_EXCHANGE)
             .build()
     }
 
