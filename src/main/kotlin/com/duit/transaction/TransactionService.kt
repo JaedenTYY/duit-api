@@ -52,7 +52,7 @@ class TransactionService(
         val hasMore = allTransactions.size > limit
         val resultTransactions = if (hasMore) allTransactions.take(limit) else allTransactions
 
-        val responseList = resultTransactions.map { responseAssembler.toResponse(it) }
+        val responseList = responseAssembler.toResponses(resultTransactions)
         
         val lastItem = resultTransactions.lastOrNull()
         return TransactionPageResponse(

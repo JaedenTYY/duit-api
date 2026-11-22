@@ -5,6 +5,10 @@ import com.duit.category.CategoryRepository
 import com.duit.category.CategoryService
 import com.duit.merchant.Merchant
 import com.duit.merchant.MerchantService
+import io.mockk.every
+import io.mockk.coVerify
+import kotlinx.coroutines.flow.flowOf
+import reactor.core.publisher.Flux
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -53,6 +57,25 @@ class TransactionResponseAssemblerTest {
         assertEquals("receipt", receipt.source)
         assertEquals(manual.occurredAt, receipt.occurredAt)
         assertEquals(manual.version, receipt.version)
+    }
+
+    @Test
+    fun `batch keeps input order and missing related rows remain null`() = runBlocking {
+        val user = UUID.randomUUID()
+        val categoryId = UUID.randomUUID()
+        val merchantId = UUID.randomUUID()
+        every { categoryRepository.findAllById(setOf(categoryId)) } returns flowOf()
+        every { merchantService.findByIds(setOf(merchantId)) } returns Flux.empty()
+        val first = transaction(user, merchantId, categoryId, "manual")
+        val second = first.copy(id = UUID.randomUUID(), categoryId = null, merchantId = null)
+        val responses = assembler.toResponses(listOf(second, first, first))
+        assertEquals(listOf(second.id, first.id, first.id), responses.map { it.id })
+        assertEquals(listOf(null, null, null), responses.map { it.categoryName })
+        assertEquals(listOf(null, null, null), responses.map { it.merchantName })
+        assertEquals(categoryId, responses[1].categoryId)
+        assertEquals(merchantId, responses[1].merchantId)
+        coVerify(exactly = 0) { categoryRepository.findById(any()) }
+        coVerify(exactly = 0) { merchantService.findById(any()) }
     }
 
     private fun transaction(

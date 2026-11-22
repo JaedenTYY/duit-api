@@ -1,5 +1,7 @@
 package com.duit.merchant
 
+import kotlinx.coroutines.reactor.asFlux
+import reactor.core.publisher.Flux
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.toList
 import org.springframework.dao.DataIntegrityViolationException
@@ -21,6 +23,9 @@ class MerchantService(
 ) {
 
     fun canonicalise(name: String): String = canonicalizer.canonicalise(name)
+
+    fun findByIds(ids: Set<UUID>): Flux<Merchant> =
+        if (ids.isEmpty()) Flux.empty() else merchantRepository.findAllById(ids).asFlux()
 
     suspend fun findById(id: UUID): Merchant? = merchantRepository.findById(id)
 
