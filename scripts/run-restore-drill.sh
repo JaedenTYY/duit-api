@@ -132,11 +132,7 @@ docker run --detach \
     --env REFRESH_COOKIE_SAME_SITE=None \
     --env RATE_LIMIT_ENABLED=false \
     --env CORS_ALLOWED_ORIGINS=https://restore-drill.example.test \
-    --env OCR_PROVIDER=mock \
-    --env AI_PROVIDER=mock \
-    --env APP_MOCK_AI=true \
-    --env STATEMENT_PROVIDER=mock \
-    --env GMAIL_PROVIDER=mock \
+    --env-file "${SCRIPT_DIR}/tests/fixtures/provider-smoke.env" \
     "${RESTORE_DRILL_API_IMAGE}" >/dev/null
 
 for attempt in {1..90}; do

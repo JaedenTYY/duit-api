@@ -211,11 +211,7 @@ jobs:
             --env REFRESH_COOKIE_SAME_SITE=None \
             --env RATE_LIMIT_ENABLED=false \
             --env CORS_ALLOWED_ORIGINS=https://example.test \
-            --env OCR_PROVIDER=mock \
-            --env AI_PROVIDER=mock \
-            --env APP_MOCK_AI=true \
-            --env STATEMENT_PROVIDER=mock \
-            --env GMAIL_PROVIDER=mock \
+            --env-file scripts/tests/fixtures/provider-smoke.env \
             duit-api:supply-chain
           for attempt in {1..90}; do
             if curl --fail --silent http://127.0.0.1:18082/health >/dev/null \

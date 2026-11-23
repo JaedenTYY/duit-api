@@ -3,8 +3,33 @@ package com.duit.provider
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.springframework.mock.env.MockEnvironment
+import org.springframework.boot.convert.ApplicationConversionService
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer
+import org.springframework.context.support.GenericApplicationContext
+import org.springframework.core.env.SystemEnvironmentPropertySource
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Properties
 
 class ProviderConfigurationTest {
+    @Test
+    fun `CI provider fixture satisfies production validation without external calls`() {
+        val values = Properties().apply {
+            Files.newInputStream(Path.of("scripts/tests/fixtures/provider-smoke.env")).use { load(it) }
+        }.entries.associate { it.key.toString() to it.value }
+        GenericApplicationContext().use { context ->
+            context.environment.apply {
+                setActiveProfiles("prod")
+                conversionService = ApplicationConversionService()
+                propertySources.addFirst(SystemEnvironmentPropertySource("ci-provider-fixture", values))
+            }
+            ConfigDataApplicationContextInitializer().initialize(context)
+            ProviderConfigurationValidator(context.environment).validate()
+            assertEquals(com.duit.merchant.HuggingFaceEmbeddingProvider.MODEL,
+                context.environment.getProperty("embedding.corpus-model"))
+        }
+    }
+
     private fun mockEnvironment(profile: String) = MockEnvironment().apply {
         setActiveProfiles(profile)
         withProperty("ai.provider", "mock"); withProperty("insight.ai-provider", "mock")
