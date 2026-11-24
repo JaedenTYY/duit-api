@@ -13,11 +13,10 @@ plugins {
 val testcontainersVersion = "1.21.4"
 val jjwtVersion = "0.13.0"
 extra["testcontainers.version"] = testcontainersVersion
-// Spring Boot 3.5.16 manages 4.1.135.Final, which is affected by
-// CVE-2026-55831, CVE-2026-55833, CVE-2026-56745 and CVE-2026-59901.
-extra["netty.version"] = "4.1.136.Final"
+// Keep the Netty family aligned on the patched 4.1 line (including CVE-2026-75595).
+extra["netty.version"] = "4.1.141.Final"
 // Patch-level security updates released after the Boot 3.5.16 BOM.
-extra["jackson-bom.version"] = "2.21.5"
+extra["jackson-bom.version"] = "2.21.8"
 extra["commons-lang3.version"] = "3.20.0"
 
 group = "com.duit"
@@ -65,7 +64,7 @@ dependencies {
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
 
     // Google Cloud Vision OCR SDK. The client is blocking, so receipt code isolates it on boundedElastic.
-    implementation("com.google.cloud:google-cloud-vision:3.92.0")
+    implementation("com.google.cloud:google-cloud-vision:3.101.0")
 
     // PDF statement text extraction (isolated on boundedElastic)
     implementation("org.apache.pdfbox:pdfbox:3.0.8")
