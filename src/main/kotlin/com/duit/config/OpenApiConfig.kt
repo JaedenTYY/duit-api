@@ -49,6 +49,17 @@ class OpenApiConfig {
 
     @Bean
     fun apiContractResponses(): OpenApiCustomizer = OpenApiCustomizer { openApi ->
+        // Framework 7 renamed these reason phrases; keep the published descriptions stable.
+        val previousReasonPhrases = mapOf(
+            "Content Too Large" to "Payload Too Large",
+            "Unprocessable Content" to "Unprocessable Entity"
+        )
+        openApi.paths.values.flatMap { it.readOperations() }
+            .flatMap { it.responses.values }
+            .forEach { response ->
+                previousReasonPhrases[response.description]?.let { response.description = it }
+            }
+
         fun operation(path: String, method: String) =
             openApi.paths[path]?.readOperationsMap()?.entries
                 ?.firstOrNull { it.key.name.equals(method, ignoreCase = true) }

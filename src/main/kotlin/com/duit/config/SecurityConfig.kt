@@ -121,7 +121,7 @@ class SecurityConfig(
     private fun jwtAuthenticationFilter(): AuthenticationWebFilter {
         val authManager = ReactiveAuthenticationManager { auth ->
             val authenticated = UsernamePasswordAuthenticationToken(
-                auth.principal,
+                requireNotNull(auth.principal),
                 auth.credentials,
                 listOf(SimpleGrantedAuthority("ROLE_USER"))
             )

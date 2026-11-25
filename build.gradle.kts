@@ -1,22 +1,20 @@
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.cyclonedx.model.Component
 import org.gradle.api.artifacts.dsl.LockMode
 
 plugins {
-    id("org.springframework.boot") version "3.5.16"
+    id("org.springframework.boot") version "4.0.10"
     id("io.spring.dependency-management") version "1.1.7"
     id("org.cyclonedx.bom") version "3.3.0"
-    kotlin("jvm") version "1.9.25"
-    kotlin("plugin.spring") version "1.9.25"
+    kotlin("jvm") version "2.2.21"
+    kotlin("plugin.spring") version "2.2.21"
 }
 
 val testcontainersVersion = "1.21.4"
 val jjwtVersion = "0.13.0"
 extra["testcontainers.version"] = testcontainersVersion
-// Keep the Netty family aligned on the patched 4.1 line (including CVE-2026-75595).
-extra["netty.version"] = "4.1.141.Final"
-// Patch-level security updates released after the Boot 3.5.16 BOM.
-extra["jackson-bom.version"] = "2.21.8"
+// Boot 4.0.10 still manages 3.19.0; retain the patched Commons Lang release.
 extra["commons-lang3.version"] = "3.20.0"
 
 group = "com.duit"
@@ -36,15 +34,21 @@ dependencyLocking {
 }
 
 dependencies {
+    constraints {
+        implementation("com.ongres.scram:scram-client:3.3") {
+            because("CVE-2026-53712; remove when R2DBC PostgreSQL manages SCRAM 3.3 or later")
+        }
+    }
+
     // Web
     implementation("org.springframework.boot:spring-boot-starter-webflux")
+    implementation("org.springframework.boot:spring-boot-starter-webclient")
 
     // Database — R2DBC (reactive) + Flyway (uses JDBC for migrations only)
     implementation("org.springframework.boot:spring-boot-starter-data-r2dbc")
-    // Boot 3.5.16 manages 42.7.11; 42.7.12 fixes CVE-2026-54291.
-    implementation("org.postgresql:postgresql:42.7.12")
+    implementation("org.postgresql:postgresql")
     implementation("org.postgresql:r2dbc-postgresql")
-    implementation("org.flywaydb:flyway-core")
+    implementation("org.springframework.boot:spring-boot-starter-flyway")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     implementation("org.springframework:spring-jdbc")
 
@@ -61,6 +65,8 @@ dependencies {
     implementation("io.projectreactor.kotlin:reactor-kotlin-extensions")
 
     // JSON
+    // shortcut: retain Jackson 2 money/provider contracts, migrate before leaving Boot 4.0.
+    implementation("org.springframework.boot:spring-boot-jackson2")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
 
     // Google Cloud Vision OCR SDK. The client is blocking, so receipt code isolates it on boundedElastic.
@@ -79,17 +85,18 @@ dependencies {
     implementation("io.micrometer:micrometer-registry-prometheus")
 
     // Swagger OpenAPI
-    implementation("org.springdoc:springdoc-openapi-starter-webflux-ui:2.8.16")
+    // 3.0.3 changes nullable schemas; retain the existing public API contract.
+    implementation("org.springdoc:springdoc-openapi-starter-webflux-ui:3.0.2")
 
     // Fix macOS Netty DNS warning; the version is supplied by Spring Boot's BOM.
     runtimeOnly("io.netty:netty-resolver-dns-native-macos::osx-aarch_64")
 
     // Test
-    testImplementation("org.springframework.boot:spring-boot-starter-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-webflux-test")
     testImplementation("io.projectreactor:reactor-test")
-    testImplementation("org.springframework.security:spring-security-test")
+    testImplementation("org.springframework.boot:spring-boot-starter-security-test")
     testImplementation("io.mockk:mockk:1.14.11")
-    testImplementation("com.ninja-squad:springmockk:4.0.2")
+    testImplementation("com.ninja-squad:springmockk:5.0.1")
     testImplementation("org.apache.commons:commons-compress:1.28.0")
     // 1.21.4 negotiates with current Docker Engine versions used locally and by CI.
     testImplementation("org.testcontainers:postgresql:$testcontainersVersion")
@@ -97,9 +104,9 @@ dependencies {
 }
 
 tasks.withType<KotlinCompile> {
-    kotlinOptions {
-        freeCompilerArgs += "-Xjsr305=strict"
-        jvmTarget = "21"
+    compilerOptions {
+        freeCompilerArgs.add("-Xjsr305=strict")
+        jvmTarget.set(JvmTarget.JVM_21)
     }
 }
 
@@ -188,4 +195,6 @@ tasks.cyclonedxDirectBom {
 
 tasks.cyclonedxBom {
     projectType.set(Component.Type.APPLICATION)
+    jsonOutput.set(layout.buildDirectory.file("reports/cyclonedx/bom.json"))
+    xmlOutput.set(layout.buildDirectory.file("reports/cyclonedx/bom.xml"))
 }

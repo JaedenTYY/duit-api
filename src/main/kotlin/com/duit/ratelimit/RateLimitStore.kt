@@ -153,7 +153,7 @@ class RedisRateLimitStore(
             require(it.size == expected) { "Unexpected Redis limiter response" }
         }
 
-    private fun <T> timed(operation: String, supplier: () -> Mono<T>): Mono<T> =
+    private fun <T : Any> timed(operation: String, supplier: () -> Mono<T>): Mono<T> =
         Mono.defer {
             val started = System.nanoTime()
             supplier()

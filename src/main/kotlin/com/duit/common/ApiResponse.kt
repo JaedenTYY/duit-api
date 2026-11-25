@@ -152,7 +152,7 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         status: HttpStatusCode,
         exchange: ServerWebExchange
     ): Mono<ResponseEntity<Any>> {
-        val fields = ex.allValidationResults
+        val fields = ex.parameterValidationResults
             .associate { result ->
                 val parameter = result.methodParameter.parameterName ?: "parameter"
                 val message = result.resolvableErrors.firstOrNull()?.defaultMessage

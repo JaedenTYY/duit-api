@@ -6,7 +6,7 @@ import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient
+import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.MediaType
 import org.springframework.test.context.ActiveProfiles
@@ -52,6 +52,10 @@ class OpenApiContractIntegrationTest {
         assertThat(paths.has("/api/demo/seed")).isFalse()
         assertThat(paths.fieldNames().asSequence().toList())
             .noneMatch { it.contains("/test-support/") }
+        assertThat(operation("/api/ping", "get").at("/responses/413/description").asText())
+            .isEqualTo("Payload Too Large")
+        assertThat(operation("/api/ping", "get").at("/responses/422/description").asText())
+            .isEqualTo("Unprocessable Entity")
     }
 
     @Test
