@@ -5,7 +5,7 @@ import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 import org.springframework.stereotype.Service
 import org.springframework.util.LinkedMultiValueMap
 import org.springframework.web.reactive.function.BodyInserters
-import org.springframework.web.reactive.function.client.WebClient
+import com.duit.provider.*
 import org.springframework.web.util.UriComponentsBuilder
 import reactor.core.publisher.Mono
 import java.nio.ByteBuffer
@@ -99,9 +99,12 @@ class GmailOAuthStateService(
 class GoogleGmailOAuthClient(
     @Value("\${gmail.client-id:}") private val clientId: String,
     @Value("\${gmail.client-secret:}") private val clientSecret: String,
-    @Value("\${gmail.redirect-uri}") private val redirectUri: String
+    @Value("\${gmail.redirect-uri}") private val redirectUri: String,
+    @Value("\${gmail.oauth-base-url:https://oauth2.googleapis.com}") private val oauthBaseUrl: String = "https://oauth2.googleapis.com",
+    @Value("\${gmail.api-base-url:https://gmail.googleapis.com}") private val apiBaseUrl: String = "https://gmail.googleapis.com"
 ) {
-    private val webClient = WebClient.builder().build()
+    private val webClient = ProviderHttp.client(retry = false, seconds = 15)
+    private val revocationClient = ProviderHttp.client(retry = false, seconds = 5, rawErrors = true)
 
     fun authorizationUrl(state: String): String {
         requireConfigured()
@@ -130,11 +133,20 @@ class GoogleGmailOAuthClient(
             add("redirect_uri", redirectUri)
         }
         return webClient.post()
-            .uri("https://oauth2.googleapis.com/token")
+            .uri("${oauthBaseUrl.trimEnd('/')}/token")
             .body(BodyInserters.fromFormData(form))
             .retrieve()
             .bodyToMono(GoogleTokenResponse::class.java)
-            .onErrorMap { GmailConnectionException("Google token exchange failed", it) }
+            .providerCall(15)
+            .map { token ->
+                if (token.accessToken.isBlank()) throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
+                token
+            }
+            .onErrorMap { error ->
+                if (error is ProviderFailure && (error.reason == ProviderFailureReason.REAUTH_REQUIRED || error.status == 400)) {
+                    GmailConnectionException("Reconnect Gmail to restore access")
+                } else providerError(error)
+            }
     }
 
     fun refreshAccessToken(refreshToken: String): Mono<String> {
@@ -146,27 +158,41 @@ class GoogleGmailOAuthClient(
             add("grant_type", "refresh_token")
         }
         return webClient.post()
-            .uri("https://oauth2.googleapis.com/token")
+            .uri("${oauthBaseUrl.trimEnd('/')}/token")
             .body(BodyInserters.fromFormData(form))
             .retrieve()
             .bodyToMono(GoogleTokenResponse::class.java)
-            .map { it.accessToken }
-            .onErrorMap { GmailConnectionException("Google access token refresh failed", it) }
+            .providerCall(15)
+            .map { token ->
+                if (token.accessToken.isBlank()) throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
+                token
+            }
+            .map { it.accessToken.takeIf(String::isNotBlank) ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+            .onErrorMap { error ->
+                if (error is ProviderFailure && (error.reason == ProviderFailureReason.REAUTH_REQUIRED || error.status == 400)) {
+                    GmailConnectionException("Reconnect Gmail to restore access")
+                } else providerError(error)
+            }
     }
 
     fun providerEmail(accessToken: String): Mono<String> =
         webClient.get()
-            .uri("https://gmail.googleapis.com/gmail/v1/users/me/profile")
+            .uri("${apiBaseUrl.trimEnd('/')}/gmail/v1/users/me/profile")
             .headers { it.setBearerAuth(accessToken) }
             .retrieve()
             .bodyToMono(GmailProfileResponse::class.java)
-            .map { it.emailAddress }
-            .onErrorMap { GmailConnectionException("Unable to read Gmail profile", it) }
+            .providerCall(15)
+            .map { it.emailAddress.takeIf { email -> email.isNotBlank() && email.length <= 320 } ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+            .onErrorMap { error ->
+                if (error is ProviderFailure && (error.reason == ProviderFailureReason.REAUTH_REQUIRED || error.status == 400)) {
+                    GmailConnectionException("Reconnect Gmail to restore access")
+                } else providerError(error)
+            }
 
     fun revoke(refreshToken: String): Mono<Void> {
         val form = LinkedMultiValueMap<String, String>().apply { add("token", refreshToken) }
-        return webClient.post()
-            .uri("https://oauth2.googleapis.com/revoke")
+        return revocationClient.post()
+            .uri("${oauthBaseUrl.trimEnd('/')}/revoke")
             .body(BodyInserters.fromFormData(form))
             .exchangeToMono { response ->
                 if (response.statusCode().is2xxSuccessful) {

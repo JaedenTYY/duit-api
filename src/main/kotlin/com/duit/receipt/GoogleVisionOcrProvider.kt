@@ -1,13 +1,11 @@
 package com.duit.receipt
 
+import com.duit.provider.*
 import com.google.api.gax.core.FixedCredentialsProvider
 import com.google.auth.oauth2.GoogleCredentials
-import com.google.cloud.vision.v1.AnnotateImageRequest
-import com.google.cloud.vision.v1.Feature
-import com.google.cloud.vision.v1.Image
-import com.google.cloud.vision.v1.ImageAnnotatorClient
-import com.google.cloud.vision.v1.ImageAnnotatorSettings
+import com.google.cloud.vision.v1.*
 import com.google.protobuf.ByteString
+import jakarta.annotation.PostConstruct
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.reactor.awaitSingle
 import org.springframework.beans.factory.annotation.Value
@@ -16,135 +14,148 @@ import reactor.core.publisher.Mono
 import reactor.core.scheduler.Schedulers
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeUnit
 
 @Component
-class GoogleVisionOcrProvider(
-    private val textDetector: GoogleVisionTextDetector
-) : OcrProvider {
+class GoogleVisionOcrProvider(private val textDetector: GoogleVisionTextDetector) : OcrProvider {
     override val name = "google-vision"
 
     override suspend fun performOcr(imageBytes: ByteArray, contentType: String): OcrResult {
-        val detection = Mono.fromCallable { textDetector.detectText(imageBytes) }
+        val deadline = currentProviderDeadlineNanos()
+        val detection = Mono.fromCallable { textDetector.detectText(imageBytes, deadline) }
             .subscribeOn(Schedulers.boundedElastic())
-            .onErrorMap { error ->
-                if (error is ReceiptProcessingException) {
-                    error
-                } else {
-                    ReceiptProcessingException("Google Vision OCR request failed")
-                }
-            }
+            .onErrorMap(::providerError)
             .awaitSingle()
-
         val text = detection.text.trim()
-        if (text.isBlank()) {
-            throw ReceiptProcessingException("Google Vision could not extract text from image")
+        if (text.isBlank()) throw ReceiptProcessingException("Google Vision could not extract text from image")
+        val confidence = detection.confidence
+        if (confidence != null && (!confidence.isFinite() || confidence !in 0.0..1.0)) {
+            throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         }
-
-        return OcrResult(
-            text = text,
-            confidence = detection.confidence.coerceIn(0.0, 1.0),
-            provider = name
-        )
+        // 0 is a conservative review signal for unknown confidence, not a measured probability.
+        return OcrResult(text, confidence ?: 0.0, name)
     }
 }
 
 interface GoogleVisionTextDetector {
     fun detectText(imageBytes: ByteArray): GoogleVisionDetection
+    fun detectText(imageBytes: ByteArray, deadlineNanos: Long?): GoogleVisionDetection = detectText(imageBytes)
 }
 
-data class GoogleVisionDetection(
-    val text: String,
-    val confidence: Double
-)
+data class GoogleVisionDetection(val text: String, val confidence: Double?)
 
 @Component
 class GoogleVisionSdkTextDetector(
-    @Value("\${GOOGLE_APPLICATION_CREDENTIALS:}") private val credentialsPath: String
+    @Value("\${GOOGLE_APPLICATION_CREDENTIALS:}") private val credentialsPath: String,
+    @Value("\${ocr.vision.deadline-seconds:25}") private val deadlineSeconds: Long = 25,
+    @Value("\${ocr.provider:google-vision}") private val selectedProvider: String = "google-vision"
 ) : GoogleVisionTextDetector {
-    private var client: ImageAnnotatorClient? = null
+    @Volatile private var client: ImageAnnotatorClient? = null
+    @Volatile private var closed = false
 
-    override fun detectText(imageBytes: ByteArray): GoogleVisionDetection {
-        val image = Image.newBuilder()
-            .setContent(ByteString.copyFrom(imageBytes))
-            .build()
-        val feature = Feature.newBuilder()
-            .setType(Feature.Type.TEXT_DETECTION)
-            .build()
+    @PostConstruct
+    fun initialize() {
+        require(deadlineSeconds in 1..30) { "Vision deadline must be between 1 and 30 seconds" }
+        if (selectedProvider.trim().lowercase() == "google-vision") client()
+    }
+
+    override fun detectText(imageBytes: ByteArray): GoogleVisionDetection = detectText(imageBytes, null)
+
+    override fun detectText(imageBytes: ByteArray, deadlineNanos: Long?): GoogleVisionDetection {
         val request = AnnotateImageRequest.newBuilder()
-            .addFeatures(feature)
-            .setImage(image)
+            .addFeatures(Feature.newBuilder().setType(Feature.Type.TEXT_DETECTION))
+            .setImage(Image.newBuilder().setContent(ByteString.copyFrom(imageBytes)))
             .build()
-
-        val response = client().batchAnnotateImages(listOf(request)).responsesList.firstOrNull()
-            ?: throw ReceiptProcessingException("Google Vision returned no OCR response")
-
-        if (response.hasError()) {
-            throw ReceiptProcessingException(googleVisionErrorMessage(response.error.message))
+        val annotator = client()
+        val deadline = minOf(deadlineNanos ?: Long.MAX_VALUE,
+            System.nanoTime() + TimeUnit.SECONDS.toNanos(deadlineSeconds))
+        val remaining = deadline - System.nanoTime()
+        if (remaining <= 0) throw java.util.concurrent.TimeoutException()
+        val rpcDeadline = io.grpc.Deadline.after(remaining, TimeUnit.NANOSECONDS)
+        val context = com.google.api.gax.grpc.GrpcCallContext.createDefault()
+            .withTimeoutDuration(Duration.ofNanos(remaining))
+            .withCallOptions(io.grpc.CallOptions.DEFAULT.withDeadline(rpcDeadline))
+        val future = annotator.batchAnnotateImagesCallable().futureCall(
+            BatchAnnotateImagesRequest.newBuilder().addRequests(request).build(), context
+        )
+        val response = try {
+            future.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS).responsesList.firstOrNull()
+                ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
+        } catch (error: java.util.concurrent.ExecutionException) {
+            when (val cause = error.cause) {
+                is com.google.api.gax.rpc.DeadlineExceededException -> throw java.util.concurrent.TimeoutException()
+                is CancellationException -> throw cause
+                else -> throw ProviderFailure()
+            }
+        } catch (error: InterruptedException) {
+            future.cancel(true)
+            Thread.currentThread().interrupt()
+            throw CancellationException("OCR cancelled")
+        } finally {
+            if (!future.isDone) future.cancel(true)
         }
-
+        if (response.hasError()) throw ProviderFailure()
         val text = when {
             response.hasFullTextAnnotation() -> response.fullTextAnnotation.text
             response.textAnnotationsList.isNotEmpty() -> response.textAnnotationsList.first().description
             else -> ""
         }
-
-        return GoogleVisionDetection(
-            text = text,
-            confidence = extractConfidence(response)
-        )
+        return GoogleVisionDetection(text, extractConfidence(response))
     }
 
     @PreDestroy
+    @Synchronized
     fun close() {
+        closed = true
         client?.close()
+        client = null
     }
 
+    @Synchronized
     private fun client(): ImageAnnotatorClient {
-        client?.let { return it }
-        return synchronized(this) {
-            client ?: createClient().also { client = it }
-        }
+        check(!closed) { "Vision client is closed" }
+        return client ?: createClient().also { client = it }
     }
 
     private fun createClient(): ImageAnnotatorClient {
-        if (credentialsPath.isBlank()) {
-            return ImageAnnotatorClient.create()
-        }
-
-        val path = Path.of(credentialsPath).toAbsolutePath()
-        if (!Files.isRegularFile(path)) {
-            throw ReceiptProcessingException("Google Vision credentials file is unavailable")
-        }
-
-        Files.newInputStream(path).use { input ->
-            val settings = ImageAnnotatorSettings.newBuilder()
-                .setCredentialsProvider(FixedCredentialsProvider.create(GoogleCredentials.fromStream(input)))
-                .build()
-            return ImageAnnotatorClient.create(settings)
-        }
+        require(credentialsPath.isNotBlank()) { "Selected Vision provider requires GOOGLE_APPLICATION_CREDENTIALS" }
+        val path = Path.of(credentialsPath)
+        require(Files.isRegularFile(path) && Files.isReadable(path)) { "Vision credentials file is unavailable" }
+        val credentials = try {
+            Files.newInputStream(path).use { GoogleCredentials.fromStream(it) }
+        } catch (_: Exception) { throw IllegalArgumentException("Vision credentials file is invalid") }
+        val settings = ImageAnnotatorSettings.newBuilder()
+            .setCredentialsProvider(FixedCredentialsProvider.create(credentials))
+        configureDeadline(settings, deadlineSeconds)
+        return ImageAnnotatorClient.create(settings.build())
     }
 
-    private fun extractConfidence(response: com.google.cloud.vision.v1.AnnotateImageResponse): Double {
-        if (!response.hasFullTextAnnotation()) {
-            return 1.0
+    companion object {
+        internal fun configureDeadline(settings: ImageAnnotatorSettings.Builder, seconds: Long) {
+            val deadline = Duration.ofSeconds(seconds)
+            val call = settings.batchAnnotateImagesSettings()
+            // Disable implicit GAX retries; the RPC and total call both have a real deadline.
+            call.setRetryableCodes(emptySet())
+            call.setRetrySettings(call.retrySettings.toBuilder()
+                .setInitialRpcTimeoutDuration(deadline)
+                .setMaxRpcTimeoutDuration(deadline)
+                .setRpcTimeoutMultiplier(1.0)
+                .setTotalTimeoutDuration(deadline).build())
         }
 
-        val confidences = response.fullTextAnnotation.pagesList.flatMap { page ->
-            page.blocksList.map { it.confidence }.ifEmpty { listOf(page.confidence) }
-        }.filter { it > 0f }
-
-        if (confidences.isEmpty()) {
-            return 1.0
+        internal fun extractConfidence(response: AnnotateImageResponse): Double? {
+            if (!response.hasFullTextAnnotation()) return null
+            val values = response.fullTextAnnotation.pagesList.flatMap { page ->
+                page.blocksList.map { it.confidence }.ifEmpty { listOf(page.confidence) }
+            }
+            if (values.any { !it.isFinite() || it !in 0f..1f }) {
+                throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
+            }
+            // Proto3 does not expose presence for this scalar. Zero may mean unspecified.
+            if (values.isEmpty() || values.any { it == 0f }) return null
+            return values.average()
         }
-
-        return confidences.average().coerceIn(0.0, 1.0)
-    }
-
-    private fun googleVisionErrorMessage(message: String): String {
-        if (message.contains("Bad image data", ignoreCase = true)) {
-            return "Google Vision could not read this image. Retake the receipt photo or export it as JPEG, PNG, or WebP."
-        }
-
-        return "Google Vision OCR request failed"
     }
 }

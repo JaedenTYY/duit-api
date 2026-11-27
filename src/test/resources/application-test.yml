@@ -14,6 +14,18 @@ jwt:
   access-token-type: access
   allowed-clock-skew-seconds: 0
 
+ocr:
+  provider: mock
+
+ai:
+  provider: mock
+
+insight:
+  ai-provider: mock
+
+embedding:
+  provider: mock
+
 app:
   auth-session:
     key-secret: test-refresh-session-key-that-is-at-least-thirty-two-bytes

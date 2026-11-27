@@ -28,7 +28,8 @@ be enforced here.
 - Flyway migrations for schema management
 - PostgreSQL with TimescaleDB and pgvector extensions
 - Reactive Redis for cache/pub-sub integration
-- Google Cloud Vision, Gemini, Claude, and Qwen provider integrations
+- Google Cloud Vision, Gemini, Claude, Qwen, and Hugging Face provider integrations
+- [Provider correctness, configuration, deadlines, and activation requirements](docs/PROVIDER_CORRECTNESS.md)
 - Springdoc OpenAPI for API documentation and frontend code generation
 - JUnit 5, Reactor Test, MockK, and Testcontainers for tests
 

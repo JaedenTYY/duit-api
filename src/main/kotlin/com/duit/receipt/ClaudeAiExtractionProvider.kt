@@ -3,12 +3,12 @@ package com.duit.receipt
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
-import org.springframework.web.reactive.function.client.WebClient
-import org.springframework.web.reactive.function.client.awaitBody
+import com.duit.provider.*
+import java.util.concurrent.CancellationException
+import kotlinx.coroutines.reactor.awaitSingle
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -21,22 +21,28 @@ class ClaudeAiExtractionProvider(
 ) : AiExtractionProvider {
     override val name = "claude"
 
-    private val client by lazy { WebClient.builder().baseUrl(baseUrl.trimEnd('/')).build() }
+    private val client by lazy { ProviderHttp.client(baseUrl) }
 
     override suspend fun extract(ocrText: String, ocrConfidence: Double): ExtractedReceiptData {
         if (apiKey.isBlank()) {
-            throw ReceiptProcessingException("Claude AI provider is selected but CLAUDE_API_KEY is not configured")
+            throw ProviderFailure(ProviderFailureReason.CONFIGURATION)
         }
 
         val firstResponseText = requestClaude(buildMessagesRequest(ocrText, ocrConfidence))
         return try {
             parseExtraction(firstResponseText)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            if (error !is com.fasterxml.jackson.core.JsonProcessingException) {
+                throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
+            }
+            if (firstResponseText.length > 64_000) throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             val retryResponseText = requestClaude(buildJsonRepairRequest(ocrText, ocrConfidence, firstResponseText, null))
             try {
                 parseExtraction(retryResponseText)
-            } catch (_: Exception) {
-                throw ReceiptProcessingException("Claude extraction response was invalid after retry")
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
         }
     }
@@ -50,12 +56,12 @@ class ClaudeAiExtractionProvider(
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(request)
                 .retrieve()
-                .awaitBody<AnthropicResponse>()
-        } catch (_: Exception) {
-            throw ReceiptProcessingException("Claude API request failed")
+                .bodyToMono(AnthropicResponse::class.java).providerCall().awaitSingle()
+        } catch (error: Exception) {
+            throw providerError(error)
         }
         return response.content.firstOrNull()?.text
-            ?: throw ReceiptProcessingException("Claude response did not contain extraction text")
+            ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
     }
 
     fun buildMessagesRequest(ocrText: String, ocrConfidence: Double) = mapOf(
@@ -107,7 +113,9 @@ class ClaudeAiExtractionProvider(
     )
 
     fun parseExtraction(responseText: String): ExtractedReceiptData {
-        val payload = objectMapper.readValue<ClaudeReceiptPayload>(stripMarkdownFences(responseText))
+        val payload = objectMapper.readerFor(ClaudeReceiptPayload::class.java)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readValue<ClaudeReceiptPayload>(stripMarkdownFences(responseText))
         val fieldsNeedingReview = payload.fieldsNeedingReview.toMutableSet()
 
         if (payload.merchantName.isNullOrBlank()) fieldsNeedingReview += "merchant_name"
@@ -120,6 +128,7 @@ class ClaudeAiExtractionProvider(
                 else -> item.quantity
             }
             val linePrice = item.price ?: BigDecimal.ZERO.also { fieldsNeedingReview += "items" }
+            com.duit.financial.FinancialDecimalPolicy.validateNonNegativeAmount(linePrice, "item.price")
             val unitPrice = linePrice.divide(BigDecimal(quantity), 4, RoundingMode.HALF_UP)
             LineItem(
                 name = item.name?.trim().takeUnless { it.isNullOrBlank() } ?: "Unclear item",
@@ -164,9 +173,7 @@ class ClaudeAiExtractionProvider(
             .removeSuffix("```")
             .trim()
 
-        val start = withoutFences.indexOf('{')
-        val end = withoutFences.lastIndexOf('}')
-        return if (start >= 0 && end >= start) withoutFences.substring(start, end + 1) else withoutFences
+        return withoutFences
     }
 
     private fun confidenceRank(confidence: String) = when (confidence) {

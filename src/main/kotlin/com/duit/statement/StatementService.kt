@@ -7,6 +7,7 @@ import com.duit.transaction.TransactionService
 import kotlinx.coroutines.reactor.mono
 import org.springframework.dao.DuplicateKeyException
 import org.springframework.stereotype.Service
+import com.duit.provider.operationDeadline
 import org.springframework.transaction.annotation.Transactional
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
@@ -70,6 +71,10 @@ class StatementService(
                                 )
                                 else -> categorise(userId, drafts)
                             }
+                        }
+                        .operationDeadline(240)
+                        .onErrorMap(java.util.concurrent.TimeoutException::class.java) {
+                            com.duit.provider.ProviderFailure(com.duit.provider.ProviderFailureReason.TIMEOUT)
                         }
                         .flatMap { rows ->
                             deletionGuard.ensureActive(userId).then(

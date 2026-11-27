@@ -3,41 +3,40 @@ package com.duit.insight
 import com.duit.financial.FinancialDecimalPolicy
 import com.duit.financial.FinancialTrend
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import com.duit.provider.*
 import reactor.core.publisher.Mono
 
 @Service
 class InsightNarrativeService(
     private val aiService: WeeklyInsightAiService,
     private val promptBuilder: WeeklyInsightPromptBuilder,
-    private val objectMapper: ObjectMapper
+    private val objectMapper: ObjectMapper,
+    private val providerMetrics: ProviderMetrics? = null
 ) {
     private val logger = LoggerFactory.getLogger(InsightNarrativeService::class.java)
 
     fun generate(snapshot: WeeklySpendingSnapshot): Mono<InsightNarrative> {
-        val provider = try {
-            aiService.selectedProvider()
-        } catch (error: Exception) {
-            return Mono.just(fallback(snapshot))
-        }
+        val provider = aiService.selectedProvider()
 
-        return provider.generate(promptBuilder.build(snapshot))
-            .map(::parseAndValidate)
+        return providerMetrics.observeMono(ProviderOperation.INSIGHT, provider.name) {
+            Mono.defer { provider.generate(promptBuilder.build(snapshot)) }
+                .operationDeadline(35)
+                .map(::parseAndValidate)
+        }
             .onErrorResume { error ->
-                logger.warn(
-                    "Weekly insight AI provider {} failed validation or generation; using rule-based fallback: {}",
-                    provider.name,
-                    error.message
-                )
+                if (error is java.util.concurrent.CancellationException) return@onErrorResume Mono.error(error)
+                logger.warn("Weekly insight generation unavailable; using rule-based fallback")
                 Mono.just(fallback(snapshot))
             }
     }
 
     fun parseAndValidate(rawJson: String): InsightNarrative {
         val payload = try {
-            objectMapper.readValue<AiNarrativePayload>(rawJson)
+            objectMapper.readerFor(AiNarrativePayload::class.java)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readValue<AiNarrativePayload>(rawJson)
         } catch (error: Exception) {
             throw InsightGenerationException("Insight AI returned invalid JSON", error)
         }

@@ -1,6 +1,7 @@
 package com.duit.ratelimit
 
 import kotlinx.coroutines.reactor.awaitSingle
+import com.duit.provider.boundProviderOperation
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.web.server.ServerWebExchange
@@ -64,7 +65,7 @@ class RateLimitCoordinator(
         subject: RateLimitSubject,
         operation: () -> Mono<T>
     ): Mono<T> {
-        if (!properties.enabled) return Mono.defer(operation)
+        if (!properties.enabled) return boundProviderOperation(policyName, Mono.defer(operation))
         properties.validateSubject(policyName, subject)
         val policy = properties.policy(policyName)
         val key = identityHasher.redisIdentity(policyName, subject)
@@ -108,7 +109,7 @@ class RateLimitCoordinator(
         permit: ConsumedRateLimitPermit,
         operation: () -> Mono<T>
     ): Mono<T> {
-        if (!properties.enabled) return Mono.defer(operation)
+        if (!properties.enabled) return boundProviderOperation(permit.policyName, Mono.defer(operation))
         properties.validateSubject(permit.policyName, permit.subject)
         val policy = properties.policy(permit.policyName)
         val key = identityHasher.redisIdentity(permit.policyName, permit.subject)
@@ -167,7 +168,7 @@ class RateLimitCoordinator(
             .flatMap { protected ->
                 Mono.usingWhen(
                     Mono.just(protected),
-                    { Mono.defer(operation) },
+                    { boundProviderOperation(policyName, Mono.defer(operation)) },
                     ::completeProtectedOperation,
                     { operationState, _ -> completeProtectedOperation(operationState) },
                     ::completeProtectedOperation

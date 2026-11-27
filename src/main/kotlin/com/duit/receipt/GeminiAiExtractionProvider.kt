@@ -4,13 +4,12 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
-import org.springframework.web.reactive.function.client.WebClient
+import com.duit.provider.*
+import java.util.concurrent.CancellationException
 import kotlinx.coroutines.reactor.awaitSingle
-import java.time.Duration
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -26,24 +25,30 @@ class GeminiAiExtractionProvider(
 ) : AiExtractionProvider {
     override val name = "gemini"
 
-    private val client by lazy { WebClient.builder().baseUrl(baseUrl.trimEnd('/')).build() }
+    private val client by lazy { ProviderHttp.client(baseUrl, seconds = requestTimeoutSeconds) }
     private val moneyTolerance = BigDecimal("0.05")
 
     override suspend fun extract(ocrText: String, ocrConfidence: Double): ExtractedReceiptData {
         if (apiKey.isBlank()) {
-            throw ReceiptProcessingException("Gemini AI provider is selected but GEMINI_API_KEY is not configured")
+            throw ProviderFailure(ProviderFailureReason.CONFIGURATION)
         }
         validateOcrText(ocrText)
 
         val firstResponseText = requestGemini(buildGenerateContentRequest(ocrText, ocrConfidence))
         return try {
             parseExtraction(firstResponseText, ocrConfidence)
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            if (error !is com.fasterxml.jackson.core.JsonProcessingException) {
+                throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
+            }
+            if (firstResponseText.length > 64_000) throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             val retryResponseText = requestGemini(buildJsonRepairRequest(ocrText, ocrConfidence, firstResponseText, null))
             try {
                 parseExtraction(retryResponseText, ocrConfidence)
-            } catch (_: Exception) {
-                throw ReceiptProcessingException("Gemini extraction response was invalid after retry")
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
         }
     }
@@ -54,17 +59,17 @@ class GeminiAiExtractionProvider(
                 .uri { builder ->
                     builder
                         .path("/v1beta/models/{model}:generateContent")
-                        .queryParam("key", apiKey)
                         .build(model)
                 }
+                .header("x-goog-api-key", apiKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(request)
                 .retrieve()
                 .bodyToMono(GeminiGenerateContentResponse::class.java)
-                .timeout(Duration.ofSeconds(requestTimeoutSeconds.coerceAtLeast(1)))
+                .providerCall(requestTimeoutSeconds)
                 .awaitSingle()
-        } catch (e: Exception) {
-            throw ReceiptProcessingException("Gemini API request failed")
+        } catch (error: Exception) {
+            throw providerError(error)
         }
 
         return response.candidates
@@ -72,7 +77,7 @@ class GeminiAiExtractionProvider(
             ?.content
             ?.parts
             ?.firstNotNullOfOrNull { it.text?.takeIf(String::isNotBlank) }
-            ?: throw ReceiptProcessingException("Gemini response did not contain extraction text")
+            ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
     }
 
     fun buildGenerateContentRequest(ocrText: String, ocrConfidence: Double) = GeminiGenerateContentRequest(
@@ -140,7 +145,9 @@ class GeminiAiExtractionProvider(
     )
 
     fun parseExtraction(responseText: String, ocrConfidence: Double = 1.0): ExtractedReceiptData {
-        val payload = objectMapper.readValue<GeminiReceiptPayload>(stripMarkdownFences(responseText))
+        val payload = objectMapper.readerFor(GeminiReceiptPayload::class.java)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readValue<GeminiReceiptPayload>(stripMarkdownFences(responseText))
         val fieldsNeedingReview = payload.fieldsNeedingReview.toMutableSet()
 
         if (payload.merchantName.isNullOrBlank()) fieldsNeedingReview += "merchant_name"
@@ -161,6 +168,8 @@ class GeminiAiExtractionProvider(
                 )
                 else -> item.price
             }
+            com.duit.financial.FinancialDecimalPolicy.validateQuantity(quantity)
+            com.duit.financial.FinancialDecimalPolicy.validateNonNegativeAmount(linePrice, "item.price")
             val itemName = item.name?.trim().takeUnless { it.isNullOrBlank() }
                 ?: "Unclear item".also { fieldsNeedingReview += "items" }
 
@@ -274,9 +283,7 @@ class GeminiAiExtractionProvider(
             .removeSuffix("```")
             .trim()
 
-        val start = withoutFences.indexOf('{')
-        val end = withoutFences.lastIndexOf('}')
-        return if (start >= 0 && end >= start) withoutFences.substring(start, end + 1) else withoutFences
+        return withoutFences
     }
 
     private fun validateOcrText(ocrText: String) {
