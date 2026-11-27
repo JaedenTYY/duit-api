@@ -2,6 +2,7 @@ package com.duit.provider
 
 import com.duit.common.GlobalExceptionHandler
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.springframework.test.web.reactive.server.WebTestClient
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RestController
@@ -18,7 +19,7 @@ class ProviderErrorTranslationTest {
                 .expectBody().jsonPath("$.error.code").isEqualTo("ERR_SERVICE_UNAVAILABLE_503")
                 .jsonPath("$.error.message").isEqualTo("External service temporarily unavailable. Please try again later.")
         }
-        client.get().uri("/input").exchange().expectStatus().isEqualTo(422)
+        client.get().uri("/input").exchange().expectStatus().value { assertEquals(422, it) }
             .expectBody().jsonPath("$.error.code").isEqualTo("ERR_RECEIPT_001")
     }
     @io.swagger.v3.oas.annotations.Hidden

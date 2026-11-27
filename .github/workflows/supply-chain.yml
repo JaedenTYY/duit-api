@@ -243,7 +243,14 @@ jobs:
           docker network rm duit-supply-chain-smoke
           docker buildx prune --all --force
           docker container prune --force
+          # The stopped TimescaleDB/Redis images are no longer needed by either scan.
+          docker image rm \
+            timescale/timescaledb-ha:pg16.13-ts2.26.4@sha256:64634f33b19b2505176d6df95b879c078939b1fa3af5df3d8391dd26aaea3478 \
+            redis:7.2-alpine@sha256:05a97a479bc73de66f087dc05b569010772880f778cc8671fa6b8aadee32e5c6
+          docker image prune --force
+          docker image inspect duit-api:supply-chain duit-ocr:supply-chain >/dev/null
           docker system df
+          df -h .
       - name: Scan final runtime image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

@@ -6,7 +6,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.reactor.ReactorContext
 import kotlin.coroutines.coroutineContext
 import reactor.util.context.Context
+import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.springframework.http.client.reactive.ReactorClientHttpConnector
+import org.springframework.http.codec.json.Jackson2JsonDecoder
+import org.springframework.http.codec.json.Jackson2JsonEncoder
 import org.springframework.web.reactive.function.client.WebClient
 import reactor.core.publisher.Mono
 import reactor.netty.http.client.HttpClient
@@ -65,12 +68,12 @@ val PROVIDER_OPERATION_BUDGET_SECONDS = mapOf(
 internal suspend fun currentProviderDeadlineNanos(): Long? =
     coroutineContext[ReactorContext]?.context?.getOrEmpty<Long>(DEADLINE_CONTEXT_KEY)?.orElse(null)
 
-fun <T> boundProviderOperation(policyName: String, work: Mono<T>): Mono<T> =
+fun <T : Any> boundProviderOperation(policyName: String, work: Mono<T>): Mono<T> =
     PROVIDER_OPERATION_BUDGET_SECONDS[policyName]?.let { work.operationDeadline(it) } ?: work
 
 private const val DEADLINE_CONTEXT_KEY = "duit.provider.deadline"
 
-fun <T> Mono<T>.operationDeadline(seconds: Long): Mono<T> = Mono.deferContextual { context ->
+fun <T : Any> Mono<T>.operationDeadline(seconds: Long): Mono<T> = Mono.deferContextual { context ->
     val deadline = minOf(System.nanoTime() + Duration.ofSeconds(seconds).toNanos(),
         context.getOrDefault(DEADLINE_CONTEXT_KEY, Long.MAX_VALUE)!!)
     timeout(Duration.ofSeconds(seconds))
@@ -91,6 +94,7 @@ suspend fun <T : Any> providerBudget(seconds: Long, operation: suspend () -> T):
 object ProviderHttp {
     private val retryable = setOf(408, 429, 502, 503, 504)
     private val maximumWait = Duration.ofSeconds(2)
+    private val mapper = jacksonObjectMapper().findAndRegisterModules()
 
     // Invalid or excessive Retry-After means fail now, never retry earlier than requested.
     internal fun retryDelay(value: String?, now: Instant = Instant.now()): Duration? {
@@ -113,7 +117,11 @@ object ProviderHttp {
             .disableRetry(true) // Disable Reactor Netty's implicit TCP-abort replay.
         val builder = WebClient.builder()
             .clientConnector(ReactorClientHttpConnector(http))
-            .codecs { it.defaultCodecs().maxInMemorySize(1024 * 1024) }
+            .codecs {
+                it.defaultCodecs().jackson2JsonEncoder(Jackson2JsonEncoder(mapper))
+                it.defaultCodecs().jackson2JsonDecoder(Jackson2JsonDecoder(mapper))
+                it.defaultCodecs().maxInMemorySize(1024 * 1024)
+            }
         if (baseUrl.isNotBlank()) builder.baseUrl(baseUrl.trimEnd('/'))
         if (!rawErrors) builder.filter { request, next ->
             Mono.deferContextual { context ->

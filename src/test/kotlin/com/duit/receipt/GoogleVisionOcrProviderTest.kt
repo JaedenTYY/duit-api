@@ -5,8 +5,33 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 
 class GoogleVisionOcrProviderTest {
+    @Test
+    fun `SDK rejects a missing credentials file before making a cloud call`(@TempDir directory: Path) {
+        val detector = GoogleVisionSdkTextDetector(directory.resolve("missing.json").toString())
+
+        val error = assertThrows(IllegalArgumentException::class.java) {
+            detector.detectText(byteArrayOf(1))
+        }
+
+        assertEquals("Vision credentials file is unavailable", error.message)
+        detector.close()
+    }
+
+    @Test
+    fun `SDK rejects malformed credentials before making a cloud call`(@TempDir directory: Path) {
+        val credentials = Files.writeString(directory.resolve("invalid.json"), "invalid JSON")
+        val detector = GoogleVisionSdkTextDetector(credentials.toString())
+
+        val error = assertThrows(IllegalArgumentException::class.java) { detector.detectText(byteArrayOf(1)) }
+        assertEquals("Vision credentials file is invalid", error.message)
+        detector.close()
+    }
+
     @Test
     fun `maps Google Vision detection to OCR result`() = runBlocking {
         val provider = GoogleVisionOcrProvider(

@@ -60,7 +60,7 @@ class RateLimitCoordinator(
             .map(::combineDecisions)
     }
 
-    fun <T> protect(
+    fun <T : Any> protect(
         policyName: String,
         subject: RateLimitSubject,
         operation: () -> Mono<T>
@@ -76,7 +76,7 @@ class RateLimitCoordinator(
             }
     }
 
-    suspend fun <T> protectSuspend(
+    suspend fun <T : Any> protectSuspend(
         policyName: String,
         subject: RateLimitSubject,
         operation: suspend () -> T
@@ -105,7 +105,7 @@ class RateLimitCoordinator(
         consumedPermits(exchange).add(permit)
     }
 
-    fun <T> protectAfterRateCheck(
+    fun <T : Any> protectAfterRateCheck(
         permit: ConsumedRateLimitPermit,
         operation: () -> Mono<T>
     ): Mono<T> {
@@ -140,7 +140,7 @@ class RateLimitCoordinator(
             }
     }
 
-    fun <T> protectResponseBody(
+    fun <T : Any> protectResponseBody(
         operation: ProtectedRateLimitOperation,
         body: () -> Flux<T>
     ): Flux<T> = Flux.usingWhen(
@@ -151,14 +151,14 @@ class RateLimitCoordinator(
         ::completeProtectedOperation
     )
 
-    suspend fun <T> protectAfterRateCheckSuspend(
+    suspend fun <T : Any> protectAfterRateCheckSuspend(
         permit: ConsumedRateLimitPermit,
         operation: suspend () -> T
     ): T = protectAfterRateCheck(permit) {
         kotlinx.coroutines.reactor.mono { operation() }
     }.awaitSingle()
 
-    private fun <T> protectAfterRate(
+    private fun <T : Any> protectAfterRate(
         policyName: String,
         policy: RateLimitPolicyProperties,
         key: String,
@@ -359,7 +359,7 @@ class RateLimitCoordinator(
         resetAt = Instant.MAX
     )
 
-    private fun <T> handleUnavailable(
+    private fun <T : Any> handleUnavailable(
         policyName: String,
         policy: RateLimitPolicyProperties,
         error: Throwable,
