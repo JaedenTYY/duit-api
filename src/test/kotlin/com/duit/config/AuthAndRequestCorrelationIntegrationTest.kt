@@ -28,6 +28,7 @@ import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient
 import org.springframework.context.annotation.Import
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
@@ -49,9 +50,10 @@ import java.util.concurrent.Executors
 import com.duit.privacy.DeletionMarkerStore
 
 @ActiveProfiles("test")
+@AutoConfigureWebTestClient
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = ["spring.codec.max-in-memory-size=1KB"]
+    properties = ["spring.http.codecs.max-in-memory-size=1KB"]
 )
 @Import(RequestCorrelationTestController::class)
 @ExtendWith(OutputCaptureExtension::class)

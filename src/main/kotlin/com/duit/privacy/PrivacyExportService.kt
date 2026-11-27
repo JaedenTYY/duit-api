@@ -402,7 +402,7 @@ class PrivacyExportService(
     private fun isExpectedCleanupFailure(error: Throwable): Boolean =
         error is IOException || error is SecurityException
 
-    private fun <T> io(block: () -> T): Mono<T> = Mono.fromCallable(block).subscribeOn(Schedulers.boundedElastic())
+    private fun <T : Any> io(block: () -> T): Mono<T> = Mono.fromCallable(block).subscribeOn(Schedulers.boundedElastic())
 
     private data class ZipContext(val path: Path, val zip: ZipOutputStream)
 
