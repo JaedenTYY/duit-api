@@ -10,7 +10,7 @@ RUN pip install --require-hashes --no-cache-dir -r requirements.lock \
     && python -m pip uninstall --yes pip
 
 # ubuntu:24.04
-FROM ubuntu:24.04@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90
+FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
 
 ENV PATH="/usr/local/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \

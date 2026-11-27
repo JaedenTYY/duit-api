@@ -59,7 +59,7 @@ class AuthServiceTest {
 
     @Test
     fun `login returns the exact same issuance expiry contract as registration`() = runBlocking {
-        val savedUser = user(passwordHash = passwordEncoder.encode(testPassword))
+        val savedUser = user(passwordHash = requireNotNull(passwordEncoder.encode(testPassword)))
         val issued = issuedToken()
         coEvery { userRepository.findByEmail("person@example.test") } returns savedUser
         coEvery { refreshSessionService.start(savedUser) } returns refreshSession(issued)

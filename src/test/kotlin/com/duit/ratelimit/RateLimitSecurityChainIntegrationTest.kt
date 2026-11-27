@@ -8,10 +8,11 @@ import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.verify
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient
+import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.core.io.ByteArrayResource
 import org.springframework.http.MediaType
@@ -30,16 +31,19 @@ import java.util.UUID
 ])
 @AutoConfigureWebTestClient
 class RateLimitSecurityChainIntegrationTest {
+    private val firstUserId = UUID.fromString("00000000-0000-4000-8000-000000000001")
+
     @Autowired private lateinit var client: WebTestClient
     @MockkBean private lateinit var jwtService: JwtService
     @MockkBean private lateinit var deletionMarkerStore: DeletionMarkerStore
     @MockkBean private lateinit var store: RateLimitStore
+    @Autowired private lateinit var identityHasher: RateLimitIdentityHasher
 
     @BeforeEach
     fun prepare() {
         clearMocks(store)
         every { jwtService.validateAccessToken("valid-token") } returns ValidatedAccessToken(
-            UUID.fromString("00000000-0000-4000-8000-000000000001"), "chain-test",
+            firstUserId, "chain-test",
             Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2030-01-01T00:00:00Z"),
             Instant.parse("2030-01-01T00:00:30Z")
         )
@@ -77,6 +81,17 @@ class RateLimitSecurityChainIntegrationTest {
         every { store.consumeToken(any(), any()) } returns Mono.just(StoreRateDecision(true, 119, Duration.ZERO, Instant.now()))
         client.get().uri("/transactions?limit=0").headers { it.setBearerAuth("valid-token") }
             .exchange().expectStatus().isBadRequest
-        verify(exactly = 1) { store.consumeToken(any(), any()) }
+        val firstKey = identityHasher.redisIdentity(
+            RateLimitPolicyNames.AUTHENTICATED_FALLBACK,
+            RateLimitSubject(RateLimitSubjectTypes.USER, firstUserId.toString())
+        )
+        val secondKey = identityHasher.redisIdentity(
+            RateLimitPolicyNames.AUTHENTICATED_FALLBACK,
+            RateLimitSubject(RateLimitSubjectTypes.USER, "00000000-0000-4000-8000-000000000002")
+        )
+        assertNotEquals(firstKey, secondKey)
+        verify(exactly = 1) {
+            store.consumeToken(firstKey, any())
+        }
     }
 }

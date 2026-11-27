@@ -13,7 +13,7 @@ class BillIntegrityRepository(
     suspend fun lockUser(userId: UUID) {
         databaseClient.sql("SELECT id FROM users WHERE id = :userId FOR UPDATE")
             .bind("userId", userId)
-            .map { row, _ -> row.get("id", UUID::class.java) }
+            .map { row, _ -> requireNotNull(row.get("id", UUID::class.java)) }
             .one()
             .awaitSingleOrNull()
             ?: throw BillNotFoundException()
@@ -21,7 +21,7 @@ class BillIntegrityRepository(
 
     suspend fun currentTimestamp(): Instant =
         databaseClient.sql("SELECT CURRENT_TIMESTAMP")
-            .map { row, _ -> row.get(0, Instant::class.java) }
+            .map { row, _ -> requireNotNull(row.get(0, Instant::class.java)) }
             .one()
             .awaitSingleOrNull()
             ?: Instant.now()

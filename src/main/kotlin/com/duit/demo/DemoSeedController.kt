@@ -43,7 +43,7 @@ class DemoSeedController(
             user = userRepository.save(
                 User(
                     email = email,
-                    passwordHash = passwordEncoder.encode("demo"),
+                    passwordHash = requireNotNull(passwordEncoder.encode("demo")),
                     fullName = "Demo User"
                 )
             )

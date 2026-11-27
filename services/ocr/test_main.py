@@ -2,9 +2,59 @@ from fastapi.testclient import TestClient
 from main import app, resolve_preprocess_options
 import main as ocr_main
 import io
+import pytest
 from PIL import Image
 
 client = TestClient(app)
+
+@pytest.mark.parametrize("image_format,content_type", [("JPEG", "image/jpeg"), ("PNG", "image/png"), ("WEBP", "image/webp")])
+def test_supported_image_decoding(image_format, content_type, monkeypatch):
+    monkeypatch.setattr(ocr_main.pytesseract, "image_to_string", lambda *_args, **_kwargs: "Total 12.00")
+    monkeypatch.setattr(ocr_main.pytesseract, "image_to_data", lambda *_args, **_kwargs: {"conf": ["90"]})
+    image = io.BytesIO()
+    Image.new("RGB", (40, 30), "white").save(image, format=image_format)
+
+    response = client.post("/ocr?preprocess=full", files={"file": ("receipt", image.getvalue(), content_type)})
+
+    assert response.status_code == 200
+    assert response.json() == {"text": "Total 12.00", "confidence": 0.9, "provider": "tesseract"}
+
+def test_malformed_image_returns_controlled_error():
+    response = client.post("/ocr", files={"file": ("receipt.png", b"invalid image", "image/png")})
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Failed to process image"
+
+def test_oversized_upload_is_rejected_before_processing(monkeypatch):
+    def unexpected_processing(*_args):
+        pytest.fail("Oversized uploads must not reach the image decoder")
+
+    monkeypatch.setattr(ocr_main, "process_with_tesseract", unexpected_processing)
+    response = client.post("/ocr", files={"file": ("receipt.png", b"x" * (ocr_main.MAX_FILE_SIZE + 1), "image/png")})
+    assert response.status_code == 413
+
+def test_tesseract_timeout_returns_controlled_error(monkeypatch):
+    def timeout(*_args, **_kwargs):
+        raise RuntimeError("Tesseract process timeout")
+
+    monkeypatch.setattr(ocr_main.pytesseract, "image_to_string", timeout)
+    image = io.BytesIO()
+    Image.new("RGB", (40, 30), "white").save(image, format="PNG")
+    response = client.post("/ocr", files={"file": ("receipt.png", image.getvalue(), "image/png")})
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Failed to process image"
+
+def test_google_vision_rejects_missing_credentials_without_cloud_calls(monkeypatch):
+    import google.auth
+    from google.auth.exceptions import DefaultCredentialsError
+
+    def missing_credentials(*_args, **_kwargs):
+        raise DefaultCredentialsError("Synthetic missing credentials")
+
+    monkeypatch.setattr(google.auth, "default", missing_credentials)
+    monkeypatch.setattr(ocr_main, "OCR_ENGINE", "google-vision")
+    response = client.post("/ocr", files={"file": ("receipt.png", b"synthetic", "image/png")})
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Failed to process image"
 
 def test_health():
     response = client.get("/health")

@@ -18,7 +18,10 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
-  jackson:
+  http:
+    codecs:
+      preferred-json-mapper: jackson2
+  jackson2:
     default-property-inclusion: non_null
 
 jwt:
@@ -277,6 +280,8 @@ management:
         include: health,info,metrics,prometheus
   endpoint:
     health:
+      probes:
+        enabled: false
       show-details: always
 
 logging:
