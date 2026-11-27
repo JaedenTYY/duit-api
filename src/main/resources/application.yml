@@ -18,7 +18,10 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
-  jackson:
+  http:
+    codecs:
+      preferred-json-mapper: jackson2
+  jackson2:
     default-property-inclusion: non_null
 
 jwt:
@@ -30,6 +33,8 @@ jwt:
   allowed-clock-skew-seconds: ${JWT_ALLOWED_CLOCK_SKEW_SECONDS:30}
 
 ocr:
+  vision:
+    deadline-seconds: ${GOOGLE_VISION_DEADLINE_SECONDS:25}
   provider: ${OCR_PROVIDER:google-vision}
   service:
     url: ${OCR_SERVICE_URL:http://localhost:8082}
@@ -42,10 +47,24 @@ receipt:
   max-ocr-chars: ${RECEIPT_MAX_OCR_CHARS:12000}
   allowed-content-types: ${RECEIPT_ALLOWED_CONTENT_TYPES:image/jpeg,image/png,image/webp}
 
+insight:
+  ai-provider: ${INSIGHT_AI_PROVIDER:${AI_PROVIDER:gemini}}
+
+embedding:
+  provider: ${EMBEDDING_PROVIDER:disabled}
+  corpus-model: ${EMBEDDING_CORPUS_MODEL:}
+  huggingface:
+    api-key: ${HF_EMBEDDING_API_KEY:}
+    endpoint: ${HF_EMBEDDING_ENDPOINT:}
+
 statement:
+  ai-provider: ${STATEMENT_AI_PROVIDER:qwen}
   provider: ${STATEMENT_PROVIDER:mock}
 
 gmail:
+  oauth-base-url: ${GMAIL_OAUTH_BASE_URL:https://oauth2.googleapis.com}
+  api-base-url: ${GMAIL_API_BASE_URL:https://gmail.googleapis.com}
+  ai-provider: ${GMAIL_AI_PROVIDER:qwen}
   provider: ${GMAIL_PROVIDER:mock}
   client-id: ${GMAIL_CLIENT_ID:}
   client-secret: ${GMAIL_CLIENT_SECRET:}
@@ -54,6 +73,7 @@ gmail:
   token-encryption-key: ${GMAIL_TOKEN_ENCRYPTION_KEY:}
 
 qwen:
+  embedding-model: ${QWEN_EMBEDDING_MODEL:text-embedding-v2}
   api-key: ${QWEN_API_KEY:}
   base-url: ${QWEN_BASE_URL:https://dashscope-intl.aliyuncs.com/compatible-mode/v1}
   model: ${QWEN_MODEL:qwen-plus}
@@ -277,6 +297,8 @@ management:
         include: health,info,metrics,prometheus
   endpoint:
     health:
+      probes:
+        enabled: false
       show-details: always
 
 logging:

@@ -5,7 +5,7 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
-import org.springframework.web.reactive.function.client.WebClient
+import com.duit.provider.*
 import reactor.core.publisher.Mono
 import java.math.BigDecimal
 
@@ -21,7 +21,7 @@ class QwenWeeklyInsightAiProvider(
     @Value("\${qwen.model:qwen-plus}") private val model: String
 ) : WeeklyInsightAiProvider {
     override val name = "qwen"
-    private val client = WebClient.builder().baseUrl(baseUrl.trimEnd('/')).build()
+    private val client = ProviderHttp.client(baseUrl)
 
     override fun generate(prompt: String): Mono<String> {
         if (apiKey.isBlank()) {
@@ -44,13 +44,14 @@ class QwenWeeklyInsightAiProvider(
             )
             .retrieve()
             .bodyToMono(QwenInsightResponse::class.java)
+            .providerCall()
             .map { response ->
                 response.choices.firstOrNull()?.message?.content
                     ?: throw InsightGenerationException("Qwen returned no insight content")
             }
             .onErrorMap { error ->
                 if (error is InsightGenerationException) error
-                else InsightGenerationException("Qwen insight request failed", error)
+                else providerError(error)
             }
     }
 
@@ -67,7 +68,7 @@ class ClaudeWeeklyInsightAiProvider(
     @Value("\${anthropic.model:claude-sonnet-4-20250514}") private val model: String
 ) : WeeklyInsightAiProvider {
     override val name = "claude"
-    private val client = WebClient.builder().baseUrl(baseUrl.trimEnd('/')).build()
+    private val client = ProviderHttp.client(baseUrl)
 
     override fun generate(prompt: String): Mono<String> {
         if (apiKey.isBlank()) {
@@ -89,19 +90,48 @@ class ClaudeWeeklyInsightAiProvider(
             )
             .retrieve()
             .bodyToMono(ClaudeInsightResponse::class.java)
+            .providerCall()
             .map { response ->
                 response.content.firstOrNull()?.text
                     ?: throw InsightGenerationException("Claude returned no insight content")
             }
             .onErrorMap { error ->
                 if (error is InsightGenerationException) error
-                else InsightGenerationException("Claude insight request failed", error)
+                else providerError(error)
             }
     }
 
     companion object {
         private const val SYSTEM_PROMPT =
             "You are a careful personal finance assistant. Return only valid JSON and never invent financial facts."
+    }
+}
+
+@Component
+class GeminiWeeklyInsightAiProvider(
+    @Value("\${gemini.api-key:}") private val apiKey: String,
+    @Value("\${gemini.base-url:https://generativelanguage.googleapis.com}") baseUrl: String,
+    @Value("\${gemini.model:gemini-flash-lite-latest}") private val model: String,
+    @Value("\${gemini.request-timeout-seconds:30}") private val timeoutSeconds: Long = 30
+) : WeeklyInsightAiProvider {
+    override val name = "gemini"
+    private val client = ProviderHttp.client(baseUrl, seconds = timeoutSeconds)
+    override fun generate(prompt: String): Mono<String> {
+        if (apiKey.isBlank()) return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
+        return client.post().uri("/v1beta/models/{model}:generateContent", model)
+            .header("x-goog-api-key", apiKey)
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(mapOf(
+                "contents" to listOf(mapOf("role" to "user", "parts" to listOf(mapOf("text" to prompt)))),
+                "generationConfig" to mapOf("temperature" to 0, "responseMimeType" to "application/json", "maxOutputTokens" to 1600)
+            ))
+            .retrieve().bodyToMono(com.fasterxml.jackson.databind.JsonNode::class.java)
+            .providerCall(timeoutSeconds)
+            .map { response ->
+                response.path("candidates").path(0).path("content").path("parts").path(0).path("text")
+                    .asText().takeIf { it.isNotBlank() }
+                    ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
+            }
     }
 }
 
@@ -126,10 +156,13 @@ class MockWeeklyInsightAiProvider : WeeklyInsightAiProvider {
 @Service
 class WeeklyInsightAiService(
     providers: List<WeeklyInsightAiProvider>,
-    @Value("\${ai.provider:claude}") private val configuredProvider: String,
+    @Value("\${insight.ai-provider:gemini}") private val configuredProvider: String,
     @Value("\${app.mock-ai:false}") private val mockAi: Boolean
 ) {
-    private val providersByName = providers.associateBy { it.name.lowercase() }
+    private val providersByName = providerRegistry(providers) { it.name }
+
+    @jakarta.annotation.PostConstruct
+    fun validateSelection() { selectedProvider() }
 
     fun selectedProvider(): WeeklyInsightAiProvider {
         val providerName = if (mockAi) "mock" else configuredProvider.trim().lowercase()

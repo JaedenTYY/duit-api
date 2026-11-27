@@ -2,12 +2,11 @@ package com.duit.receipt
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
-import org.springframework.web.reactive.function.client.WebClient
-import org.springframework.web.reactive.function.client.awaitBody
+import com.duit.provider.*
+import kotlinx.coroutines.reactor.awaitSingle
 import java.math.BigDecimal
 import java.math.RoundingMode
 
@@ -20,11 +19,11 @@ class QwenAiExtractionProvider(
 ) : AiExtractionProvider {
     override val name = "qwen"
 
-    private val client by lazy { WebClient.builder().baseUrl(baseUrl.trimEnd('/')).build() }
+    private val client by lazy { ProviderHttp.client(baseUrl) }
 
     override suspend fun extract(ocrText: String, ocrConfidence: Double): ExtractedReceiptData {
         if (apiKey.isBlank()) {
-            throw ReceiptProcessingException("Qwen AI provider is selected but QWEN_API_KEY is not configured")
+            throw ProviderFailure(ProviderFailureReason.CONFIGURATION)
         }
 
         val response = try {
@@ -34,9 +33,9 @@ class QwenAiExtractionProvider(
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(buildChatCompletionRequest(ocrText, ocrConfidence))
                 .retrieve()
-                .awaitBody<QwenChatCompletionResponse>()
-        } catch (_: Exception) {
-            throw ReceiptProcessingException("Qwen API request failed")
+                .bodyToMono(QwenChatCompletionResponse::class.java).providerCall().awaitSingle()
+        } catch (error: Exception) {
+            throw providerError(error)
         }
 
         return parseChatCompletionResponse(response)
@@ -56,7 +55,9 @@ class QwenAiExtractionProvider(
         val content = response.choices.firstOrNull()?.message?.content
             ?: throw ReceiptProcessingException("Qwen response did not contain a message")
         val payload = try {
-            objectMapper.readValue<QwenReceiptPayload>(content)
+            objectMapper.readerFor(QwenReceiptPayload::class.java)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readValue<QwenReceiptPayload>(content)
         } catch (_: Exception) {
             throw ReceiptProcessingException("Qwen extraction response was invalid")
         }
@@ -64,6 +65,8 @@ class QwenAiExtractionProvider(
         val items = payload.items.map {
             val quantity = it.quantity?.takeIf { value -> value > BigDecimal.ZERO }
                 ?: throw ReceiptProcessingException("Qwen extraction response contained an invalid item quantity")
+            com.duit.financial.FinancialDecimalPolicy.validateQuantity(quantity)
+            it.totalPrice?.let { price -> com.duit.financial.FinancialDecimalPolicy.validateNonNegativeAmount(price, "item.totalPrice") }
             val unitPrice = it.unitPrice ?: it.totalPrice?.divide(quantity, 4, RoundingMode.HALF_UP)
                 ?: throw ReceiptProcessingException("Qwen extraction response did not include an item price")
             LineItem(

@@ -211,11 +211,7 @@ jobs:
             --env REFRESH_COOKIE_SAME_SITE=None \
             --env RATE_LIMIT_ENABLED=false \
             --env CORS_ALLOWED_ORIGINS=https://example.test \
-            --env OCR_PROVIDER=mock \
-            --env AI_PROVIDER=mock \
-            --env APP_MOCK_AI=true \
-            --env STATEMENT_PROVIDER=mock \
-            --env GMAIL_PROVIDER=mock \
+            --env-file scripts/tests/fixtures/provider-smoke.env \
             duit-api:supply-chain
           for attempt in {1..90}; do
             if curl --fail --silent http://127.0.0.1:18082/health >/dev/null \
@@ -247,7 +243,14 @@ jobs:
           docker network rm duit-supply-chain-smoke
           docker buildx prune --all --force
           docker container prune --force
+          # The stopped TimescaleDB/Redis images are no longer needed by either scan.
+          docker image rm \
+            timescale/timescaledb-ha:pg16.13-ts2.26.4@sha256:64634f33b19b2505176d6df95b879c078939b1fa3af5df3d8391dd26aaea3478 \
+            redis:7.2-alpine@sha256:05a97a479bc73de66f087dc05b569010772880f778cc8671fa6b8aadee32e5c6
+          docker image prune --force
+          docker image inspect duit-api:supply-chain duit-ocr:supply-chain >/dev/null
           docker system df
+          df -h .
       - name: Scan final runtime image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

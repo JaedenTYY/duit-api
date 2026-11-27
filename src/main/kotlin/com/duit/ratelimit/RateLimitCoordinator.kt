@@ -1,6 +1,7 @@
 package com.duit.ratelimit
 
 import kotlinx.coroutines.reactor.awaitSingle
+import com.duit.provider.boundProviderOperation
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.springframework.web.server.ServerWebExchange
@@ -59,12 +60,12 @@ class RateLimitCoordinator(
             .map(::combineDecisions)
     }
 
-    fun <T> protect(
+    fun <T : Any> protect(
         policyName: String,
         subject: RateLimitSubject,
         operation: () -> Mono<T>
     ): Mono<T> {
-        if (!properties.enabled) return Mono.defer(operation)
+        if (!properties.enabled) return boundProviderOperation(policyName, Mono.defer(operation))
         properties.validateSubject(policyName, subject)
         val policy = properties.policy(policyName)
         val key = identityHasher.redisIdentity(policyName, subject)
@@ -75,7 +76,7 @@ class RateLimitCoordinator(
             }
     }
 
-    suspend fun <T> protectSuspend(
+    suspend fun <T : Any> protectSuspend(
         policyName: String,
         subject: RateLimitSubject,
         operation: suspend () -> T
@@ -104,11 +105,11 @@ class RateLimitCoordinator(
         consumedPermits(exchange).add(permit)
     }
 
-    fun <T> protectAfterRateCheck(
+    fun <T : Any> protectAfterRateCheck(
         permit: ConsumedRateLimitPermit,
         operation: () -> Mono<T>
     ): Mono<T> {
-        if (!properties.enabled) return Mono.defer(operation)
+        if (!properties.enabled) return boundProviderOperation(permit.policyName, Mono.defer(operation))
         properties.validateSubject(permit.policyName, permit.subject)
         val policy = properties.policy(permit.policyName)
         val key = identityHasher.redisIdentity(permit.policyName, permit.subject)
@@ -139,7 +140,7 @@ class RateLimitCoordinator(
             }
     }
 
-    fun <T> protectResponseBody(
+    fun <T : Any> protectResponseBody(
         operation: ProtectedRateLimitOperation,
         body: () -> Flux<T>
     ): Flux<T> = Flux.usingWhen(
@@ -150,14 +151,14 @@ class RateLimitCoordinator(
         ::completeProtectedOperation
     )
 
-    suspend fun <T> protectAfterRateCheckSuspend(
+    suspend fun <T : Any> protectAfterRateCheckSuspend(
         permit: ConsumedRateLimitPermit,
         operation: suspend () -> T
     ): T = protectAfterRateCheck(permit) {
         kotlinx.coroutines.reactor.mono { operation() }
     }.awaitSingle()
 
-    private fun <T> protectAfterRate(
+    private fun <T : Any> protectAfterRate(
         policyName: String,
         policy: RateLimitPolicyProperties,
         key: String,
@@ -167,7 +168,7 @@ class RateLimitCoordinator(
             .flatMap { protected ->
                 Mono.usingWhen(
                     Mono.just(protected),
-                    { Mono.defer(operation) },
+                    { boundProviderOperation(policyName, Mono.defer(operation)) },
                     ::completeProtectedOperation,
                     { operationState, _ -> completeProtectedOperation(operationState) },
                     ::completeProtectedOperation
@@ -358,7 +359,7 @@ class RateLimitCoordinator(
         resetAt = Instant.MAX
     )
 
-    private fun <T> handleUnavailable(
+    private fun <T : Any> handleUnavailable(
         policyName: String,
         policy: RateLimitPolicyProperties,
         error: Throwable,

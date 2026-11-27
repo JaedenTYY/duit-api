@@ -14,6 +14,7 @@ class MerchantSimilarityRepository(
         embedding: List<Float>,
         excludedMerchantId: UUID? = null
     ): MerchantSimilarityResult? {
+        EmbeddingVector.validate(embedding)
         val vectorString = "[${embedding.joinToString(",")}]"
 
         // Use vector_cosine_ops (<=>) for cosine distance
@@ -51,6 +52,7 @@ class MerchantSimilarityRepository(
     }
     
     suspend fun updateMerchantEmbedding(merchantId: UUID, embedding: List<Float>) {
+        EmbeddingVector.validate(embedding)
         val vectorString = "[${embedding.joinToString(",")}]"
         val sql = "UPDATE merchants SET embedding = :vector::vector WHERE id = :id"
         databaseClient.sql(sql)

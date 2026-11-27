@@ -1,0 +1,48 @@
+ENV VARIABLE,Spring property,Consuming class,Default,Production example,Startup validation,Runtime validation
+OCR_PROVIDER,ocr.provider,OcrService / Vision SDK,google-vision,google-vision,registry; production mock guard,global OCR output validation
+OCR_SERVICE_URL,ocr.service.url,SidecarOcrProvider,http://localhost:8082,http://ocr:8082,absolute HTTP/S deployment URL,HTTP bounds; no redirects
+GOOGLE_APPLICATION_CREDENTIALS,GOOGLE_APPLICATION_CREDENTIALS,GoogleVisionSdkTextDetector,,/run/secrets/google-service-account.json,readable valid credential JSON for selected Vision,SDK credentials; bounded RPC
+GOOGLE_VISION_DEADLINE_SECONDS,ocr.vision.deadline-seconds,GoogleVisionSdkTextDetector,25,25,1..30,RPC and future bound
+AI_PROVIDER,ai.provider,AiExtractionService,gemini,gemini,registry; selected credentials; prod mock forbidden,financial normalization
+APP_MOCK_AI,app.mock-ai,AiExtractionService / WeeklyInsightAiService,false,false,true forbidden in production,intentional receipt/insight override only
+INSIGHT_AI_PROVIDER,insight.ai-provider,WeeklyInsightAiService,AI_PROVIDER or gemini,gemini,registry and selected credentials,deterministic runtime fallback
+STATEMENT_PROVIDER,statement.provider,StatementParsingService,mock,qwen,registry; production mock forbidden,statement validation
+STATEMENT_AI_PROVIDER,statement.ai-provider,StatementParsingService when provider=ai,qwen,qwen,selected credentials,typed rows
+GMAIL_PROVIDER,gmail.provider,GmailMessageProviderService,mock,google,registry; production mock forbidden; OAuth config,bounded recent message sync
+GMAIL_AI_PROVIDER,gmail.ai-provider,EmailReceiptParsingService,qwen,qwen,registry; selected credentials,typed receipt
+GMAIL_CLIENT_ID,gmail.client-id,GoogleGmailOAuthClient,,configured OAuth client,required for google,requireConfigured
+GMAIL_CLIENT_SECRET,gmail.client-secret,GoogleGmailOAuthClient,,secret,required for google,requireConfigured; never logged
+GMAIL_REDIRECT_URI,gmail.redirect-uri,GoogleGmailOAuthClient,http://localhost:8080/gmail/callback,https://api.example/gmail/callback,HTTPS in production; structural URL,OAuth exact match handled by provider
+GMAIL_FRONTEND_URL,gmail.frontend-url,GmailController,http://localhost:5173/gmail,https://app.example/gmail,HTTPS in production; structural URL,configured redirect
+GMAIL_TOKEN_ENCRYPTION_KEY,gmail.token-encryption-key,GmailTokenEncryptionService,,base64 32 byte secret,base64 exactly32 bytes for google,AES-GCM key validation
+GMAIL_OAUTH_BASE_URL,gmail.oauth-base-url,GoogleGmailOAuthClient,https://oauth2.googleapis.com,https://oauth2.googleapis.com,HTTPS structural URL for google,no redirects
+GMAIL_API_BASE_URL,gmail.api-base-url,GoogleGmailOAuthClient / GoogleGmailMessageProvider,https://gmail.googleapis.com,https://gmail.googleapis.com,HTTPS structural URL for google,no redirects
+EMBEDDING_PROVIDER,embedding.provider,EmbeddingService,disabled,huggingface,registry; qwen incompatible; prod mock forbidden,15s + vector validation
+EMBEDDING_CORPUS_MODEL,embedding.corpus-model,EmbeddingService,,fixed selected model after corpus verification,no assertion invented at startup,must equal fixed model before HF generation/write/query
+HF_EMBEDDING_API_KEY,embedding.huggingface.api-key,HuggingFaceEmbeddingProvider,,secret,required when selected,no real-to-mock fallback
+HF_EMBEDDING_ENDPOINT,embedding.huggingface.endpoint,HuggingFaceEmbeddingProvider,,dedicated HTTPS sentence-embedding endpoint,required valid HTTPS in production,pooled384 response only
+QWEN_EMBEDDING_MODEL,qwen.embedding-model,QwenEmbeddingProvider,text-embedding-v2,not selected: incompatible dimensions,qwen embedding selection rejected,never reshape mismatched vectors
+RECEIPT_MAX_OCR_CHARS,receipt.max-ocr-chars,OcrService / AiExtractionService / GeminiAiExtractionProvider,12000,12000,Spring integer binding,provider-independent text size limit
+GEMINI_MAX_OUTPUT_TOKENS,gemini.max-output-tokens,GeminiAiExtractionProvider,1600,1600,256..4096 when selected,request maxOutputTokens
+GEMINI_REQUEST_TIMEOUT_SECONDS,gemini.request-timeout-seconds,Gemini receipt/weekly adapters,30,30,1..30 when selected,read/body/total generation bounds
+PRIVACY_GMAIL_REVOCATION_TIMEOUT,app.privacy.gmail-revocation-timeout,GmailProviderRevocationService,5s,5s,existing PrivacyProperties validation,dedicated revoke deadline/outcome
+QWEN_API_KEY,qwen.api-key,QWEN capability adapters,,secret,nonblank selected secret; no probe,bounded requests; local response validation
+QWEN_BASE_URL,qwen.base-url,QWEN capability adapters,https://dashscope-intl.aliyuncs.com/compatible-mode/v1,https://dashscope-intl.aliyuncs.com/compatible-mode/v1,absolute URL; HTTPS in production; no userinfo/query/fragment,bounded requests; local response validation
+QWEN_MODEL,qwen.model,QWEN capability adapters,qwen-plus,qwen-plus,nonblank bounded model identifier,bounded requests; local response validation
+CLAUDE_API_KEY / ANTHROPIC_API_KEY fallback,anthropic.api-key,CLAUDE capability adapters,,secret,nonblank selected secret; no probe,bounded requests; local response validation
+CLAUDE_BASE_URL,anthropic.base-url,CLAUDE capability adapters,https://api.anthropic.com,https://api.anthropic.com,absolute URL; HTTPS in production; no userinfo/query/fragment,bounded requests; local response validation
+CLAUDE_MODEL,anthropic.model,CLAUDE capability adapters,claude-sonnet-4-20250514,claude-sonnet-4-20250514,nonblank bounded model identifier,bounded requests; local response validation
+GEMINI_API_KEY,gemini.api-key,GEMINI capability adapters,,secret,nonblank selected secret; no probe,bounded requests; local response validation
+GEMINI_BASE_URL,gemini.base-url,GEMINI capability adapters,https://generativelanguage.googleapis.com,https://generativelanguage.googleapis.com,absolute URL; HTTPS in production; no userinfo/query/fragment,bounded requests; local response validation
+GEMINI_MODEL,gemini.model,GEMINI capability adapters,gemini-flash-lite-latest,gemini-flash-lite-latest,nonblank bounded model identifier,bounded requests; local response validation
+RATE_LIMIT_RECEIPT_LEASE,app.rate-limit.policies.receipt-processing.concurrency-lease-duration,RateLimitCoordinator,2m,2m,must exceed provider safety budget,existing atomic concurrency lease
+RATE_LIMIT_STATEMENT_LEASE,app.rate-limit.policies.statement-processing.concurrency-lease-duration,RateLimitCoordinator,5m,5m,must exceed provider safety budget,existing atomic concurrency lease
+RATE_LIMIT_GMAIL_LEASE,app.rate-limit.policies.gmail-sync.concurrency-lease-duration,RateLimitCoordinator,5m,5m,must exceed provider safety budget,existing atomic concurrency lease
+RATE_LIMIT_INSIGHT_LEASE,app.rate-limit.policies.insight-generation.concurrency-lease-duration,RateLimitCoordinator,2m,2m,must exceed provider safety budget,existing atomic concurrency lease
+RATE_LIMIT_MERCHANT_LEASE,app.rate-limit.policies.merchant-semantic.concurrency-lease-duration,RateLimitCoordinator,30s,30s,must exceed provider safety budget,existing atomic concurrency lease
+OCR_ENGINE,not Spring: Python os.getenv,Python provider dispatch,tesseract,tesseract,only tesseract/google-vision; Google credential validation when selected,bounded allocation; sanitized engine failure
+TESSERACT_LANG,not Spring: Python os.getenv,Tesseract subprocess,eng,eng,installed language checked by subprocess,bounded allocation; sanitized engine failure
+TESSERACT_PSM,not Spring: Python os.getenv,Tesseract subprocess,4,4,integer at startup; query range3..13,bounded allocation; sanitized engine failure
+TESSERACT_OEM,not Spring: Python os.getenv,Tesseract subprocess,3,3,integer at startup; engine validates availability,bounded allocation; sanitized engine failure
+OCR_MIN_SHORT_EDGE_PX,not Spring: Python os.getenv,upscale_if_needed,1000,1000,integer at startup; resulting pixels capped,bounded allocation; sanitized engine failure
+OCR_DESKEW_MIN_ANGLE_DEGREES,not Spring: Python os.getenv,deskew_image,2.0,2.0,float at startup,bounded allocation; sanitized engine failure

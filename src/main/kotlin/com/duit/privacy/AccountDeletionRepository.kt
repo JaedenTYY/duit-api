@@ -72,7 +72,7 @@ class AccountDeletionRepository(
         "SELECT id FROM users WHERE id = :userId FOR UPDATE"
     )
         .bind("userId", userId)
-        .map { row, _ -> row.get("id", UUID::class.java) }
+        .map { row, _ -> requireNotNull(row.get("id", UUID::class.java)) }
         .one()
         .switchIfEmpty(Mono.error(PrivacyConflictException()))
         .then()

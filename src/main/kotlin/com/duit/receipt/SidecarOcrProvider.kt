@@ -5,8 +5,8 @@ import org.springframework.http.MediaType
 import org.springframework.http.client.MultipartBodyBuilder
 import org.springframework.stereotype.Component
 import org.springframework.web.reactive.function.BodyInserters
-import org.springframework.web.reactive.function.client.WebClient
-import org.springframework.web.reactive.function.client.awaitBody
+import com.duit.provider.*
+import kotlinx.coroutines.reactor.awaitSingle
 
 @Component
 class SidecarOcrProvider(
@@ -14,7 +14,7 @@ class SidecarOcrProvider(
 ) : OcrProvider {
     override val name = "sidecar"
     
-    private val ocrClient = WebClient.builder().baseUrl(ocrUrl).build()
+    private val ocrClient = ProviderHttp.client(ocrUrl)
 
     override suspend fun performOcr(imageBytes: ByteArray, contentType: String): OcrResult {
         val bodyBuilder = MultipartBodyBuilder()
@@ -26,9 +26,12 @@ class SidecarOcrProvider(
                 .contentType(MediaType.MULTIPART_FORM_DATA)
                 .body(BodyInserters.fromMultipartData(bodyBuilder.build()))
                 .retrieve()
-                .awaitBody<OcrResponse>()
-        } catch (_: Exception) {
-            throw ReceiptProcessingException("OCR service request failed")
+                .bodyToMono(OcrResponse::class.java).providerCall().awaitSingle()
+        } catch (error: Exception) {
+            if (error is ProviderFailure && error.status in setOf(413, 415, 422)) {
+                throw ReceiptProcessingException("Receipt image could not be read", "Receipt image could not be read")
+            }
+            throw providerError(error)
         }
 
         if (ocrResponse.text.isBlank()) {
@@ -38,7 +41,7 @@ class SidecarOcrProvider(
         return OcrResult(
             text = ocrResponse.text,
             confidence = ocrResponse.confidence,
-            provider = ocrResponse.provider
+            provider = name
         )
     }
 

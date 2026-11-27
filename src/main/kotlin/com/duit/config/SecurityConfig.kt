@@ -106,7 +106,8 @@ class SecurityConfig(
             }
             .addFilterBefore(authOriginValidationFilter(), SecurityWebFiltersOrder.CORS)
             .addFilterAt(jwtAuthenticationFilter(), SecurityWebFiltersOrder.AUTHENTICATION)
-            .addFilterAfter(rateLimitWebFilter(), SecurityWebFiltersOrder.AUTHENTICATION)
+            // getPrincipal() is populated by the security-context exchange bridge.
+            .addFilterAfter(rateLimitWebFilter(), SecurityWebFiltersOrder.SECURITY_CONTEXT_SERVER_WEB_EXCHANGE)
             .build()
     }
 
@@ -121,7 +122,7 @@ class SecurityConfig(
     private fun jwtAuthenticationFilter(): AuthenticationWebFilter {
         val authManager = ReactiveAuthenticationManager { auth ->
             val authenticated = UsernamePasswordAuthenticationToken(
-                auth.principal,
+                requireNotNull(auth.principal),
                 auth.credentials,
                 listOf(SimpleGrantedAuthority("ROLE_USER"))
             )

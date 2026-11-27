@@ -118,6 +118,7 @@ enum class ErrorCode {
     ERR_QUOTA_EXCEEDED_429,
     ERR_CONCURRENCY_LIMIT_429,
     ERR_RATE_LIMIT_SERVICE_503,
+    ERR_SERVICE_UNAVAILABLE_503,
     ERR_INTERNAL_500
 }
 
@@ -152,7 +153,7 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         status: HttpStatusCode,
         exchange: ServerWebExchange
     ): Mono<ResponseEntity<Any>> {
-        val fields = ex.allValidationResults
+        val fields = ex.parameterValidationResults
             .associate { result ->
                 val parameter = result.methodParameter.parameterName ?: "parameter"
                 val message = result.resolvableErrors.firstOrNull()?.defaultMessage
@@ -349,6 +350,13 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         "Financial validation failed",
         mapOf(ex.field to ex.reason)
     )
+
+    @ExceptionHandler(com.duit.provider.ProviderFailure::class)
+    @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
+    fun handleProviderFailure(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.provider.ProviderFailure,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_SERVICE_UNAVAILABLE_503, "External service temporarily unavailable. Please try again later.")
 
     @ExceptionHandler(com.duit.receipt.ReceiptProcessingException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)

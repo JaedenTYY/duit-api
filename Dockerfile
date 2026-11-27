@@ -15,7 +15,7 @@ RUN ./gradlew --no-daemon clean bootJar \
         -exec cp '{}' /workspace/duit-api.jar ';'
 
 # eclipse-temurin:21-jre-jammy
-FROM eclipse-temurin:21-jre-jammy@sha256:d63bd8d9b171999cbed8576f2c76e874dd4856791a358536e5c4d407e77edc13 AS runtime
+FROM eclipse-temurin:21-jre-jammy@sha256:a8bff88f760e87e0c8844f8461f807c203fd5e8f78c951c843024647e965eaf5 AS runtime
 
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends ca-certificates curl \

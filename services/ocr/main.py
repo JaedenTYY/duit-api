@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import io
 import logging
+import math
+from starlette.concurrency import run_in_threadpool
 from typing import Literal, Optional
 
 import cv2
@@ -18,9 +20,22 @@ logger = logging.getLogger("ocr-service")
 app = FastAPI(title="Duit OCR Sidecar")
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+MAX_IMAGE_PIXELS = 16_000_000
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/webp"}
 
-OCR_ENGINE = os.getenv("OCR_ENGINE", "tesseract").lower()
+OCR_ENGINE = os.getenv("OCR_ENGINE", "tesseract").strip().lower()
+if OCR_ENGINE not in {"tesseract", "google-vision"}:
+    raise ValueError("Unsupported OCR_ENGINE")
+VISION_CREDENTIALS = None
+if OCR_ENGINE == "google-vision":
+    try:
+        from google.oauth2 import service_account
+        VISION_CREDENTIALS = service_account.Credentials.from_service_account_file(
+            os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")
+        )
+    except Exception:
+        raise ValueError("Google Vision sidecar credentials are unavailable or invalid") from None
 TESSERACT_LANG = os.getenv("TESSERACT_LANG", "eng")
 DEFAULT_TESSERACT_PSM = int(os.getenv("TESSERACT_PSM", "4"))
 DEFAULT_TESSERACT_OEM = int(os.getenv("TESSERACT_OEM", "3"))
@@ -62,7 +77,7 @@ async def perform_ocr(
             detail=f"Unsupported file type: {file.content_type}"
         )
     
-    contents = await file.read()
+    contents = await file.read(MAX_FILE_SIZE + 1)
     if len(contents) > MAX_FILE_SIZE:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -88,16 +103,33 @@ async def perform_ocr(
     )
 
     try:
+        await run_in_threadpool(validate_image, contents)
         if OCR_ENGINE == "google-vision":
-            return process_with_google_vision(contents)
+            result = await run_in_threadpool(process_with_google_vision, contents)
         else:
-            return process_with_tesseract(contents, options, psm)
+            result = await run_in_threadpool(process_with_tesseract, contents, options, psm)
+        if not result.text.strip():
+            raise HTTPException(status_code=422, detail="No readable text detected")
+        if len(result.text) > 12000 or not math.isfinite(result.confidence) or not 0 <= result.confidence <= 1:
+            raise RuntimeError("Invalid OCR output")
+        return result
+    except HTTPException:
+        raise
     except Exception:
         logger.error("OCR processing failed engine=%s reason=provider_error", OCR_ENGINE)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to process image"
         )
+
+def validate_image(contents: bytes):
+    try:
+        with Image.open(io.BytesIO(contents)) as image:
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                raise ValueError("Image too large")
+            image.verify()
+    except Exception:
+        raise HTTPException(status_code=422, detail="Invalid receipt image")
 
 def resolve_preprocess_options(
     preprocess: PreprocessMode,
@@ -149,13 +181,14 @@ def process_with_tesseract(contents: bytes, options: PreprocessOptions, psm: int
         image = Image.open(io.BytesIO(contents))
         processed_image = preprocess_image(image, options)
         config = f"--oem {DEFAULT_TESSERACT_OEM} --psm {psm}"
-        text = pytesseract.image_to_string(processed_image, lang=TESSERACT_LANG, config=config)
+        text = pytesseract.image_to_string(processed_image, lang=TESSERACT_LANG, config=config, timeout=10)
         
         data = pytesseract.image_to_data(
             processed_image,
             lang=TESSERACT_LANG,
             config=config,
             output_type=pytesseract.Output.DICT,
+            timeout=10,
         )
         confidences = [float(conf) for conf in data['conf'] if str(conf) != '-1']
         avg_confidence = sum(confidences) / len(confidences) if confidences else 0.0
@@ -205,6 +238,8 @@ def upscale_if_needed(image_array: np.ndarray) -> np.ndarray:
 
     scale = MIN_SHORT_EDGE_PX / short_edge
     target_size = (int(width * scale), int(height * scale))
+    if target_size[0] * target_size[1] > MAX_IMAGE_PIXELS:
+        raise ValueError("Upscaled image exceeds limit")
     return cv2.resize(image_array, target_size, interpolation=cv2.INTER_CUBIC)
 
 def deskew_image(image_array: np.ndarray) -> np.ndarray:
@@ -236,9 +271,12 @@ def deskew_image(image_array: np.ndarray) -> np.ndarray:
 def process_with_google_vision(contents: bytes) -> OcrResponse:
     try:
         from google.cloud import vision
-        client = vision.ImageAnnotatorClient()
+        client = vision.ImageAnnotatorClient(credentials=VISION_CREDENTIALS)
         image = vision.Image(content=contents)
-        response = client.document_text_detection(image=image)
+        try:
+            response = client.document_text_detection(image=image, timeout=20, retry=None)
+        finally:
+            client.transport.close()
         
         if response.error.message:
             raise RuntimeError("Google Vision returned an OCR error")
@@ -249,7 +287,7 @@ def process_with_google_vision(contents: bytes) -> OcrResponse:
             
         full_text = texts[0].description
         
-        confidence = 0.95
+        confidence = 0.0
         if response.full_text_annotation and response.full_text_annotation.pages:
             confidence = response.full_text_annotation.pages[0].confidence
             

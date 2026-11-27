@@ -2,12 +2,11 @@ package com.duit.gmail
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.module.kotlin.readValue
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.stereotype.Service
-import org.springframework.web.reactive.function.client.WebClient
+import com.duit.provider.*
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.math.BigDecimal
@@ -63,10 +62,11 @@ class MockGmailMessageProvider : GmailMessageProvider {
 @Component
 class GoogleGmailMessageProvider(
     private val oauthClient: GoogleGmailOAuthClient,
-    private val encryptionService: GmailTokenEncryptionService
+    private val encryptionService: GmailTokenEncryptionService,
+    @Value("\${gmail.api-base-url:https://gmail.googleapis.com}") apiBaseUrl: String = "https://gmail.googleapis.com"
 ) : GmailMessageProvider {
     override val name = "google"
-    private val client = WebClient.builder().baseUrl("https://gmail.googleapis.com").build()
+    private val client = ProviderHttp.client(apiBaseUrl, seconds = 15)
 
     override fun messages(connection: GmailConnection): Flux<GmailMessage> {
         val encryptedToken = connection.encryptedRefreshToken
@@ -74,24 +74,32 @@ class GoogleGmailMessageProvider(
         val refreshToken = encryptionService.decrypt(encryptedToken)
         return oauthClient.refreshAccessToken(refreshToken)
             .flatMapMany { accessToken ->
-                client.get()
-                    .uri { builder ->
-                        builder.path("/gmail/v1/users/me/messages")
-                            .queryParam("maxResults", 50)
-                            .queryParam("q", "newer_than:30d (receipt OR order OR payment OR paid)")
-                            .build()
+                listMessages(accessToken, null)
+                    .expand { page ->
+                        page.nextPageToken?.let { listMessages(accessToken, it) } ?: Mono.empty()
                     }
-                    .headers { it.setBearerAuth(accessToken) }
-                    .retrieve()
-                    .bodyToMono(GmailMessageListResponse::class.java)
-                    .flatMapMany { Flux.fromIterable(it.messages) }
+                    .take(10)
+                    .flatMapIterable { it.messages }
+                    .take(50)
                     .flatMapSequential({ reference -> fetchMessage(accessToken, reference.id) }, 4)
             }
             .onErrorMap { error ->
-                if (error is GmailConnectionException) error
-                else GmailConnectionException("Unable to sync Gmail messages", error)
+                if (error is ProviderFailure && error.reason == ProviderFailureReason.REAUTH_REQUIRED) {
+                    GmailConnectionException("Reconnect Gmail to restore access")
+                } else if (error is GmailConnectionException) error
+                else providerError(error)
             }
     }
+
+    private fun listMessages(accessToken: String, pageToken: String?): Mono<GmailMessageListResponse> =
+        client.get().uri { builder ->
+            builder.path("/gmail/v1/users/me/messages")
+                .queryParam("maxResults", 50)
+                .queryParam("q", "newer_than:30d (receipt OR order OR payment OR paid)")
+            if (pageToken != null) builder.queryParam("pageToken", pageToken)
+            builder.build()
+        }.headers { it.setBearerAuth(accessToken) }
+            .retrieve().bodyToMono(GmailMessageListResponse::class.java).providerCall(15)
 
     private fun fetchMessage(accessToken: String, messageId: String): Mono<GmailMessage> =
         client.get()
@@ -99,6 +107,7 @@ class GoogleGmailMessageProvider(
             .headers { it.setBearerAuth(accessToken) }
             .retrieve()
             .bodyToMono(GoogleGmailMessage::class.java)
+            .providerCall(15)
             .map { message ->
                 val headers = message.payload.headers.associate {
                     it.name.lowercase() to it.value
@@ -144,13 +153,15 @@ class GoogleGmailMessageProvider(
 @Service
 class GmailMessageProviderService(
     providers: List<GmailMessageProvider>,
-    @Value("\${gmail.provider:mock}") providerName: String
+    @Value("\${gmail.provider:mock}") providerName: String,
+    private val providerMetrics: ProviderMetrics? = null
 ) {
-    private val selected = providers.associateBy { it.name }[providerName.trim().lowercase()]
+    private val selected = providerRegistry(providers) { it.name }[providerName.trim().lowercase()]
         ?: throw GmailConnectionException("GMAIL_PROVIDER must be 'mock' or 'google'")
 
     val providerName: String get() = selected.name
-    fun messages(connection: GmailConnection): Flux<GmailMessage> = selected.messages(connection)
+    fun messages(connection: GmailConnection): Flux<GmailMessage> =
+        providerMetrics.observeFlux(ProviderOperation.GMAIL_MESSAGES, selected.name) { selected.messages(connection) }
 }
 
 interface EmailReceiptParsingProvider {
@@ -204,9 +215,11 @@ abstract class JsonAiEmailReceiptParsingProvider(
 
     protected fun parsePayload(rawJson: String): ParsedEmailReceipt {
         val payload = try {
-            objectMapper.readValue<AiEmailReceiptPayload>(rawJson)
+            objectMapper.readerFor(AiEmailReceiptPayload::class.java)
+                .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .readValue<AiEmailReceiptPayload>(rawJson)
         } catch (error: Exception) {
-            throw GmailValidationException("AI provider returned invalid eReceipt JSON")
+            throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         }
         val merchant = payload.merchantName?.trim().orEmpty()
         if (merchant.isEmpty() || merchant.length > 255) {
@@ -246,10 +259,10 @@ class QwenEmailReceiptParsingProvider(
     @Value("\${qwen.model:qwen-plus}") private val model: String
 ) : JsonAiEmailReceiptParsingProvider(objectMapper) {
     override val name = "qwen"
-    private val client = WebClient.builder().baseUrl(baseUrl.trimEnd('/')).build()
+    private val client = ProviderHttp.client(baseUrl)
 
     override fun parse(message: GmailMessage): Mono<ParsedEmailReceipt> {
-        if (apiKey.isBlank()) return Mono.error(GmailConnectionException("Qwen API key is not configured"))
+        if (apiKey.isBlank()) return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
         return client.post()
             .uri("/chat/completions")
             .header("Authorization", "Bearer $apiKey")
@@ -267,11 +280,13 @@ class QwenEmailReceiptParsingProvider(
             )
             .retrieve()
             .bodyToMono(QwenEmailResponse::class.java)
+            .providerCall()
             .map {
                 it.choices.firstOrNull()?.message?.content
-                    ?: throw GmailValidationException("Qwen returned no eReceipt content")
+                    ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
             .map(::parsePayload)
+            .onErrorMap(GmailValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
     }
 }
 
@@ -283,10 +298,10 @@ class ClaudeEmailReceiptParsingProvider(
     @Value("\${anthropic.model:claude-sonnet-4-20250514}") private val model: String
 ) : JsonAiEmailReceiptParsingProvider(objectMapper) {
     override val name = "claude"
-    private val client = WebClient.builder().baseUrl(baseUrl.trimEnd('/')).build()
+    private val client = ProviderHttp.client(baseUrl)
 
     override fun parse(message: GmailMessage): Mono<ParsedEmailReceipt> {
-        if (apiKey.isBlank()) return Mono.error(GmailConnectionException("Claude API key is not configured"))
+        if (apiKey.isBlank()) return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
         return client.post()
             .uri("/v1/messages")
             .header("x-api-key", apiKey)
@@ -303,11 +318,13 @@ class ClaudeEmailReceiptParsingProvider(
             )
             .retrieve()
             .bodyToMono(ClaudeEmailResponse::class.java)
+            .providerCall()
             .map {
                 it.content.firstOrNull()?.text
-                    ?: throw GmailValidationException("Claude returned no eReceipt content")
+                    ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
             .map(::parsePayload)
+            .onErrorMap(GmailValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
     }
 }
 
@@ -315,18 +332,28 @@ class ClaudeEmailReceiptParsingProvider(
 class EmailReceiptParsingService(
     providers: List<EmailReceiptParsingProvider>,
     @Value("\${gmail.provider:mock}") gmailProvider: String,
-    @Value("\${ai.provider:claude}") aiProvider: String
+    @Value("\${gmail.ai-provider:qwen}") aiProvider: String,
+    private val providerMetrics: ProviderMetrics? = null
 ) {
-    private val providersByName = providers.associateBy { it.name }
+    private val providersByName = providerRegistry(providers) { it.name }
     private val providerName = if (gmailProvider.trim().lowercase() == "mock") {
         "mock"
     } else {
         aiProvider.trim().lowercase()
     }
 
-    fun parse(message: GmailMessage): Mono<ParsedEmailReceipt> =
-        providersByName[providerName]?.parse(message)
-            ?: Mono.error(GmailConnectionException("Unsupported eReceipt AI provider '$providerName'"))
+    @jakarta.annotation.PostConstruct
+    fun validateSelection() { require(providersByName.containsKey(providerName)) { "Unsupported Gmail AI provider" } }
+
+    fun parse(message: GmailMessage): Mono<ParsedEmailReceipt> {
+        if (message.body.length > 50_000) return Mono.error(GmailValidationException("Email text is too large"))
+        val provider = providersByName[providerName] ?: return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
+        return providerMetrics.observeMono(ProviderOperation.GMAIL_PARSE, provider.name) {
+            Mono.defer { provider.parse(message) }
+                .operationDeadline(35)
+                .onErrorMap(java.util.concurrent.TimeoutException::class.java) { ProviderFailure(ProviderFailureReason.TIMEOUT) }
+        }
+    }
 }
 
 private const val AI_SYSTEM_PROMPT =
@@ -340,7 +367,7 @@ data class AiEmailReceiptPayload(
 )
 
 @JsonIgnoreProperties(ignoreUnknown = true)
-data class GmailMessageListResponse(val messages: List<GmailMessageReference> = emptyList())
+data class GmailMessageListResponse(val messages: List<GmailMessageReference> = emptyList(), val nextPageToken: String? = null)
 data class GmailMessageReference(val id: String)
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class GoogleGmailMessage(

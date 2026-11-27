@@ -10,7 +10,7 @@ import io.mockk.every
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
-import org.springframework.boot.test.autoconfigure.web.reactive.AutoConfigureWebTestClient
+import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
@@ -50,6 +50,27 @@ class ApiRuntimeContractIntegrationTest {
         )
         coEvery { jwtService.isTokenBlocked("api-contract-jti") } returns false
         every { deletionMarkerStore.isMarked(any()) } returns reactor.core.publisher.Mono.just(false)
+    }
+
+    @Test
+    fun `management metrics stay authenticated and probes stay disabled`() {
+        webClient.get().uri("/actuator/prometheus").exchange()
+            .expectStatus().isUnauthorized
+
+        webClient.get().uri("/actuator/prometheus")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token")
+            .accept(MediaType.TEXT_PLAIN)
+            .exchange()
+            .expectStatus().isOk
+            .expectBody(String::class.java)
+            .value { org.junit.jupiter.api.Assertions.assertTrue(requireNotNull(it).contains("jvm_memory_used_bytes")) }
+
+        listOf("/actuator/env", "/actuator/health/liveness", "/actuator/health/readiness").forEach { path ->
+            webClient.get().uri(path)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token")
+                .exchange()
+                .expectStatus().isNotFound
+        }
     }
 
     @Test
