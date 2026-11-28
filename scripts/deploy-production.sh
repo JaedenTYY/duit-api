@@ -34,7 +34,20 @@ require_real_value() {
     [[ "${value}" != replace-with-* ]] || fail "${key} still contains an example placeholder."
 }
 
+# Refuse to build an unintended checkout or tracked/untracked build inputs.
+release_sha="${DUIT_API_RELEASE_SHA:-}"
+[[ "${release_sha}" =~ ^[0-9a-f]{40}$ ]] || fail "Set DUIT_API_RELEASE_SHA to the verified 40-character release commit."
+[[ "$(git -C "${PROJECT_DIR}" rev-parse --verify HEAD)" == "${release_sha}" ]] \
+    || fail "The current checkout does not match DUIT_API_RELEASE_SHA."
+release_status="$(git -C "${PROJECT_DIR}" status --porcelain --untracked-files=normal)" \
+    || fail "Unable to verify the release checkout status."
+[[ -z "${release_status}" ]] || fail "The release checkout must be clean."
+printf 'Duit API release commit: %s\n' "${release_sha}"
+
 [[ -f "${ENV_FILE}" ]] || fail "Missing ${ENV_FILE}; copy .env.production.example and set production values."
+ENV_FILE="$(cd -- "$(dirname -- "${ENV_FILE}")" && pwd)/$(basename -- "${ENV_FILE}")"
+# Compose interpolation and the service env_file must read the same file.
+export PRODUCTION_ENV_FILE="${ENV_FILE}"
 
 require_real_value DATABASE_PASSWORD
 require_real_value JWT_SECRET
@@ -118,7 +131,7 @@ docker compose "${compose_args[@]}" up --detach "${services[@]}"
 
 docker compose "${compose_args[@]}" ps
 
-printf 'Waiting for API health at %s...\n' "${HEALTH_URL}"
+printf 'Waiting for API health...\n'
 for ((attempt = 1; attempt <= HEALTH_ATTEMPTS; attempt++)); do
     if health_response="$(curl --fail --silent --show-error --max-time 5 "${HEALTH_URL}" 2>/dev/null)" \
         && [[ "${health_response}" == *'"status":"UP"'* ]]; then
@@ -129,5 +142,4 @@ for ((attempt = 1; attempt <= HEALTH_ATTEMPTS; attempt++)); do
 done
 
 docker compose "${compose_args[@]}" ps >&2
-docker compose "${compose_args[@]}" logs --tail 100 api >&2
 fail "API did not become healthy after $((HEALTH_ATTEMPTS * 5)) seconds."
