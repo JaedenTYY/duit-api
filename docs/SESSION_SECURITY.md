@@ -84,7 +84,7 @@ Redis timeout or outage fails refresh/logout closed with a correlated 503.
 
 ## Cookie contract and deployment topology
 
-Production uses:
+Set the production cookie policy explicitly for the approved sibling hosts.
 
 ```text
 Name: __Host-duit-refresh
@@ -92,16 +92,24 @@ HttpOnly: true
 Secure: true
 Path: /
 Domain: absent (host-only)
-SameSite: None
+SameSite: Lax
 ```
 
-The Azure Static Web Apps frontend and the Caddy API hostname are separate
-sites, so credentialed cross-site requests require `SameSite=None`. That value
-is accepted only with `Secure`. CORS uses exact allowed frontend origins and
-credentials; wildcard credentialed origins are prohibited. Browsers or privacy
-controls that block third-party cookies can prevent session restoration in
-this topology. A same-site custom-domain topology could use `Lax` after a
-reviewed deployment change.
+Serve Azure Static Web Apps and the Caddy API on sibling HTTPS subdomains of
+one registrable domain. The origins remain distinct and require exact
+credentialed CORS. Browser requests from the frontend to the API are same-site,
+so `SameSite=Lax` permits refresh, logout and other intended credentialed
+requests. Keep cookies host-only for the API. The generated Azure Static Web
+Apps hostname belongs to a different site and is unsuitable for authenticated
+entry. `SameSite=None` cannot make browsers accept third-party cookies when
+their settings block them.
+
+Gmail OAuth returns by top-level GET to the API callback. It matches the
+configured redirect URI and validates OAuth state independently of the
+refresh cookie. The successful completion redirects to the sibling frontend. Confirm the live
+OAuth exchange in staging. In local qualification, declined and invalid-state
+callbacks returned HTTP 200 with a failure Location and left the browser on
+the callback page. That known error-path finding is tracked separately.
 
 Development explicitly uses a non-secure `duit-refresh` cookie with
 `SameSite=Lax`. Production startup rejects non-secure or non-`__Host-` refresh

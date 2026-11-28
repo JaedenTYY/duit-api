@@ -119,11 +119,17 @@ chmod 600 ~/.ssh/config
 ssh -T github-duit-api
 git clone git@github-duit-api:GITHUB_OWNER/duit-api.git
 cd duit-api
-git switch deploy-azure-production
+git fetch origin main
+export DUIT_API_RELEASE_SHA=APPROVED_BACKEND_SHA
+git merge-base --is-ancestor "$DUIT_API_RELEASE_SHA" origin/main
+git switch --detach "$DUIT_API_RELEASE_SHA"
 ```
 
 Verify GitHub's published SSH host-key fingerprints before accepting a new
-host key. A read-only deploy key is sufficient for pull-based VM deployment.
+host key. A read-only deploy key is sufficient for pull-based VM deployment. The API
+release is pinned to an approved commit on backend `main`. The frontend
+release branch is `deploy-azure-production` in the separate web repository.
+Update the pinned SHA only when a new release has been approved.
 
 ## 4. Create production configuration and secrets
 
@@ -169,8 +175,8 @@ REFRESH_SESSION_IDLE_TIMEOUT=7d
 REFRESH_SESSION_ABSOLUTE_TIMEOUT=30d
 REFRESH_COOKIE_NAME=__Host-duit-refresh
 REFRESH_COOKIE_SECURE=true
-REFRESH_COOKIE_SAME_SITE=None
-CORS_ALLOWED_ORIGINS=https://YOUR_APP.azurestaticapps.net
+REFRESH_COOKIE_SAME_SITE=Lax
+CORS_ALLOWED_ORIGINS=https://app.example.com
 OCR_PROVIDER=google-vision
 AI_PROVIDER=gemini
 APP_MOCK_AI=false
@@ -206,10 +212,11 @@ Redis session state; it does not rewrite the backup files described below.
 validated claims, not display labels.
 `JWT_ALLOWED_CLOCK_SKEW_SECONDS` controls validation tolerance and must be
 between 0 and 300. The API fails at startup if the JWT secret is shorter than
-32 UTF-8 bytes or these values are invalid. Azure Static Web Apps and the API
-hostname are cross-site, so the production refresh cookie uses
-`SameSite=None; Secure`, exact credentialed CORS origins, and the `__Host-`
-prefix. See `docs/SESSION_SECURITY.md` before changing this topology.
+32 UTF-8 bytes or these values are invalid. Set `REFRESH_COOKIE_SAME_SITE=Lax`
+explicitly for sibling HTTPS domains. The refresh cookie is `Secure`,
+`HttpOnly` and host-only with `Path=/` and the `__Host-` prefix. Leave
+`Domain` absent. Keep credentialed CORS and CSRF protections in place.
+See `docs/SESSION_SECURITY.md` for the cookie and OAuth callback contracts.
 
 ### Google service account
 
@@ -327,42 +334,63 @@ The OCR service remains private because it has no `ports` mapping.
 
 ## 8. Azure Static Web Apps frontend
 
-Build `duit-web` with the final HTTPS API origin:
+Use sibling HTTPS production names such as `app.example.com` and
+`api.example.com` under the same registrable domain. These are examples. Use
+the approved domain for the environment. Configure the frontend subdomain in
+Static Web Apps, complete the domain validation records Azure requests, and
+point its DNS alias at the service. Point the API subdomain at the VM's public
+endpoint and set `API_DOMAIN` to that name so Caddy can obtain its certificate.
+Verify DNS and the public certificate chain for both hostnames. Confirm the
+API edge serves HTTPS on 443 with the ACME ingress required by the runbook.
+
+The sibling hosts are distinct origins. Use the custom app origin for all
+authenticated browser entry points, including Gmail completion. Keep the
+generated `azurestaticapps.net` hostname out of the credentialed API
+allowlist. An unrelated frontend site relies on third-party refresh cookies
+and can lose the session in browsers that block them.
+
+Build from an approved frontend commit on `deploy-azure-production`. The
+frontend CI workflows verify the release branch. A staging operator publishes
+the approved output in a separate Azure release step:
 
 ```bash
-VITE_API_BASE_URL="https://${API_DOMAIN}" npm ci
-VITE_API_BASE_URL="https://${API_DOMAIN}" npm run type-check
+git fetch origin deploy-azure-production
+git merge-base --is-ancestor "$DUIT_WEB_RELEASE_SHA" origin/deploy-azure-production
+git switch --detach "$DUIT_WEB_RELEASE_SHA"
+test "$(git rev-parse HEAD)" = "$DUIT_WEB_RELEASE_SHA"
+npm ci
+npm run type-check
 VITE_API_BASE_URL="https://${API_DOMAIN}" npm run build
 ```
 
-In the Azure Static Web Apps build workflow, provide the same public build-time
-value:
-
-```yaml
-env:
-  VITE_API_BASE_URL: https://${{ vars.API_DOMAIN }}
-```
-
-Alternatively, set `VITE_API_BASE_URL=https://api.example.com` directly in the
-build environment. It is public browser configuration, not a secret. The
-frontend production build rejects HTTP API URLs.
+`VITE_API_BASE_URL` is public build-time configuration. Record the frontend
+commit, API origin, and SHA-256 of the staged `dist` artifact. If publishing
+with Azure's GitHub action, use the prebuilt `dist` as `app_location`, set
+`skip_app_build: true`, and use an empty `output_location` and
+`api_location`. Use the approved staging deployment token. [Azure build
+configuration](https://learn.microsoft.com/en-us/azure/static-web-apps/build-configuration)
 
 The Vite build copies `staticwebapp.config.json` to the artifact root so Vue
 Router paths such as `/login`, `/transactions`, `/insights`,
 `/split-bill/:id`, and `/guest/bills/:shareToken` fall back to `index.html`
 without rewriting real static assets.
 
-Set backend `CORS_ALLOWED_ORIGINS` to the exact comma-separated Azure Static
-Web Apps origin and every intentional custom frontend domain:
+Set the API allowlist to the exact frontend HTTPS origin and configure Gmail
+with the exact callback and frontend completion URLs.
 
 ```dotenv
-CORS_ALLOWED_ORIGINS=https://YOUR_APP.azurestaticapps.net,https://app.example.com
-FRONTEND_URL=https://YOUR_APP.azurestaticapps.net
-GMAIL_FRONTEND_URL=https://YOUR_APP.azurestaticapps.net/gmail
+CORS_ALLOWED_ORIGINS=https://app.example.com
+FRONTEND_URL=https://app.example.com
+API_DOMAIN=api.example.com
+GMAIL_REDIRECT_URI=https://api.example.com/gmail/callback
+GMAIL_FRONTEND_URL=https://app.example.com/gmail
+REFRESH_COOKIE_SAME_SITE=Lax
 ```
 
-Do not use wildcard CORS origins, especially with credentialed requests.
-Restart the API after changing CORS configuration.
+Keep the CSRF bootstrap and exact `Origin` checks for cookie-authenticated
+operations. Confirm one trusted credentialed preflight and one rejected
+untrusted origin after restarting the API. Caddy reaches the API on the
+private Compose network. PostgreSQL, Redis and optional OCR stay private.
 
 ### Rate limiting and Caddy proxy trust
 
@@ -383,19 +411,42 @@ CIDR. See [Rate limiting and abuse protection](RATE_LIMITING_AND_ABUSE_PROTECTIO
 
 ## 9. Routine operations
 
+Before changing an existing installation, archive the deployed release record
+and run the existing backup service. Require successful encrypted verification,
+off-site read-back and the completion marker before starting the update. A
+fresh staging installation should prove the backup path with synthetic data.
+
+```bash
+sudo systemctl start duit-postgres-backup.service
+sudo systemctl show duit-postgres-backup.service -p Result -p ExecMainStatus
+```
+
 Use the safe deployment script for normal updates:
 
 ```bash
 cd ~/duit-api
-git fetch origin
-git switch main
-git pull --ff-only origin main
+git fetch origin main
+export DUIT_API_RELEASE_SHA=APPROVED_BACKEND_SHA
+git merge-base --is-ancestor "$DUIT_API_RELEASE_SHA" origin/main
+git switch --detach "$DUIT_API_RELEASE_SHA"
+test "$(git rev-parse HEAD)" = "$DUIT_API_RELEASE_SHA"
 ./scripts/deploy-production.sh
 ```
 
-The script validates Compose, pulls third-party images, rebuilds the API, starts
-the applicable profiles, shows status, and waits for loopback health without
-printing resolved environment values.
+The deploy script requires a clean checkout matching `DUIT_API_RELEASE_SHA`,
+prints that commit, validates Compose, pulls pinned third-party images, builds
+the application images and starts the selected profiles. It waits for loopback
+health. On failure it exits nonzero and prints service status. Review API logs
+locally and redact sensitive fields before sharing them. Set `APP_COMMIT` in
+the API environment and `BACKUP_APPLICATION_COMMIT` in the backup service
+environment to the approved release SHA before the new release's first backup.
+
+Each staging release must record the running API, OCR (when used), PostgreSQL,
+Redis and Caddy image IDs or registry digests alongside the source commit and
+frontend artifact SHA-256. The deploy script builds updated images. Retain the
+approved images and static artifact for rollback, then use those exact images
+and artifact for a rollback instead of rebuilding a mutable tag. Verify the
+prior API is compatible with the current Flyway schema before switching it in.
 
 View status and logs:
 
@@ -444,20 +495,31 @@ off-site and does not satisfy disaster recovery.
 
 ## 11. Rollback
 
-Record the currently deployed commit before every update:
+Record the running application image ID and frontend artifact digest before an
+update. Keep the previous compatible configuration and images until staging
+acceptance completes. Keep the Compose project and volume identity stable.
+
+For an application-only rollback, confirm the previous API supports the active
+schema and secret versions. Restore the earlier reviewed configuration, tag the
+retained image for Compose, and replace only the API. If sidecar OCR changed,
+restore its retained image together with the API. Republish the earlier verified
+frontend artifact with the same API origin. The commands below use the default
+Compose project and assume API-only rollback.
 
 ```bash
-git rev-parse HEAD
+docker image inspect "$PREVIOUS_API_IMAGE_ID" --format '{{.Id}}'
+docker image tag "$PREVIOUS_API_IMAGE_ID" duit-api:production
+docker compose --env-file .env.production -f docker-compose.prod.yml \
+  up --detach --no-build --pull never --no-deps api
+curl --fail http://127.0.0.1:8080/actuator/health
 ```
 
-For an application-only rollback:
+Require loopback and public HTTPS health, then run login, refresh, logout and
+a protected request before reopening traffic. For an incompatible database,
+restore to an isolated target using the verified pre-change backup. Enforce
+the privacy gate and validate Flyway history and data before a supervised switch.
 
-```bash
-git switch --detach PREVIOUS_COMMIT_SHA
-./scripts/deploy-production.sh
-```
-
-Return to the deployment branch later:
+Return to the authoritative backend branch when reviewing the next release:
 
 ```bash
 git switch main
@@ -466,7 +528,7 @@ git switch main
 Flyway migrations are forward-only. Refuse an image rollback that is not
 compatible with the installed schema or current secret/configuration versions.
 Never edit Flyway history or use a database restore as an implicit schema
-rollback. Item 8 leaves the committed schema at V1–V11; see the recovery
+rollback. The pinned backend uses V1–V11.2. See the recovery
 runbook for the full rollback decision gate.
 
 ## 12. Disk, memory, and log maintenance
