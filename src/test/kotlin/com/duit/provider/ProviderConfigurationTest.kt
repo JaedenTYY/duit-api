@@ -15,7 +15,7 @@ class ProviderConfigurationTest {
     @Test
     fun `CI provider fixture satisfies production validation without external calls`() {
         val values = Properties().apply {
-            Files.newInputStream(Path.of("scripts/tests/fixtures/provider-smoke.env")).use { load(it) }
+            Files.newInputStream(Path.of("scripts/tests/fixtures/gemini-vision-smoke.env")).use { load(it) }
         }.entries.associate { it.key.toString() to it.value }
         GenericApplicationContext().use { context ->
             context.environment.apply {

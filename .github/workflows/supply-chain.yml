@@ -233,7 +233,7 @@ jobs:
             --env REFRESH_COOKIE_SAME_SITE=None \
             --env RATE_LIMIT_ENABLED=false \
             --env CORS_ALLOWED_ORIGINS=https://example.test \
-            --env-file scripts/tests/fixtures/provider-smoke.env \
+            --env-file scripts/tests/fixtures/gemini-vision-smoke.env \
             --env GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/google-service-account.json \
             --mount "type=bind,src=$vision_dir/vision.json,dst=/run/secrets/google-service-account.json,readonly" \
             duit-api:supply-chain
