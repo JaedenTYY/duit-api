@@ -183,12 +183,14 @@ APP_MOCK_AI=false
 ```
 
 Production rejects mock OCR, AI, statements, Gmail, and embeddings. Configure
-`INSIGHT_AI_PROVIDER=gemini`, `STATEMENT_PROVIDER=qwen`, `GMAIL_PROVIDER=google`,
-and `GMAIL_AI_PROVIDER=qwen`. Supply Gemini/Qwen keys and the Gmail client ID,
+`INSIGHT_AI_PROVIDER=gemini`, `STATEMENT_PROVIDER=gemini`, `STATEMENT_AI_PROVIDER=gemini`,
+`GMAIL_PROVIDER=google`, and `GMAIL_AI_PROVIDER=gemini`. Supply the Gemini key, an
+approved `GEMINI_MODEL`, and the Gmail client ID,
 client secret, exact callback URL, frontend URL, and a separate base64 32-byte
 token encryption key. Startup validates selected providers without inference calls.
 
-Merchant semantics use a dedicated Hugging Face Sentence Transformers endpoint
+Initial staging uses `EMBEDDING_PROVIDER=disabled`. To enable merchant semantics,
+use a dedicated Hugging Face Sentence Transformers endpoint
 for `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` (384 dimensions).
 Set `EMBEDDING_PROVIDER=huggingface`, `HF_EMBEDDING_ENDPOINT`, and
 `HF_EMBEDDING_API_KEY`. Keep `EMBEDDING_CORPUS_MODEL` empty until every existing

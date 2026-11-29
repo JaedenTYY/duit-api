@@ -6,10 +6,10 @@ GOOGLE_VISION_DEADLINE_SECONDS,ocr.vision.deadline-seconds,GoogleVisionSdkTextDe
 AI_PROVIDER,ai.provider,AiExtractionService,gemini,gemini,registry; selected credentials; prod mock forbidden,financial normalization
 APP_MOCK_AI,app.mock-ai,AiExtractionService / WeeklyInsightAiService,false,false,true forbidden in production,intentional receipt/insight override only
 INSIGHT_AI_PROVIDER,insight.ai-provider,WeeklyInsightAiService,AI_PROVIDER or gemini,gemini,registry and selected credentials,deterministic runtime fallback
-STATEMENT_PROVIDER,statement.provider,StatementParsingService,mock,qwen,registry; production mock forbidden,statement validation
-STATEMENT_AI_PROVIDER,statement.ai-provider,StatementParsingService when provider=ai,qwen,qwen,selected credentials,typed rows
+STATEMENT_PROVIDER,statement.provider,StatementParsingService,mock,gemini,registry; production mock forbidden,statement validation
+STATEMENT_AI_PROVIDER,statement.ai-provider,StatementParsingService when provider=ai,qwen,gemini,selected credentials,typed rows
 GMAIL_PROVIDER,gmail.provider,GmailMessageProviderService,mock,google,registry; production mock forbidden; OAuth config,bounded recent message sync
-GMAIL_AI_PROVIDER,gmail.ai-provider,EmailReceiptParsingService,qwen,qwen,registry; selected credentials,typed receipt
+GMAIL_AI_PROVIDER,gmail.ai-provider,EmailReceiptParsingService,qwen,gemini,registry; selected credentials,typed receipt
 GMAIL_CLIENT_ID,gmail.client-id,GoogleGmailOAuthClient,,configured OAuth client,required for google,requireConfigured
 GMAIL_CLIENT_SECRET,gmail.client-secret,GoogleGmailOAuthClient,,secret,required for google,requireConfigured; never logged
 GMAIL_REDIRECT_URI,gmail.redirect-uri,GoogleGmailOAuthClient,http://localhost:8080/gmail/callback,https://api.example/gmail/callback,HTTPS in production; structural URL,OAuth exact match handled by provider

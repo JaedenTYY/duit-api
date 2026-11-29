@@ -328,6 +328,20 @@ class ClaudeEmailReceiptParsingProvider(
     }
 }
 
+@Component
+class GeminiEmailReceiptParsingProvider(
+    objectMapper: ObjectMapper,
+    private val transport: GeminiJsonTransport,
+    @Value("\${gemini.max-output-tokens:1600}") private val maxOutputTokens: Int = 1600
+) : JsonAiEmailReceiptParsingProvider(objectMapper) {
+    override val name = "gemini"
+
+    override fun parse(message: GmailMessage): Mono<ParsedEmailReceipt> =
+        transport.generate(AI_SYSTEM_PROMPT, prompt(message), maxOutputTokens.coerceIn(256, 4096))
+            .map(::parsePayload)
+            .onErrorMap(GmailValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+}
+
 @Service
 class EmailReceiptParsingService(
     providers: List<EmailReceiptParsingProvider>,

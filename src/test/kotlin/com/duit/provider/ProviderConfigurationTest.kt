@@ -25,8 +25,13 @@ class ProviderConfigurationTest {
             }
             ConfigDataApplicationContextInitializer().initialize(context)
             ProviderConfigurationValidator(context.environment).validate()
-            assertEquals(com.duit.merchant.HuggingFaceEmbeddingProvider.MODEL,
-                context.environment.getProperty("embedding.corpus-model"))
+            assertEquals("disabled", context.environment.getProperty("embedding.provider"))
+            assertEquals("google-vision", context.environment.getProperty("ocr.provider"))
+            assertEquals("gemini", context.environment.getProperty("statement.provider"))
+            assertEquals("gemini", context.environment.getProperty("gmail.ai-provider"))
+            for (key in listOf("qwen.api-key", "anthropic.api-key", "embedding.huggingface.api-key")) {
+                assertTrue(context.environment.getProperty(key).isNullOrBlank())
+            }
         }
     }
 

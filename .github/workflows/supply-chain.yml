@@ -181,7 +181,7 @@ jobs:
           docker logs duit-smoke-postgres
           docker logs duit-smoke-redis
           exit 1
-      - name: Smoke test final runtime images
+      - name: Smoke test the standalone OCR image
         run: |
           docker run --detach \
             --name duit-smoke-ocr \
@@ -189,6 +189,28 @@ jobs:
             --publish 127.0.0.1:18082:8082 \
             --env OCR_ENGINE=tesseract \
             duit-ocr:supply-chain
+          for attempt in {1..90}; do
+            if curl --fail --silent http://127.0.0.1:18082/health >/dev/null; then
+              docker rm --force duit-smoke-ocr
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs duit-smoke-ocr
+          exit 1
+      - name: Smoke test the Gemini and Vision production profile
+        run: |
+          # Generate an offline-only key to exercise Vision client initialization.
+          umask 077
+          vision_dir="$(mktemp -d)"
+          trap 'rm -f "$vision_dir/private.pem" "$vision_dir/vision.json"; rmdir "$vision_dir"' EXIT
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$vision_dir/private.pem" 2>/dev/null
+          jq -n --rawfile key "$vision_dir/private.pem" \
+            '{type:"service_account",project_id:"duit-synthetic",private_key_id:"ci",
+              private_key:$key,client_email:"vision@duit-synthetic.iam.gserviceaccount.com",
+              token_uri:"https://oauth2.googleapis.com/token"}' > "$vision_dir/vision.json"
+          rm "$vision_dir/private.pem"
+          sudo chown 10001:10001 "$vision_dir/vision.json"
           docker run --detach \
             --name duit-smoke-api \
             --network duit-supply-chain-smoke \
@@ -212,14 +234,14 @@ jobs:
             --env RATE_LIMIT_ENABLED=false \
             --env CORS_ALLOWED_ORIGINS=https://example.test \
             --env-file scripts/tests/fixtures/provider-smoke.env \
+            --env GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/google-service-account.json \
+            --mount "type=bind,src=$vision_dir/vision.json,dst=/run/secrets/google-service-account.json,readonly" \
             duit-api:supply-chain
           for attempt in {1..90}; do
-            if curl --fail --silent http://127.0.0.1:18082/health >/dev/null \
-              && curl --fail --silent http://127.0.0.1:18080/actuator/health >/dev/null; then
+            if curl --fail --silent http://127.0.0.1:18080/actuator/health >/dev/null; then
               break
             fi
             if [ "$attempt" -eq 90 ]; then
-              docker logs duit-smoke-ocr
               docker logs duit-smoke-api
               exit 1
             fi
@@ -237,7 +259,6 @@ jobs:
         run: |
           docker rm --force \
             duit-smoke-api \
-            duit-smoke-ocr \
             duit-smoke-postgres \
             duit-smoke-redis
           docker network rm duit-supply-chain-smoke
@@ -274,7 +295,6 @@ jobs:
         run: |
           docker rm --force \
             duit-smoke-api \
-            duit-smoke-ocr \
             duit-smoke-postgres \
             duit-smoke-redis 2>/dev/null || true
           docker network rm duit-supply-chain-smoke 2>/dev/null || true

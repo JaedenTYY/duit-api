@@ -214,6 +214,19 @@ class ClaudeStatementParsingProvider(
     }
 }
 
+@Component
+class GeminiStatementParsingProvider(
+    objectMapper: ObjectMapper,
+    private val transport: GeminiJsonTransport
+) : JsonAiStatementParsingProvider(objectMapper) {
+    override val name = "gemini"
+
+    override fun parse(rawText: String): Mono<List<StatementDraftRow>> =
+        transport.generate("$SYSTEM_PROMPT Include every transaction row.", prompt(rawText), 32_768)
+            .map(::parsePayload)
+            .onErrorMap(StatementValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+}
+
 @Service
 class StatementParsingService(
     providers: List<StatementParsingProvider>,
