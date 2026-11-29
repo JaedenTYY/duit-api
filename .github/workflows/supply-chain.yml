@@ -206,7 +206,7 @@ jobs:
           trap 'rm -f "$vision_dir/private.pem" "$vision_dir/vision.json"; rmdir "$vision_dir"' EXIT
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$vision_dir/private.pem" 2>/dev/null
           jq -n --rawfile key "$vision_dir/private.pem" \
-            '{type:"service_account",project_id:"duit-synthetic",private_key_id:"ci",
+            '{type:"service_account",project_id:"duit-synthetic",client_id:"100000000000000000001",private_key_id:"ci",
               private_key:$key,client_email:"vision@duit-synthetic.iam.gserviceaccount.com",
               token_uri:"https://oauth2.googleapis.com/token"}' > "$vision_dir/vision.json"
           rm "$vision_dir/private.pem"
