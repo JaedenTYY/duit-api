@@ -14,9 +14,15 @@ creates a transaction. Receipt total remains authoritative. Item/subtotal
 discrepancies remain review signals rather than a new reconciliation requirement.
 
 Production explicitly selects `OCR_PROVIDER=google-vision`, `AI_PROVIDER=gemini`,
-`INSIGHT_AI_PROVIDER=gemini`, `APP_MOCK_AI=false`, `STATEMENT_PROVIDER=qwen`,
-`GMAIL_PROVIDER=google`, and `GMAIL_AI_PROVIDER=qwen`. Statements may also select
-`claude`; the legacy `STATEMENT_PROVIDER=ai` alias uses `STATEMENT_AI_PROVIDER`.
+`INSIGHT_AI_PROVIDER=gemini`, `APP_MOCK_AI=false`, `STATEMENT_PROVIDER=gemini`,
+`STATEMENT_AI_PROVIDER=gemini`, `GMAIL_PROVIDER=google`, and
+`GMAIL_AI_PROVIDER=gemini`. Statement and email extraction also support Claude
+and Qwen. The legacy `STATEMENT_PROVIDER=ai` alias uses `STATEMENT_AI_PROVIDER`.
+Gemini statement extraction requests up to 32,768 output tokens, with the shared
+500-row validation limit. Gmail extraction uses `GEMINI_MAX_OUTPUT_TOKENS`.
+Both adapters require a completed candidate and reject refusals and output
+truncation before parsing. Confirm that the selected Gemini model supports the
+statement output budget before staging.
 The sidecar remains optional and production Vision needs no Python service.
 
 Normal `prod`/`production` profiles reject all mock providers, including when
