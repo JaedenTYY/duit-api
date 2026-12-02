@@ -1,0 +1,52 @@
+name: "Feature request"
+description: "Propose a new capability and define its intended outcome."
+labels: ["feature", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic data and redact sensitive details. Follow the [private security reporting instructions](https://github.com/JaedenTYY/duit-api/security/policy) for suspected vulnerabilities."
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Problem statement"
+      description: "Describe the current limitation and the affected users."
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed feature"
+      description: "Describe the capability you want."
+    validations:
+      required: true
+  - type: textarea
+    id: value
+    attributes:
+      label: "User value"
+      description: "Explain how this helps users."
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: "Scope"
+      description: "Describe the behavior or surfaces affected."
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "Acceptance criteria"
+      description: "List observable outcomes and edge cases."
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: "Dependencies"
+      description: "Link known dependencies or state that they are unknown."
+  - type: textarea
+    id: excluded
+    attributes:
+      label: "Out of scope"
+      description: "Record explicit exclusions or state that none are known."

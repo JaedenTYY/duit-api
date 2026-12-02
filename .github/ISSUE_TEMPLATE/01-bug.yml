@@ -1,0 +1,74 @@
+name: "Bug report"
+description: "Report reproducible behavior that differs from expectations."
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic data and redact sensitive details. Follow the [private security reporting instructions](https://github.com/JaedenTYY/duit-api/security/policy) for suspected vulnerabilities."
+  - type: textarea
+    id: summary
+    attributes:
+      label: "Summary"
+      description: "Describe the problem in one or two sentences."
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Environment"
+      description: "Browser, OS, deployment or local setup."
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: "Affected release or commit"
+      description: "Use a release name or commit SHA."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+      description: "Use synthetic data and list the smallest repeatable steps."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behavior"
+      description: "Describe the expected result."
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual behavior"
+      description: "Describe what actually happened."
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: "Severity"
+      description: "Choose the current user impact."
+      options:
+        - "Critical"
+        - "High"
+        - "Medium"
+        - "Low"
+        - "Needs triage"
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Supporting evidence"
+      description: "Add redacted logs, request IDs or screenshots if available."
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "Acceptance criteria"
+      description: "Describe what a successful fix must demonstrate."
+    validations:
+      required: true
