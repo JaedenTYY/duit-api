@@ -5,6 +5,11 @@ VALUES
     ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'user-a@example.test', '$2a$12$synthetic.not.used.for.authentication.checks', 'Synthetic User A', 'MYR'),
     ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'user-b@example.test', '$2a$12$synthetic.not.used.for.authentication.checks', 'Synthetic User B', 'SGD');
 
+INSERT INTO user_financial_habits (user_id, primary_goal)
+VALUES
+    ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'SAVE'),
+    ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 'TRACK');
+
 INSERT INTO merchants (id, name, canonical, category_id)
 SELECT 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'Synthetic Shared Merchant', 'synthetic-shared-merchant', id
 FROM categories WHERE name = 'Food & Dining';

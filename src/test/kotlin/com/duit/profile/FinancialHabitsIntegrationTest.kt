@@ -3,6 +3,7 @@ package com.duit.profile
 import com.duit.privacy.DeletionGuard
 import com.ninjasquad.springmockk.MockkBean
 import kotlinx.coroutines.reactor.awaitSingle
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -24,7 +25,7 @@ import java.util.UUID
 @Tag("database-integration")
 @Testcontainers
 @ActiveProfiles("test")
-@SpringBootTest(properties = ["spring.flyway.enabled=true", "app.mock-ai=true"])
+@SpringBootTest(properties = ["spring.flyway.enabled=true"])
 class FinancialHabitsIntegrationTest {
     @Autowired
     private lateinit var repository: FinancialHabitsRepository
@@ -43,21 +44,31 @@ class FinancialHabitsIntegrationTest {
     fun `returns null before onboarding, then upserts in place and stays owner scoped`() = runBlocking {
         val userA = insertUser()
         val userB = insertUser()
-        assertNull(repository.findByUserId(userA))
+        assertNull(repository.findByUserId(userA).awaitSingleOrNull())
 
-        val first = repository.upsert(userA, answers)
-        val second = repository.upsert(userA, answers.copy(primaryGoal = FinancialGoal.CATCH_UNUSUAL))
+        val first = repository.upsert(userA, answers).awaitSingle()
+        val second = repository.upsert(userA, answers.copy(primaryGoal = FinancialGoal.CATCH_UNUSUAL)).awaitSingle()
 
-        assertEquals(FinancialGoal.CATCH_UNUSUAL, repository.findByUserId(userA)?.primaryGoal)
+        assertEquals(FinancialGoal.CATCH_UNUSUAL, repository.findByUserId(userA).awaitSingleOrNull()?.primaryGoal)
         assertEquals(first.createdAt, second.createdAt)
-        assertNull(repository.findByUserId(userB))
+        assertNull(repository.findByUserId(userB).awaitSingleOrNull())
         assertEquals(1L, countFor(userA))
+    }
+
+    @Test
+    fun `skipping records completion and replay does not change timestamps`() = runBlocking {
+        val userId = insertUser()
+        val first = repository.upsert(userId, SaveFinancialHabitsRequest()).awaitSingle()
+        assertNull(first.primaryGoal)
+        assertEquals(first, repository.upsert(userId, SaveFinancialHabitsRequest()).awaitSingle())
+        assertEquals(first, repository.findByUserId(userId).awaitSingle())
+        assertEquals(1L, countFor(userId))
     }
 
     @Test
     fun `deleting the user cascades their habits`() = runBlocking {
         val userId = insertUser()
-        repository.upsert(userId, answers)
+        repository.upsert(userId, answers).awaitSingle()
 
         databaseClient.sql("DELETE FROM users WHERE id = :id").bind("id", userId).fetch().rowsUpdated().awaitSingle()
 

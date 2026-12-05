@@ -10,26 +10,28 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
+import reactor.core.publisher.Mono
 import java.util.UUID
 
-// No service layer: there is no domain logic beyond an owner-scoped read and upsert.
 @RestController
 @RequestMapping("/financial-habits")
 class FinancialHabitsController(
-    private val repository: FinancialHabitsRepository
+    private val service: FinancialHabitsService
 ) {
     @GetMapping
-    suspend fun getFinancialHabits(
+    fun getFinancialHabits(
         @AuthenticationPrincipal userId: UUID,
         exchange: ServerWebExchange
-    ): ApiResponse<FinancialHabitsStateResponse> =
-        FinancialHabitsStateResponse(repository.findByUserId(userId)).toApiResponse(exchange)
+    ): Mono<ApiResponse<FinancialHabitsStateResponse>> =
+        service.get(userId)
+            .map { it.toApiResponse(exchange) }
 
     @PutMapping
-    suspend fun saveFinancialHabits(
+    fun saveFinancialHabits(
         @AuthenticationPrincipal userId: UUID,
         @Valid @RequestBody request: SaveFinancialHabitsRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<FinancialHabitsResponse> =
-        repository.upsert(userId, request).toApiResponse(exchange)
+    ): Mono<ApiResponse<FinancialHabitsResponse>> =
+        service.save(userId, request)
+            .map { it.toApiResponse(exchange) }
 }

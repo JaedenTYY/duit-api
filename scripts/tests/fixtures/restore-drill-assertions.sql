@@ -8,6 +8,7 @@ BEGIN
     FOR expected IN
         SELECT * FROM (VALUES
             ('users', 2::bigint),
+            ('user_financial_habits', 2::bigint),
             ('transactions', 2::bigint),
             ('insights', 1::bigint),
             ('anomaly_alerts', 1::bigint),
@@ -41,7 +42,7 @@ END $$;
 DO $$
 BEGIN
     IF (SELECT string_agg(version, ',' ORDER BY installed_rank)
-        FROM flyway_schema_history WHERE success) <> '1,2,3,4,5,6,7,8,9,10,11,11.1,11.2' THEN
+        FROM flyway_schema_history WHERE success) <> '1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13' THEN
         RAISE EXCEPTION 'flyway history mismatch';
     END IF;
     IF (SELECT amount FROM transactions
@@ -56,6 +57,14 @@ BEGIN
     IF (SELECT count(*) FROM transactions
         WHERE user_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') <> 1 THEN
         RAISE EXCEPTION 'user B isolation mismatch';
+    END IF;
+    IF (SELECT primary_goal FROM user_financial_habits
+        WHERE user_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa') IS DISTINCT FROM 'SAVE' THEN
+        RAISE EXCEPTION 'user A habits mismatch';
+    END IF;
+    IF (SELECT primary_goal FROM user_financial_habits
+        WHERE user_id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb') IS DISTINCT FROM 'TRACK' THEN
+        RAISE EXCEPTION 'user B habits mismatch';
     END IF;
     IF (SELECT count(DISTINCT merchant_id) FROM user_merchant_category_preferences) <> 1 THEN
         RAISE EXCEPTION 'shared merchant mismatch';

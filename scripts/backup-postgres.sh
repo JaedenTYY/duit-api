@@ -127,10 +127,13 @@ initial_metadata="$(capture_source_metadata)" || \
     recovery_fail "${DUIT_STAGE_PREFLIGHT}" infrastructure "${DUIT_EXIT_INFRASTRUCTURE}"
 metadata_preflight="$(jq --compact-output --sort-keys . <<<"${initial_metadata}")" || \
     recovery_fail "${DUIT_STAGE_PREFLIGHT}" integrity "${DUIT_EXIT_INTEGRITY}"
-migration_versions="$(jq -r '[.flyway_history[] | select(.success) | .version] | join(",")' <<<"${metadata_preflight}")"
-[[ "${migration_versions}" == 1,2,3,4,5,6,7,8,9,10,11,11.1,11.2 ]] || \
-    recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
-jq --exit-status '(.flyway_history | length == 13) and all(.flyway_history[]; .success == true)' \
+migration_versions="$(jq -r '[.flyway_history[].version] | join(",")' <<<"${metadata_preflight}")"
+case "${migration_versions}" in
+    "${DUIT_FLYWAY_LEGACY_VERSIONS}") flyway_level=11.2 ;;
+    "${DUIT_FLYWAY_CURRENT_VERSIONS}") flyway_level=13 ;;
+    *) recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}" ;;
+esac
+jq --exit-status 'all(.flyway_history[]; .success == true)' \
     <<<"${metadata_preflight}" >/dev/null || \
     recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}"
 extensions_json="$(jq --compact-output --sort-keys '.required_extensions' <<<"${metadata_preflight}")"
@@ -268,6 +271,7 @@ jq --null-input \
     --arg archive_sha256 "${archive_sha256}" \
     --arg plaintext_sha256 "${plaintext_sha256}" \
     --argjson extensions "${extensions_json}" \
+    --argjson flyway_level "${flyway_level}" \
     --argjson flyway "${flyway_json}" \
     --argjson database_size "${database_size}" \
     --argjson plaintext_size "${plaintext_size}" \
@@ -311,7 +315,7 @@ jq --null-input \
       },
       database: {
         format: "pg_dump-custom-v1",
-        flyway_required_level: 11.2,
+        flyway_required_level: $flyway_level,
         flyway_history: $flyway,
         required_extensions: $extensions
       },
@@ -334,7 +338,7 @@ jq --null-input \
       },
       included_state: [
         "postgresql-authoritative-business-data",
-        "flyway-schema-history-v1-v11.2",
+        ("flyway-schema-history-v1-v" + ($flyway_level | tostring)),
         "shared-categories-and-merchants",
         "encrypted-gmail-provider-credential-representation"
       ],

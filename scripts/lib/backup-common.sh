@@ -40,6 +40,9 @@ readonly DUIT_STAGE_PRIVACY_RECONCILIATION=privacy_reconciliation
 readonly DUIT_STAGE_RETENTION=retention
 readonly DUIT_STAGE_COMPLETE=complete
 
+readonly DUIT_FLYWAY_LEGACY_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2'
+readonly DUIT_FLYWAY_CURRENT_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13'
+
 DUIT_RECOVERY_LOCK_OWNED=0
 DUIT_RECOVERY_LOCK_FILE=
 DUIT_RECOVERY_LOCK_KEEPER_PID=
@@ -519,7 +522,10 @@ verify_artifact_set() {
         --arg signature "${MANIFEST_SIGNATURE_ALGORITHM}" \
         --arg checksum "${CHECKSUM_ALGORITHM}" \
         --arg age_binary_sha256 "${AGE_BINARY_SHA256}" \
+        --arg legacy_versions "${DUIT_FLYWAY_LEGACY_VERSIONS}" \
+        --arg current_versions "${DUIT_FLYWAY_CURRENT_VERSIONS}" \
         --arg jq_binary_sha256 "${JQ_BINARY_SHA256}" '
+      [.database.flyway_history[].version] as $versions |
       .schema_version == 1 and
       .backup_id == $backup_id and
       .algorithms.canonical_json == $canonical_json and
@@ -536,8 +542,8 @@ verify_artifact_set() {
       (.source.pg_restore_binary_sha256 | test("^[0-9a-f]{64}$")) and
       (.source.metadata_snapshot_sha256 | test("^[0-9a-f]{64}$")) and
       .source.metadata_stability == "verified-before-and-after-pg-dump" and
-      .database.flyway_required_level == 11.2 and
-      ([.database.flyway_history[].version] == ["1","2","3","4","5","6","7","8","9","10","11","11.1","11.2"]) and
+      (($versions == ($legacy_versions | split(",")) and .database.flyway_required_level == 11.2) or
+       ($versions == ($current_versions | split(",")) and .database.flyway_required_level == 13)) and
       all(.database.flyway_history[]; .success == true) and
       (.database.required_extensions | has("pgcrypto") and has("timescaledb") and has("vector")) and
       (.archive.sha256 | test("^[0-9a-f]{64}$")) and
