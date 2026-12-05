@@ -97,7 +97,7 @@ user preferences and exact/system merchant resolution continue normally.
 | Gmail exchange / refresh / profile / list / fetch | 15 s each | sync 300 s |
 | Entire Gmail sync including parsing and persistence | 240 s absolute | sync 300 s |
 | Gmail AI parsing | 35 s | sync 300 s |
-| Weekly narrative including fallback trigger | 35 s | insights 120 s |
+| Weekly narrative | 35 s | insights 120 s |
 | Embeddings | 15 s | semantic 30 s |
 | Gmail revoke | existing privacy timeout (default 5 s) | privacy/disconnect workflow |
 
@@ -200,7 +200,7 @@ This adds one ErrorCode enum value; OpenAPI and the frontend generated contract 
 regenerated only as required by that addition. Domain validation retains existing 4xx
 codes, and invalid selected configuration fails startup. No vendor codes,
 upstream bodies, request URLs, credentials, or source documents are public messages.
-ProviderFailure intentionally retains no upstream cause. Insight fallback logs no
+ProviderFailure intentionally retains no upstream cause. Insight provider failures expose no
 exception message. Gemini keys use a header, not a URL query. Revocation retains its
 separate privacy outcome taxonomy and redacted logging.
 

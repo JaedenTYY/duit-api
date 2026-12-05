@@ -3,7 +3,8 @@ package com.duit.insight
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.mockk.every
 import io.mockk.mockk
-import org.junit.jupiter.api.Assertions.assertEquals
+import com.duit.provider.ProviderFailure
+import com.duit.provider.ProviderFailureReason
 import org.junit.jupiter.api.Test
 import reactor.core.publisher.Mono
 import reactor.test.StepVerifier
@@ -21,31 +22,27 @@ class InsightNarrativeServiceTest {
     )
 
     @Test
-    fun `uses rule based fallback when provider returns invalid JSON`() {
+    fun `rejects an invalid provider response without a fabricated narrative`() {
         every { aiService.selectedProvider() } returns provider
         every { provider.name } returns "test"
         every { promptBuilder.build(any()) } returns "structured prompt"
         every { provider.generate(any()) } returns Mono.just("not-json")
 
         StepVerifier.create(service.generate(snapshot()))
-            .assertNext {
-                assertEquals("Your spending increased this week", it.headline)
-                assertEquals(RiskLevel.HIGH, it.riskLevel)
-                assertEquals(1, it.recommendations.size)
-            }
-            .verifyComplete()
+            .expectErrorMatches { it is ProviderFailure && it.reason == ProviderFailureReason.INVALID_RESPONSE }
+            .verify()
     }
 
     @Test
-    fun `uses rule based fallback when provider call fails`() {
+    fun `propagates a sanitized provider outage without a fabricated narrative`() {
         every { aiService.selectedProvider() } returns provider
         every { provider.name } returns "test"
         every { promptBuilder.build(any()) } returns "structured prompt"
-        every { provider.generate(any()) } returns Mono.error(IllegalStateException("upstream unavailable"))
+        every { provider.generate(any()) } returns Mono.error(ProviderFailure(ProviderFailureReason.UNAVAILABLE))
 
         StepVerifier.create(service.generate(snapshot()))
-            .expectNextMatches { it.summary.contains("RM 120.00") }
-            .verifyComplete()
+            .expectError(ProviderFailure::class.java)
+            .verify()
     }
 
     private fun snapshot() = WeeklySpendingSnapshot(
