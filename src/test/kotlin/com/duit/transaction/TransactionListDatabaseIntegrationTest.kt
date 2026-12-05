@@ -22,7 +22,7 @@ import java.util.UUID
 @Tag("database-integration")
 @Testcontainers
 @ActiveProfiles("test")
-@SpringBootTest(properties = ["spring.flyway.enabled=true", "app.mock-ai=true"])
+@SpringBootTest(properties = ["spring.flyway.enabled=true"])
 class TransactionListDatabaseIntegrationTest {
     @Autowired private lateinit var db: DatabaseClient
     @Autowired private lateinit var service: TransactionService

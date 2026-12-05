@@ -35,27 +35,27 @@ class ProviderConfigurationTest {
         }
     }
 
-    private fun mockEnvironment(profile: String) = MockEnvironment().apply {
-        setActiveProfiles(profile)
-        withProperty("ai.provider", "mock"); withProperty("insight.ai-provider", "mock")
-        withProperty("ocr.provider", "mock"); withProperty("gmail.provider", "mock")
-        withProperty("statement.provider", "mock"); withProperty("embedding.provider", "mock")
+    private fun syntheticEnvironment() = MockEnvironment().apply {
+        setActiveProfiles("dev")
+        withProperty("gemini.api-key", "unit-test-key")
+        withProperty("gemini.model", "gemini-test")
+        withProperty("gemini.base-url", "https://example.test")
     }
+
     @Test
-    fun `production rejects financial mocks but dev test and demo remain usable`() {
-        for (profile in listOf("dev", "test", "demo")) ProviderConfigurationValidator(mockEnvironment(profile)).validate()
-        for (profile in listOf("prod", "production")) {
-            assertThrows(IllegalArgumentException::class.java) { ProviderConfigurationValidator(mockEnvironment(profile)).validate() }
+    fun `all application profiles reject configured runtime mocks`() {
+        for (profile in listOf("dev", "test", "demo", "prod", "production")) {
+            for (key in listOf("ai.provider", "insight.ai-provider", "ocr.provider", "gmail.provider",
+                "statement.provider", "embedding.provider")) {
+                val env = syntheticEnvironment().withProperty(key, "mock").apply { setActiveProfiles(profile) }
+                assertThrows(IllegalArgumentException::class.java) { ProviderConfigurationValidator(env).validate() }
+            }
         }
     }
-    @Test
-    fun `production cannot bypass guard by adding demo profile`() {
-        val env = mockEnvironment("prod").apply { setActiveProfiles("prod", "demo") }
-        assertThrows(IllegalArgumentException::class.java) { ProviderConfigurationValidator(env).validate() }
-    }
+
     @Test
     fun `selected Gemini requires valid credentials URL and limits without live calls`() {
-        val env = mockEnvironment("dev").withProperty("ai.provider", "gemini")
+        val env = syntheticEnvironment().withProperty("gemini.api-key", "")
             .withProperty("gemini.model", "gemini-test")
             .withProperty("gemini.base-url", "https://example.test")
         assertThrows(IllegalArgumentException::class.java) { ProviderConfigurationValidator(env).validate() }
@@ -68,7 +68,7 @@ class ProviderConfigurationTest {
     }
     @Test
     fun `Qwen incompatible dimensions fail before first request`() {
-        val env = mockEnvironment("dev").withProperty("embedding.provider", "qwen")
+        val env = syntheticEnvironment().withProperty("embedding.provider", "qwen")
         assertThrows(IllegalArgumentException::class.java) { ProviderConfigurationValidator(env).validate() }
     }
 }

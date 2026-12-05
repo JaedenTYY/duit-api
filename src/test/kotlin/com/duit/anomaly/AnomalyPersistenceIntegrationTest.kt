@@ -36,7 +36,6 @@ import java.util.UUID
 @SpringBootTest(
     properties = [
         "spring.flyway.enabled=true",
-        "app.mock-ai=true",
         "app.anomaly.hst.tree-count=3",
         "app.anomaly.hst.max-depth=4",
         "app.anomaly.hst.window-size=4",
@@ -106,7 +105,7 @@ class AnomalyPersistenceIntegrationTest {
             .collectList()
             .awaitSingle()
 
-        assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2"), migrations.map { it.first })
+        assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13"), migrations.map { it.first })
         assertTrue(migrations.all { it.second })
         assertTrue(
             columns.containsAll(

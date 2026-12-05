@@ -43,7 +43,7 @@ class ProviderMetrics(private val registry: MeterRegistry) {
 
     companion object {
         internal const val CONTEXT_KEY = "duit.provider.metrics"
-        private val PROVIDERS = setOf("mock", "disabled", "google", "google-vision", "sidecar", "gemini", "qwen", "claude", "huggingface")
+        private val PROVIDERS = setOf("disabled", "google", "google-vision", "sidecar", "gemini", "qwen", "claude", "huggingface")
     }
 }
 

@@ -14,7 +14,7 @@ creates a transaction. Receipt total remains authoritative. Item/subtotal
 discrepancies remain review signals rather than a new reconciliation requirement.
 
 Production explicitly selects `OCR_PROVIDER=google-vision`, `AI_PROVIDER=gemini`,
-`INSIGHT_AI_PROVIDER=gemini`, `APP_MOCK_AI=false`, `STATEMENT_PROVIDER=gemini`,
+`INSIGHT_AI_PROVIDER=gemini`, `STATEMENT_PROVIDER=gemini`,
 `STATEMENT_AI_PROVIDER=gemini`, `GMAIL_PROVIDER=google`, and
 `GMAIL_AI_PROVIDER=gemini`. Statement and email extraction also support Claude
 and Qwen. The legacy `STATEMENT_PROVIDER=ai` alias uses `STATEMENT_AI_PROVIDER`.
@@ -25,10 +25,10 @@ truncation before parsing. Confirm that the selected Gemini model supports the
 statement output budget before staging.
 The sidecar remains optional and production Vision needs no Python service.
 
-Normal `prod`/`production` profiles reject all mock providers, including when
-combined with `demo`. Dev/test/demo profiles retain explicitly selected mocks.
-APP_MOCK_AI overrides receipt and insight AI only. The test profile selects
-mock OCR/AI/embeddings so context startup never initializes a real Vision client.
+All runtime profiles reject mock provider selectors. Tests use synthetic credentials
+and controlled fixtures in test sources only. Use `GMAIL_PROVIDER=disabled` where
+Gmail is intentionally unavailable. Embeddings stay disabled until research
+qualification establishes model and corpus compatibility.
 
 ## Architectural decision: one 384-dimensional model and compatible corpus
 
@@ -97,7 +97,7 @@ user preferences and exact/system merchant resolution continue normally.
 | Gmail exchange / refresh / profile / list / fetch | 15 s each | sync 300 s |
 | Entire Gmail sync including parsing and persistence | 240 s absolute | sync 300 s |
 | Gmail AI parsing | 35 s | sync 300 s |
-| Weekly narrative including fallback trigger | 35 s | insights 120 s |
+| Weekly narrative | 35 s | insights 120 s |
 | Embeddings | 15 s | semantic 30 s |
 | Gmail revoke | existing privacy timeout (default 5 s) | privacy/disconnect workflow |
 
@@ -200,7 +200,7 @@ This adds one ErrorCode enum value; OpenAPI and the frontend generated contract 
 regenerated only as required by that addition. Domain validation retains existing 4xx
 codes, and invalid selected configuration fails startup. No vendor codes,
 upstream bodies, request URLs, credentials, or source documents are public messages.
-ProviderFailure intentionally retains no upstream cause. Insight fallback logs no
+ProviderFailure intentionally retains no upstream cause. Insight provider failures expose no
 exception message. Gemini keys use a header, not a URL query. Revocation retains its
 separate privacy outcome taxonomy and redacted logging.
 

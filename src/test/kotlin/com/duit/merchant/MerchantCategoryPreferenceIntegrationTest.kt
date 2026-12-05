@@ -38,7 +38,6 @@ import java.util.UUID
 @SpringBootTest(
     properties = [
         "spring.flyway.enabled=true",
-        "app.mock-ai=true",
         "app.anomaly.hst.tree-count=3",
         "app.anomaly.hst.max-depth=4",
         "app.anomaly.hst.window-size=4",
@@ -85,7 +84,7 @@ class MerchantCategoryPreferenceIntegrationTest {
             .collectList()
             .awaitSingle()
 
-        assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2"), versions)
+        assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13"), versions)
         assertTrue(constraints.any { it.contains("pkey") })
         assertTrue(constraints.any { it.contains("user_id_fkey") })
         assertTrue(constraints.any { it.contains("merchant_id_fkey") })

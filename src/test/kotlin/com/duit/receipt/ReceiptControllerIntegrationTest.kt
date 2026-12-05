@@ -38,7 +38,6 @@ import java.time.Instant
     properties = [
         "ocr.provider=integration-ocr",
         "ai.provider=integration-ai",
-        "app.mock-ai=false",
         "receipt.max-image-bytes=4"
     ]
 )

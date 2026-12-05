@@ -34,7 +34,7 @@ import java.util.UUID
 @Tag("database-integration")
 @Testcontainers
 @ActiveProfiles("test")
-@SpringBootTest(properties = ["spring.flyway.enabled=true", "app.mock-ai=true"])
+@SpringBootTest(properties = ["spring.flyway.enabled=true"])
 class AccountDeletionDatabaseIntegrationTest {
     @Autowired
     private lateinit var databaseClient: DatabaseClient
@@ -86,6 +86,15 @@ class AccountDeletionDatabaseIntegrationTest {
             .isZero()
         assertThat(scalar("SELECT COUNT(*) FROM email_extractions WHERE transaction_id = '$TX_A'"))
             .isZero()
+        Unit
+    }
+
+    @Test
+    fun `exported habits are scoped to the account owner`() = runBlocking {
+        val alice = exportRepository.profile(USER_A).awaitSingle()
+        val bob = exportRepository.profile(USER_B).awaitSingle()
+        assertThat(alice.financialHabits?.primaryGoal?.name).isEqualTo("SAVE")
+        assertThat(bob.financialHabits?.primaryGoal?.name).isEqualTo("TRACK")
         Unit
     }
 
@@ -246,6 +255,7 @@ class AccountDeletionDatabaseIntegrationTest {
     }
 
     private suspend fun userOwnedCounts(userId: UUID): Map<String, Long> = linkedMapOf(
+        "user_financial_habits" to scalar("SELECT COUNT(*) FROM user_financial_habits WHERE user_id = '$userId'"),
         "users" to scalar("SELECT COUNT(*) FROM users WHERE id = '$userId'"),
         "transactions" to scalar("SELECT COUNT(*) FROM transactions WHERE user_id = '$userId'"),
         "insights" to scalar("SELECT COUNT(*) FROM insights WHERE user_id = '$userId'"),
@@ -374,6 +384,8 @@ class AccountDeletionDatabaseIntegrationTest {
               INSERT INTO users(id,email,password_hash,full_name) VALUES
                 ('$USER_A','a@example.test','hash-a','User A'),
                 ('$USER_B','b@example.test','hash-b','User B');
+              INSERT INTO user_financial_habits(user_id,primary_goal) VALUES
+                ('$USER_A','SAVE'), ('$USER_B','TRACK');
               INSERT INTO merchants(id,name,canonical,category_id) VALUES
                 ('$MERCHANT','Shared merchant','item7sharedmerchant',food)
                 ON CONFLICT (id) DO NOTHING;
@@ -481,6 +493,7 @@ class AccountDeletionDatabaseIntegrationTest {
 
         private val PERSONAL_DATA_TABLES = listOf(
             PersonalDataTable("users", PersonalDataLifecycle.ACCOUNT_ROOT, exportEntry = "profile.json"),
+            PersonalDataTable("user_financial_habits", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "profile.json"),
             PersonalDataTable("transactions", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "transactions.csv"),
             PersonalDataTable("receipt_extractions", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "receipts.json"),
             PersonalDataTable("receipt_items", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "receipt-items.json"),

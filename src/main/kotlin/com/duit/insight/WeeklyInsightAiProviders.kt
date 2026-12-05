@@ -135,29 +135,10 @@ class GeminiWeeklyInsightAiProvider(
     }
 }
 
-@Component
-class MockWeeklyInsightAiProvider : WeeklyInsightAiProvider {
-    override val name = "mock"
-
-    override fun generate(prompt: String): Mono<String> = Mono.just(
-        """
-        {
-          "headline": "Your weekly spending snapshot is ready",
-          "summary": "Your latest seven days have been compared with the previous week.",
-          "findings": ["Your category mix shows where most of this week's spending went."],
-          "recommendations": ["Review your largest category and set a realistic limit for next week."],
-          "positiveNote": "A weekly review is a strong step toward more intentional spending.",
-          "riskLevel": "LOW"
-        }
-        """.trimIndent()
-    )
-}
-
 @Service
 class WeeklyInsightAiService(
     providers: List<WeeklyInsightAiProvider>,
-    @Value("\${insight.ai-provider:gemini}") private val configuredProvider: String,
-    @Value("\${app.mock-ai:false}") private val mockAi: Boolean
+    @Value("\${insight.ai-provider:gemini}") private val configuredProvider: String
 ) {
     private val providersByName = providerRegistry(providers) { it.name }
 
@@ -165,7 +146,7 @@ class WeeklyInsightAiService(
     fun validateSelection() { selectedProvider() }
 
     fun selectedProvider(): WeeklyInsightAiProvider {
-        val providerName = if (mockAi) "mock" else configuredProvider.trim().lowercase()
+        val providerName = configuredProvider.trim().lowercase()
         return providersByName[providerName]
             ?: throw InsightGenerationException(
                 "Unsupported insight AI provider '$providerName'. Supported providers: ${providersByName.keys.sorted()}"

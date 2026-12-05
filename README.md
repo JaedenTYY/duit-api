@@ -258,16 +258,6 @@ compliance or immediate deletion from backups/providers.
 
 ## Provider Configuration
 
-Development mock mode:
-
-```bash
-SPRING_PROFILES_ACTIVE=local \
-AI_PROVIDER=mock \
-OCR_PROVIDER=mock \
-APP_MOCK_AI=true \
-./gradlew bootRun
-```
-
 Google Vision OCR plus Gemini parsing:
 
 ```bash
@@ -276,7 +266,6 @@ GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/google-service-account.json \
 AI_PROVIDER=gemini \
 GEMINI_API_KEY=your_gemini_api_key \
 GEMINI_MODEL=gemini-flash-lite-latest \
-APP_MOCK_AI=false \
 ./gradlew bootRun
 ```
 
@@ -287,7 +276,6 @@ AI_PROVIDER=qwen \
 QWEN_API_KEY=your_qwen_api_key \
 QWEN_BASE_URL=https://dashscope-intl.aliyuncs.com/compatible-mode/v1 \
 QWEN_MODEL=qwen-plus \
-APP_MOCK_AI=false \
 ./gradlew bootRun
 ```
 
@@ -297,7 +285,6 @@ Claude:
 AI_PROVIDER=claude \
 CLAUDE_API_KEY=your_claude_api_key \
 CLAUDE_MODEL=claude-sonnet-4-20250514 \
-APP_MOCK_AI=false \
 ./gradlew bootRun
 ```
 

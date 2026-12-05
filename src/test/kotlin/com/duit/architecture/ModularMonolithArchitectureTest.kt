@@ -33,14 +33,13 @@ class ModularMonolithArchitectureTest {
             .filter { "@RestController" in it.text }
             .flatMap { source ->
                 repositoryImport.findAll(source.text)
-                    .filterNot { source.relativePath == "src/main/kotlin/com/duit/demo/DemoSeedController.kt" }
                     .map { "${source.relativePath} imports ${it.value.removePrefix("import ")}" }
             }
             .toList()
 
         assertTrue(
             violations.isEmpty(),
-            "Controllers should depend on services, not repositories. Allowed exception: DemoSeedController dev/demo seed code.\n" +
+            "Controllers should depend on services, not repositories.\n" +
                 violations.joinToString("\n")
         )
     }
@@ -48,6 +47,12 @@ class ModularMonolithArchitectureTest {
     @Test
     fun `business feature packages do not import another feature repository without an explicit reason`() {
         val allowlist = setOf(
+            RepositoryImportAllowance(
+                importer = "privacy",
+                imported = "profile",
+                repository = "FinancialHabitsRepository",
+                reason = "the authenticated personal data export includes the owner's current financial habits"
+            ),
             RepositoryImportAllowance(
                 importer = "auth",
                 imported = "user",

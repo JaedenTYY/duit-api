@@ -43,22 +43,18 @@ class StatementService(
             .flatMap(::withRows)
             .switchIfEmpty(
                 rateLimitCoordinator.protectAfterRateCheck(permit) {
-                    val rawText = if (parsingService.isMockMode()) {
-                        Mono.just("")
-                    } else {
-                        textExtractor.extract(bytes)
-                            .flatMap { text ->
-                                when {
-                                    text.isBlank() -> Mono.error(
-                                        StatementValidationException("PDF contains no extractable text")
-                                    )
-                                    text.length > MAX_STATEMENT_TEXT_LENGTH -> Mono.error(
-                                        StatementValidationException("Extracted statement text is too large")
-                                    )
-                                    else -> Mono.just(text)
-                                }
+                    val rawText = textExtractor.extract(bytes)
+                        .flatMap { text ->
+                            when {
+                                text.isBlank() -> Mono.error(
+                                    StatementValidationException("PDF contains no extractable text")
+                                )
+                                text.length > MAX_STATEMENT_TEXT_LENGTH -> Mono.error(
+                                    StatementValidationException("Extracted statement text is too large")
+                                )
+                                else -> Mono.just(text)
                             }
-                    }
+                        }
                     rawText
                         .flatMap(parsingService::parse)
                         .flatMap { drafts ->

@@ -6,7 +6,6 @@ import io.mockk.mockk
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatIllegalArgumentException
 import org.junit.jupiter.api.Test
-import org.springframework.mock.env.MockEnvironment
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest
 import org.springframework.mock.web.server.MockServerWebExchange
 import com.duit.ratelimit.ClientIpResolver
@@ -32,7 +31,6 @@ class SecurityConfigTest {
             sessionSecurityMetrics = mockk<SessionSecurityMetrics>(relaxed = true),
             deletionMarkerStore = mockk(),
             corsAllowedOrigins = " https://one.example ,https://two.example, ,https://one.example ",
-            environment = MockEnvironment().withProperty("spring.profiles.active", "prod")
         )
 
         val exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/transactions").build())

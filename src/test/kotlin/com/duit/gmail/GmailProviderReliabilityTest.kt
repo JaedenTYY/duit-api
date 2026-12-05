@@ -44,6 +44,8 @@ class GmailProviderReliabilityTest {
         val guard = mockk<com.duit.privacy.DeletionGuard>()
         val userId = java.util.UUID.randomUUID()
         val connection = mockk<GmailConnection>()
+        every { messages.providerName } returns "google"
+        every { connection.encryptedRefreshToken } returns "encrypted-test-value"
         every { connection.status } returns GmailConnectionStatus.connected
         every { guard.ensureActive(userId) } returns Mono.empty()
         every { repository.findConnection(userId) } returns Mono.just(connection)

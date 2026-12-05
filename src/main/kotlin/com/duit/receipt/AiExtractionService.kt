@@ -3,7 +3,6 @@ package com.duit.receipt
 import com.duit.financial.FinancialDecimalPolicy
 import com.duit.financial.FinancialValidationException
 import com.duit.financial.SupportedCurrency
-import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import com.duit.provider.*
@@ -13,19 +12,15 @@ import jakarta.annotation.PostConstruct
 class AiExtractionService(
     providers: List<AiExtractionProvider>,
     @Value("\${ai.provider:gemini}") private val configuredProvider: String,
-    @Value("\${app.mock-ai:false}") private val mockAi: Boolean,
     @Value("\${receipt.max-ocr-chars:12000}") private val maxOcrChars: Int = 12000,
     private val providerMetrics: ProviderMetrics? = null
 ) {
-    private val logger = LoggerFactory.getLogger(AiExtractionService::class.java)
     private val providersByName = providerRegistry(providers) { it.name }
-
-    fun isMockMode(): Boolean = selectedProviderName() == "mock"
 
     @PostConstruct
     fun validateSelection() { selectedProvider() }
 
-    fun selectedProviderName(): String = if (mockAi) "mock" else configuredProvider.trim().lowercase()
+    fun selectedProviderName(): String = configuredProvider.trim().lowercase()
 
     fun selectedProvider(): AiExtractionProvider {
         val providerName = selectedProviderName()
@@ -35,9 +30,6 @@ class AiExtractionService(
 
     suspend fun extract(ocrText: String, ocrConfidence: Double): ExtractedReceiptData {
         val provider = selectedProvider()
-        if (provider.name == "mock") {
-            logger.warn("Using mock AI receipt extraction")
-        }
         if (ocrText.isBlank() || ocrText.length > maxOcrChars || !ocrConfidence.isFinite() || ocrConfidence !in 0.0..1.0) {
             throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         }

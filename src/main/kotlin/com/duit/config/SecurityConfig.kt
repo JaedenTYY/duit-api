@@ -16,8 +16,6 @@ import kotlinx.coroutines.reactor.mono
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
-import org.springframework.core.env.Environment
-import org.springframework.core.env.Profiles
 import org.springframework.security.authentication.ReactiveAuthenticationManager
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity
@@ -49,11 +47,9 @@ class SecurityConfig(
     private val sessionSecurityMetrics: SessionSecurityMetrics,
     private val deletionMarkerStore: DeletionMarkerStore,
     @Value("\${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}")
-    corsAllowedOrigins: String,
-    environment: Environment
+    corsAllowedOrigins: String
 ) {
     private val allowedCorsOrigins = parseAllowedOrigins(corsAllowedOrigins)
-    private val demoEnabled = environment.acceptsProfiles(Profiles.of("dev", "demo"))
 
     @Bean
     fun securityWebFilterChain(http: ServerHttpSecurity): SecurityWebFilterChain {
@@ -83,9 +79,6 @@ class SecurityConfig(
                         "/webjars/**"
                     ).permitAll()
                     .pathMatchers("/api/ping").permitAll()
-                if (demoEnabled) {
-                    exchanges.pathMatchers("/api/demo/**").permitAll()
-                }
                 exchanges
                     .pathMatchers("/actuator/health").permitAll()
                     .pathMatchers("/admin/**").hasRole("ADMIN")

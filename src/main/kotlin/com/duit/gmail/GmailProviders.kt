@@ -22,44 +22,6 @@ interface GmailMessageProvider {
 }
 
 @Component
-class MockGmailMessageProvider : GmailMessageProvider {
-    override val name = "mock"
-
-    override fun messages(connection: GmailConnection): Flux<GmailMessage> = Flux.fromIterable(
-        listOf(
-            GmailMessage(
-                "mock-grabfood-20260708",
-                "Grab <no-reply@grab.com>",
-                "Your GrabFood e-receipt",
-                Instant.parse("2026-07-08T11:30:00Z"),
-                "GrabFood order from Village Park Restaurant. Total paid RM 32.80 on 8 July 2026."
-            ),
-            GmailMessage(
-                "mock-tng-20260708",
-                "TNG eWallet <noreply@tngdigital.com.my>",
-                "Payment successful",
-                Instant.parse("2026-07-08T13:45:00Z"),
-                "You paid RM 18.50 to myNEWS using Touch 'n Go eWallet."
-            ),
-            GmailMessage(
-                "mock-shopee-20260709",
-                "Shopee <no-reply@shopee.com.my>",
-                "Your Shopee order is confirmed",
-                Instant.parse("2026-07-09T02:10:00Z"),
-                "Shopee order MY260709. Payment amount RM 67.40. Seller: Kaison Home."
-            ),
-            GmailMessage(
-                "mock-zus-20260709",
-                "ZUS Coffee <ereceipt@zuscoffee.com>",
-                "Your ZUS Coffee receipt",
-                Instant.parse("2026-07-09T07:15:00Z"),
-                "Iced Spanish Latte. Total MYR 13.90 at ZUS Coffee KL Sentral."
-            )
-        )
-    )
-}
-
-@Component
 class GoogleGmailMessageProvider(
     private val oauthClient: GoogleGmailOAuthClient,
     private val encryptionService: GmailTokenEncryptionService,
@@ -153,43 +115,23 @@ class GoogleGmailMessageProvider(
 @Service
 class GmailMessageProviderService(
     providers: List<GmailMessageProvider>,
-    @Value("\${gmail.provider:mock}") providerName: String,
+    @Value("\${gmail.provider:disabled}") providerName: String,
     private val providerMetrics: ProviderMetrics? = null
 ) {
-    private val selected = providerRegistry(providers) { it.name }[providerName.trim().lowercase()]
-        ?: throw GmailConnectionException("GMAIL_PROVIDER must be 'mock' or 'google'")
+    val providerName: String = providerName.trim().lowercase()
+    private val selected = if (this.providerName == "disabled") null else
+        providerRegistry(providers) { it.name }[this.providerName]
+            ?: throw GmailConnectionException("Unsupported Gmail provider")
 
-    val providerName: String get() = selected.name
-    fun messages(connection: GmailConnection): Flux<GmailMessage> =
-        providerMetrics.observeFlux(ProviderOperation.GMAIL_MESSAGES, selected.name) { selected.messages(connection) }
+    fun messages(connection: GmailConnection): Flux<GmailMessage> {
+        val provider = selected ?: return Flux.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
+        return providerMetrics.observeFlux(ProviderOperation.GMAIL_MESSAGES, provider.name) { provider.messages(connection) }
+    }
 }
 
 interface EmailReceiptParsingProvider {
     val name: String
     fun parse(message: GmailMessage): Mono<ParsedEmailReceipt>
-}
-
-@Component
-class MockEmailReceiptParsingProvider : EmailReceiptParsingProvider {
-    override val name = "mock"
-
-    override fun parse(message: GmailMessage): Mono<ParsedEmailReceipt> {
-        val parsed = when {
-            message.messageId.contains("grabfood") ->
-                receipt("Village Park Restaurant", "32.80", message.receivedAt)
-            message.messageId.contains("tng") ->
-                receipt("myNEWS", "18.50", message.receivedAt)
-            message.messageId.contains("shopee") ->
-                receipt("Shopee", "67.40", message.receivedAt)
-            message.messageId.contains("zus") ->
-                receipt("ZUS Coffee", "13.90", message.receivedAt)
-            else -> return Mono.error(GmailValidationException("Mock email is not a recognised eReceipt"))
-        }
-        return Mono.just(parsed)
-    }
-
-    private fun receipt(merchant: String, amount: String, occurredAt: Instant) =
-        ParsedEmailReceipt(merchant, BigDecimal(amount), "MYR", occurredAt)
 }
 
 abstract class JsonAiEmailReceiptParsingProvider(
@@ -345,21 +287,19 @@ class GeminiEmailReceiptParsingProvider(
 @Service
 class EmailReceiptParsingService(
     providers: List<EmailReceiptParsingProvider>,
-    @Value("\${gmail.provider:mock}") gmailProvider: String,
-    @Value("\${gmail.ai-provider:qwen}") aiProvider: String,
+    @Value("\${gmail.provider:disabled}") gmailProvider: String,
+    @Value("\${gmail.ai-provider:gemini}") aiProvider: String,
     private val providerMetrics: ProviderMetrics? = null
 ) {
     private val providersByName = providerRegistry(providers) { it.name }
-    private val providerName = if (gmailProvider.trim().lowercase() == "mock") {
-        "mock"
-    } else {
-        aiProvider.trim().lowercase()
-    }
+    private val enabled = gmailProvider.trim().equals("google", ignoreCase = true)
+    private val providerName = aiProvider.trim().lowercase()
 
     @jakarta.annotation.PostConstruct
-    fun validateSelection() { require(providersByName.containsKey(providerName)) { "Unsupported Gmail AI provider" } }
+    fun validateSelection() { require(!enabled || providersByName.containsKey(providerName)) { "Unsupported Gmail AI provider" } }
 
     fun parse(message: GmailMessage): Mono<ParsedEmailReceipt> {
+        if (!enabled) return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
         if (message.body.length > 50_000) return Mono.error(GmailValidationException("Email text is too large"))
         val provider = providersByName[providerName] ?: return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
         return providerMetrics.observeMono(ProviderOperation.GMAIL_PARSE, provider.name) {

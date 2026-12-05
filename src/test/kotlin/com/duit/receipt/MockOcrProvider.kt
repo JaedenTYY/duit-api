@@ -1,9 +1,7 @@
 package com.duit.receipt
 
 import org.slf4j.LoggerFactory
-import org.springframework.stereotype.Component
 
-@Component
 class MockOcrProvider : OcrProvider {
     override val name = "mock"
     private val logger = LoggerFactory.getLogger(MockOcrProvider::class.java)

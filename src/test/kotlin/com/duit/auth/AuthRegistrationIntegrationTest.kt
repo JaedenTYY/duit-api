@@ -40,7 +40,6 @@ import java.util.UUID
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     properties = [
         "spring.flyway.enabled=true",
-        "app.mock-ai=true"
     ]
 )
 class AuthRegistrationIntegrationTest {

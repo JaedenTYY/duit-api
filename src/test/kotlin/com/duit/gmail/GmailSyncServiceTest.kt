@@ -19,7 +19,9 @@ import java.util.UUID
 
 class GmailSyncServiceTest {
     private val repository = mockk<GmailRepository>()
-    private val providerService = mockk<GmailMessageProviderService>()
+    private val providerService = mockk<GmailMessageProviderService> {
+        every { providerName } returns "google"
+    }
     private val parsingService = mockk<EmailReceiptParsingService>()
     private val categoryResolutionService = mockk<MerchantCategoryResolutionService>()
     private val persistenceService = mockk<GmailExtractionPersistenceService>()

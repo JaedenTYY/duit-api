@@ -14,7 +14,6 @@ class ReceiptProviderPersistenceTest {
             val ai = mockk<AiExtractionService>()
             val persistence = mockk<ReceiptPersistenceService>()
             val transactions = mockk<com.duit.transaction.TransactionService>()
-            every { ai.isMockMode() } returns false
             if (failOcr) coEvery { ocr.performOcr(any(),any()) } throws ProviderFailure()
             else {
                 coEvery { ocr.performOcr(any(),any()) } returns OcrResult("Cafe Total 5",0.9,"fake")

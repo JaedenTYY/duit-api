@@ -21,37 +21,6 @@ interface StatementParsingProvider {
     fun parse(rawText: String): Mono<List<StatementDraftRow>>
 }
 
-@Component
-class MockStatementParsingProvider : StatementParsingProvider {
-    override val name = "mock"
-
-    override fun parse(rawText: String): Mono<List<StatementDraftRow>> = Mono.just(
-        listOf(
-            row("2026-07-02", "DUITNOW QR ZUS COFFEE KL SENTRAL", "ZUS Coffee", "13.90", StatementDirection.debit),
-            row("2026-07-03", "MYDEBIT 99 SPEEDMART BANGSAR", "99 Speedmart", "48.35", StatementDirection.debit),
-            row("2026-07-05", "GRAB ECOMMERCE PETALING JAYA", "Grab", "22.40", StatementDirection.debit),
-            row("2026-07-07", "SALARY CREDIT DUIT SDN BHD", "Duit Sdn Bhd", "3200.00", StatementDirection.credit),
-            row("2026-07-08", "FPX PAYMENT TNB BILL", "Tenaga Nasional", "118.60", StatementDirection.debit)
-        )
-    )
-
-    private fun row(
-        date: String,
-        description: String,
-        merchant: String,
-        amount: String,
-        direction: StatementDirection
-    ) = StatementDraftRow(
-        occurredAt = LocalDate.parse(date).atTime(LocalTime.NOON)
-            .atZone(ZoneId.of("Asia/Kuala_Lumpur")).toInstant(),
-        description = description,
-        merchantName = merchant,
-        amount = BigDecimal(amount),
-        currency = "MYR",
-        direction = direction
-    )
-}
-
 abstract class JsonAiStatementParsingProvider(
     private val objectMapper: ObjectMapper
 ) : StatementParsingProvider {
@@ -230,8 +199,8 @@ class GeminiStatementParsingProvider(
 @Service
 class StatementParsingService(
     providers: List<StatementParsingProvider>,
-    @Value("\${statement.provider:mock}") private val statementProvider: String,
-    @Value("\${statement.ai-provider:qwen}") private val aiProvider: String,
+    @Value("\${statement.provider:gemini}") private val statementProvider: String,
+    @Value("\${statement.ai-provider:gemini}") private val aiProvider: String,
     private val providerMetrics: ProviderMetrics? = null
 ) {
     private val providersByName = providerRegistry(providers) { it.name }
@@ -245,10 +214,8 @@ class StatementParsingService(
         return providersByName[name] ?: throw IllegalArgumentException("Unsupported statement provider")
     }
 
-    fun isMockMode(): Boolean = statementProvider.trim().lowercase() == "mock"
-
     fun parse(rawText: String): Mono<List<StatementDraftRow>> {
-        if (!isMockMode() && (rawText.isBlank() || rawText.length > 120_000)) {
+        if (rawText.isBlank() || rawText.length > 120_000) {
             return Mono.error(StatementValidationException("Invalid statement text length"))
         }
         return providerMetrics.observeMono(ProviderOperation.STATEMENT, selectedProvider().name) {

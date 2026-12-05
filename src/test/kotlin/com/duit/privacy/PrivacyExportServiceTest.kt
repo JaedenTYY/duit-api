@@ -1,5 +1,7 @@
 package com.duit.privacy
 
+import com.duit.profile.FinancialGoal
+import com.duit.profile.FinancialHabitsResponse
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import io.mockk.every
@@ -38,7 +40,8 @@ class PrivacyExportServiceTest {
         every { guard.ensureActive(userId) } returns Mono.empty()
         val now = Instant.parse("2026-08-02T00:00:00Z")
         every { repository.profile(userId) } returns Mono.just(
-            ExportProfile(userId, "person@example.test", "Person", "MYR", true, now, now)
+            ExportProfile(userId, "person@example.test", "Person", "MYR", true, now, now,
+                    FinancialHabitsResponse(null, null, null, null, FinancialGoal.SAVE, now, now))
         )
         every { repository.transactions(userId) } returns Flux.just(
             transaction("=Formula Merchant", now),
@@ -128,6 +131,8 @@ class PrivacyExportServiceTest {
             names.filter { it.endsWith(".json") }.forEach { name ->
                 mapper.readTree(zip.getInputStream(zip.getEntry(name)))
             }
+            val profile = mapper.readTree(zip.getInputStream(zip.getEntry("profile.json")))
+            assertThat(profile.at("/financialHabits/primaryGoal").asText()).isEqualTo("SAVE")
             val csv = zip.getInputStream(zip.getEntry("transactions.csv")).bufferedReader().readText()
             assertThat(csv.lines()[1]).contains("'=Formula Merchant")
             assertThat(csv.lines()[1]).contains("10.0000", "1.000000")

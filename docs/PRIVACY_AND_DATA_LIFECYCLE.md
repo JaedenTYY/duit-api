@@ -235,6 +235,7 @@ legacy V1–V11 values remain personal data and are included in export/deletion.
 | Transactions created from Gmail | Retained on disconnect; deleted only with account deletion or explicit transaction behavior |
 | Bills and bill history | Retained after expiry; removed only by explicit supported bill deletion or account deletion |
 | Receipt image / statement PDF | Request-memory lifetime only; no application raw-file persistence |
+| Optional financial habits | Stored with the account until overwritten or deleted. Exported in `profile.json` and removed by the account deletion cascade. Encrypted backups follow the existing backup retention policy. |
 | Export ZIP | Download lifetime; failed/cancelled/completed stream cleanup; matching stale files after 24 hours by default |
 | Refresh family and consumed set | Configured absolute family timeout, 30 days by default |
 | Duplicate refresh retry value | 30 seconds by default, encrypted |

@@ -11,7 +11,11 @@ class GeminiWeeklyInsightTest {
     fun `Gemini is selectable and generates a locally valid narrative`() {
         val mapper = jacksonObjectMapper()
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val narrative = MockWeeklyInsightAiProvider().generate("test").block()!!
+        val narrative = """
+            {"headline":"Weekly spending snapshot","summary":"A summary of this week compared to the last.",
+            "findings":["Food spending changed."],"recommendations":["Review food spending."],
+            "positiveNote":"You tracked your spending.","riskLevel":"LOW"}
+        """.trimIndent()
         server.createContext("/") { exchange ->
             val body = mapper.writeValueAsBytes(mapOf("candidates" to listOf(mapOf("content" to mapOf("parts" to listOf(mapOf("text" to narrative)))))))
             exchange.responseHeaders.add("Content-Type", "application/json")
@@ -21,13 +25,13 @@ class GeminiWeeklyInsightTest {
         server.start()
         try {
             val provider = GeminiWeeklyInsightAiProvider("test", "http://127.0.0.1:${server.address.port}", "test")
-            val ai = WeeklyInsightAiService(listOf(provider), " GEMINI ", false)
+            val ai = WeeklyInsightAiService(listOf(provider), " GEMINI ")
             ai.validateSelection()
             val service = InsightNarrativeService(ai, io.mockk.mockk(), mapper)
             val result = service.parseAndValidate(ai.selectedProvider().generate("test").block()!!)
             assertEquals(RiskLevel.LOW, result.riskLevel)
             assertThrows(InsightGenerationException::class.java) {
-                WeeklyInsightAiService(listOf(provider), "unknown", false).validateSelection()
+                WeeklyInsightAiService(listOf(provider), "unknown").validateSelection()
             }
         } finally { server.stop(0) }
     }

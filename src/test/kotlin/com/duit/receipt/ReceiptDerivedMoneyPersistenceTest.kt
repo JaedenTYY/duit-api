@@ -41,7 +41,6 @@ class ReceiptDerivedMoneyPersistenceTest {
                 )
             }),
             configuredProvider = "overflow",
-            mockAi = false
         )
         val ocrService = OcrService(
             providers = listOf(object : OcrProvider {

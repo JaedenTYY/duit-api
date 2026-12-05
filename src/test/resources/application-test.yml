@@ -15,16 +15,16 @@ jwt:
   allowed-clock-skew-seconds: 0
 
 ocr:
-  provider: mock
+  provider: sidecar
 
 ai:
-  provider: mock
+  provider: gemini
 
 insight:
-  ai-provider: mock
+  ai-provider: gemini
 
 embedding:
-  provider: mock
+  provider: disabled
 
 app:
   auth-session:
@@ -47,3 +47,8 @@ anthropic:
 
 qwen:
   api-key: test-qwen-key
+
+gemini:
+  api-key: test-gemini-key
+  model: test-gemini-model
+  base-url: http://127.0.0.1:1

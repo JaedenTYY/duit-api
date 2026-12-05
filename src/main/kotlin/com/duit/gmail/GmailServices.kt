@@ -6,6 +6,8 @@ import com.duit.merchant.UserMerchantCategoryPreferenceSource
 import com.duit.transaction.TransactionService
 import kotlinx.coroutines.reactor.mono
 import org.springframework.stereotype.Service
+import com.duit.provider.ProviderFailure
+import com.duit.provider.ProviderFailureReason
 import com.duit.provider.operationDeadline
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.transaction.reactive.TransactionalOperator
@@ -29,7 +31,8 @@ class GmailConnectionService(
     fun status(userId: UUID): Mono<GmailStatusResponse> =
         repository.findConnection(userId)
             .map { connection ->
-                val connected = connection.status == GmailConnectionStatus.connected
+                val connected = providerService.providerName == "google" &&
+                    connection.status == GmailConnectionStatus.connected && connection.encryptedRefreshToken != null
                 GmailStatusResponse(
                     connected = connected,
                     provider = providerService.providerName,
@@ -51,22 +54,12 @@ class GmailConnectionService(
 
     fun connect(userId: UUID): Mono<GmailConnectResponse> =
         deletionGuard.ensureActive(userId).then(Mono.defer {
-        if (providerService.providerName == "mock") {
-            repository.saveConnection(
-                userId,
-                "mock.ereceipts@gmail.com",
-                null,
-                GMAIL_READONLY_SCOPE
-            ).map { GmailConnectResponse(connected = true, authorizationUrl = null) }
-        } else {
-            stateService.create(userId)
-                .map { state ->
-                    GmailConnectResponse(
-                        connected = false,
-                        authorizationUrl = oauthClient.authorizationUrl(state)
-                    )
-                }
-        }
+            if (providerService.providerName != "google") {
+                return@defer Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
+            }
+            stateService.create(userId).map { state ->
+                GmailConnectResponse(connected = false, authorizationUrl = oauthClient.authorizationUrl(state))
+            }
         })
 
     fun completeGoogleConnection(code: String, state: String): Mono<Void> {
@@ -157,9 +150,12 @@ class GmailSyncService(
     private val persistenceService: GmailExtractionPersistenceService,
     private val deletionGuard: DeletionGuard
 ) {
-    fun sync(userId: UUID): Mono<GmailSyncResponse> =
-        deletionGuard.ensureActive(userId).then(repository.findConnection(userId))
-            .filter { it.status == GmailConnectionStatus.connected }
+    fun sync(userId: UUID): Mono<GmailSyncResponse> {
+        if (messageProviderService.providerName != "google") {
+            return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
+        }
+        return deletionGuard.ensureActive(userId).then(repository.findConnection(userId))
+            .filter { it.status == GmailConnectionStatus.connected && it.encryptedRefreshToken != null }
             .switchIfEmpty(Mono.error(GmailConnectionException("Connect Gmail before syncing")))
             .flatMapMany { connection -> messageProviderService.messages(connection) }
             .concatMap { message ->
@@ -209,6 +205,7 @@ class GmailSyncService(
             .onErrorMap(java.util.concurrent.TimeoutException::class.java) {
                 com.duit.provider.ProviderFailure(com.duit.provider.ProviderFailureReason.TIMEOUT)
             }
+    }
 }
 
 @Service
@@ -217,6 +214,7 @@ class GmailExtractionService(
     private val transactionService: TransactionService,
     private val deletionGuard: DeletionGuard
 ) {
+
     fun list(
         userId: UUID,
         status: EmailExtractionStatus

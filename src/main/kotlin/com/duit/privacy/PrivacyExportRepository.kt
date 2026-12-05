@@ -1,5 +1,7 @@
 package com.duit.privacy
 
+import com.duit.profile.FinancialHabitsRepository
+import com.duit.profile.FinancialHabitsResponse
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.r2dbc.postgresql.codec.Json
@@ -21,7 +23,8 @@ data class ExportProfile(
     val preferredCurrency: String,
     val isActive: Boolean,
     val createdAt: Instant,
-    val updatedAt: Instant
+    val updatedAt: Instant,
+    val financialHabits: FinancialHabitsResponse? = null
 )
 
 data class ExportTransaction(
@@ -198,7 +201,8 @@ data class ExportPaymentQrProfile(
 class PrivacyExportRepository(
     private val databaseClient: DatabaseClient,
     private val objectMapper: ObjectMapper,
-    private val properties: PrivacyProperties
+    private val properties: PrivacyProperties,
+    private val financialHabitsRepository: FinancialHabitsRepository
 ) {
     fun profile(userId: UUID): Mono<ExportProfile> = databaseClient.sql(
         """
@@ -211,7 +215,11 @@ class PrivacyExportRepository(
             text(row, "preferred_currency"), bool(row, "is_active"),
             instant(row, "created_at"), instant(row, "updated_at")
         )
-    }.one()
+    }.one().flatMap { profile ->
+        financialHabitsRepository.findByUserId(userId)
+            .map { profile.copy(financialHabits = it) }
+            .defaultIfEmpty(profile)
+    }
 
     fun transactions(userId: UUID): Flux<ExportTransaction> =
         transactionPage(userId, null)

@@ -179,7 +179,6 @@ REFRESH_COOKIE_SAME_SITE=Lax
 CORS_ALLOWED_ORIGINS=https://app.example.com
 OCR_PROVIDER=google-vision
 AI_PROVIDER=gemini
-APP_MOCK_AI=false
 ```
 
 Production rejects mock OCR, AI, statements, Gmail, and embeddings. Configure

@@ -1,8 +1,6 @@
 package com.duit.merchant
 
-import org.springframework.stereotype.Component
 
-@Component("mockEmbeddingProvider")
 class MockEmbeddingProvider : EmbeddingProvider {
     override val name = "mock"
     override suspend fun getEmbedding(text: String): List<Float> {
