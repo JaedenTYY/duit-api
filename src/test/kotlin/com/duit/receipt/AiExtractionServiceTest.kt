@@ -8,31 +8,15 @@ import org.junit.jupiter.api.Test
 import java.math.BigDecimal
 
 class AiExtractionServiceTest {
-    private val mockProvider = MockAiExtractionProvider()
     private val qwenProvider = StaticProvider("qwen")
     private val claudeProvider = StaticProvider("claude")
     private val geminiProvider = StaticProvider("gemini")
 
     @Test
-    fun `APP_MOCK_AI forces mock provider`() = runBlocking {
+    fun `selects configured provider explicitly`() = runBlocking {
         val service = AiExtractionService(
-            providers = listOf(mockProvider, qwenProvider, claudeProvider, geminiProvider),
+            providers = listOf(qwenProvider, claudeProvider, geminiProvider),
             configuredProvider = "qwen",
-            mockAi = true
-        )
-
-        val data = service.extract("ignored", 0.99)
-
-        assertEquals("mock", service.selectedProviderName())
-        assertEquals("Drip & Brew Cafe", data.merchantName)
-    }
-
-    @Test
-    fun `selects configured provider when mock is disabled`() = runBlocking {
-        val service = AiExtractionService(
-            providers = listOf(mockProvider, qwenProvider, claudeProvider, geminiProvider),
-            configuredProvider = "qwen",
-            mockAi = false
         )
 
         val data = service.extract("receipt text", 0.8)
@@ -44,9 +28,8 @@ class AiExtractionServiceTest {
     @Test
     fun `selects gemini provider when configured`() = runBlocking {
         val service = AiExtractionService(
-            providers = listOf(mockProvider, qwenProvider, claudeProvider, geminiProvider),
+            providers = listOf(qwenProvider, claudeProvider, geminiProvider),
             configuredProvider = "gemini",
-            mockAi = false
         )
 
         val data = service.extract("receipt text", 0.8)
@@ -58,9 +41,8 @@ class AiExtractionServiceTest {
     @Test
     fun `unsupported provider fails with controlled error`() {
         val service = AiExtractionService(
-            providers = listOf(mockProvider, qwenProvider, claudeProvider, geminiProvider),
+            providers = listOf(qwenProvider, claudeProvider, geminiProvider),
             configuredProvider = "unknown",
-            mockAi = false
         )
 
         assertThrows(ReceiptProcessingException::class.java) {
@@ -153,7 +135,6 @@ class AiExtractionServiceTest {
             override suspend fun extract(ocrText: String, ocrConfidence: Double) = data
         }),
         configuredProvider = "fixed",
-        mockAi = false
     )
 
     private fun receipt(

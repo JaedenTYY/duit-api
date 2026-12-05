@@ -12,7 +12,7 @@ import com.duit.receipt.ExtractedReceiptDataResponse
 import com.duit.receipt.LineItemResponse
 import com.duit.receipt.ReceiptService
 import com.duit.receipt.ReceiptUpload
-import com.duit.receipt.SidecarOcrProvider
+import com.duit.receipt.MockOcrProvider
 import com.duit.receipt.toResponse
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.mockk.coEvery
@@ -94,19 +94,18 @@ class BillSplitServiceTest {
     }
 
     @Test
-    fun `mock ai mode creates bill from uploaded receipt file`() = runBlocking {
+    fun `test OCR and AI fixtures create bill from uploaded receipt file`() = runBlocking {
         val ownerId = UUID.randomUUID()
         val billId = UUID.randomUUID()
         val extractionRepository = mockk<ReceiptExtractionRepository>()
         val receiptItemRepository = mockk<com.duit.receipt.ReceiptItemRepository>()
         val aiExtractionService = AiExtractionService(
             providers = listOf(MockAiExtractionProvider()),
-            configuredProvider = "claude",
-            mockAi = true
+            configuredProvider = "mock"
         )
         val mockOcrService = OcrService(
-            providers = listOf(SidecarOcrProvider("http://localhost:8082/ocr")),
-            configuredProvider = "sidecar"
+            providers = listOf(MockOcrProvider()),
+            configuredProvider = "mock"
         )
         val mockCategoryResolutionService = mockk<com.duit.merchant.MerchantCategoryResolutionService>()
         val mockReceiptService = ReceiptService(

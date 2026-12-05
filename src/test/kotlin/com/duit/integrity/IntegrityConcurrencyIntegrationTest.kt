@@ -85,7 +85,6 @@ import java.util.concurrent.CountDownLatch
 @SpringBootTest(
     properties = [
         "spring.flyway.enabled=true",
-        "app.mock-ai=true",
         "app.integrity.idempotency-wait-timeout=2s"
     ]
 )

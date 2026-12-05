@@ -14,7 +14,7 @@ creates a transaction. Receipt total remains authoritative. Item/subtotal
 discrepancies remain review signals rather than a new reconciliation requirement.
 
 Production explicitly selects `OCR_PROVIDER=google-vision`, `AI_PROVIDER=gemini`,
-`INSIGHT_AI_PROVIDER=gemini`, `APP_MOCK_AI=false`, `STATEMENT_PROVIDER=gemini`,
+`INSIGHT_AI_PROVIDER=gemini`, `STATEMENT_PROVIDER=gemini`,
 `STATEMENT_AI_PROVIDER=gemini`, `GMAIL_PROVIDER=google`, and
 `GMAIL_AI_PROVIDER=gemini`. Statement and email extraction also support Claude
 and Qwen. The legacy `STATEMENT_PROVIDER=ai` alias uses `STATEMENT_AI_PROVIDER`.
@@ -25,10 +25,10 @@ truncation before parsing. Confirm that the selected Gemini model supports the
 statement output budget before staging.
 The sidecar remains optional and production Vision needs no Python service.
 
-Normal `prod`/`production` profiles reject all mock providers, including when
-combined with `demo`. Dev/test/demo profiles retain explicitly selected mocks.
-APP_MOCK_AI overrides receipt and insight AI only. The test profile selects
-mock OCR/AI/embeddings so context startup never initializes a real Vision client.
+All runtime profiles reject mock provider selectors. Tests use synthetic credentials
+and controlled fixtures in test sources only. Use `GMAIL_PROVIDER=disabled` where
+Gmail is intentionally unavailable. Embeddings stay disabled until research
+qualification establishes model and corpus compatibility.
 
 ## Architectural decision: one 384-dimensional model and compatible corpus
 

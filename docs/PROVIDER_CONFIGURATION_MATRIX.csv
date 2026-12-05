@@ -4,11 +4,8 @@ OCR_SERVICE_URL,ocr.service.url,SidecarOcrProvider,http://localhost:8082,http://
 GOOGLE_APPLICATION_CREDENTIALS,GOOGLE_APPLICATION_CREDENTIALS,GoogleVisionSdkTextDetector,,/run/secrets/google-service-account.json,readable valid credential JSON for selected Vision,SDK credentials; bounded RPC
 GOOGLE_VISION_DEADLINE_SECONDS,ocr.vision.deadline-seconds,GoogleVisionSdkTextDetector,25,25,1..30,RPC and future bound
 AI_PROVIDER,ai.provider,AiExtractionService,gemini,gemini,registry; selected credentials; prod mock forbidden,financial normalization
-APP_MOCK_AI,app.mock-ai,AiExtractionService / WeeklyInsightAiService,false,false,true forbidden in production,intentional receipt/insight override only
 INSIGHT_AI_PROVIDER,insight.ai-provider,WeeklyInsightAiService,AI_PROVIDER or gemini,gemini,registry and selected credentials,deterministic runtime fallback
-STATEMENT_PROVIDER,statement.provider,StatementParsingService,mock,gemini,registry; production mock forbidden,statement validation
 STATEMENT_AI_PROVIDER,statement.ai-provider,StatementParsingService when provider=ai,qwen,gemini,selected credentials,typed rows
-GMAIL_PROVIDER,gmail.provider,GmailMessageProviderService,mock,google,registry; production mock forbidden; OAuth config,bounded recent message sync
 GMAIL_AI_PROVIDER,gmail.ai-provider,EmailReceiptParsingService,qwen,gemini,registry; selected credentials,typed receipt
 GMAIL_CLIENT_ID,gmail.client-id,GoogleGmailOAuthClient,,configured OAuth client,required for google,requireConfigured
 GMAIL_CLIENT_SECRET,gmail.client-secret,GoogleGmailOAuthClient,,secret,required for google,requireConfigured; never logged

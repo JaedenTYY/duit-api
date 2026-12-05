@@ -36,7 +36,6 @@ import java.util.UUID
 @SpringBootTest(
     properties = [
         "spring.flyway.enabled=true",
-        "app.mock-ai=true",
         "app.anomaly.hst.tree-count=3",
         "app.anomaly.hst.max-depth=4",
         "app.anomaly.hst.window-size=4",

@@ -21,11 +21,11 @@ echo "✅ PostgreSQL is ready!"
 
 echo "⚙️ Starting Backend (Spring Boot)..."
 export SPRING_PROFILES_ACTIVE="dev,demo"
-export OCR_PROVIDER="mock"
-export GMAIL_PROVIDER="mock"
-export STATEMENT_PROVIDER="mock"
-export APP_ANOMALY_MIN_OBSERVATIONS="3"
-export AI_PROVIDER="mock"
+: "${GOOGLE_APPLICATION_CREDENTIALS:?Configure Google Vision in your local environment first}"
+: "${GEMINI_API_KEY:?Configure Gemini in your local environment first}"
+export OCR_PROVIDER=google-vision AI_PROVIDER=gemini INSIGHT_AI_PROVIDER=gemini
+export STATEMENT_PROVIDER=gemini
+export GMAIL_PROVIDER="${GMAIL_PROVIDER:-disabled}"
 
 ./gradlew bootRun > app.log 2>&1 &
 BACKEND_PID=$!
@@ -60,8 +60,7 @@ echo "🎉 DEMO ENVIRONMENT IS FULLY RUNNING! 🎉"
 echo "👉 Application URL: http://localhost:5173"
 echo "👉 Backend API: http://localhost:8080"
 echo ""
-echo "To seed data, open a new terminal and run:"
-echo "  ./scripts/seed-demo.sh"
+echo "Use an authorized synthetic account and create sample transactions through Duit."
 echo ""
 echo "Press Ctrl+C to stop all services."
 

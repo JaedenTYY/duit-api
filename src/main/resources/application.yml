@@ -58,14 +58,14 @@ embedding:
     endpoint: ${HF_EMBEDDING_ENDPOINT:}
 
 statement:
-  ai-provider: ${STATEMENT_AI_PROVIDER:qwen}
-  provider: ${STATEMENT_PROVIDER:mock}
+  ai-provider: ${STATEMENT_AI_PROVIDER:gemini}
+  provider: ${STATEMENT_PROVIDER:gemini}
 
 gmail:
   oauth-base-url: ${GMAIL_OAUTH_BASE_URL:https://oauth2.googleapis.com}
   api-base-url: ${GMAIL_API_BASE_URL:https://gmail.googleapis.com}
-  ai-provider: ${GMAIL_AI_PROVIDER:qwen}
-  provider: ${GMAIL_PROVIDER:mock}
+  ai-provider: ${GMAIL_AI_PROVIDER:gemini}
+  provider: ${GMAIL_PROVIDER:disabled}
   client-id: ${GMAIL_CLIENT_ID:}
   client-secret: ${GMAIL_CLIENT_SECRET:}
   redirect-uri: ${GMAIL_REDIRECT_URI:http://localhost:8080/gmail/callback}
@@ -91,7 +91,6 @@ gemini:
   request-timeout-seconds: ${GEMINI_REQUEST_TIMEOUT_SECONDS:30}
 
 app:
-  mock-ai: ${APP_MOCK_AI:false}
   auth-session:
     key-secret: ${REFRESH_SESSION_KEY_SECRET}
     retry-encryption-key: ${REFRESH_RETRY_ENCRYPTION_KEY}

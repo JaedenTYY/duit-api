@@ -32,10 +32,7 @@ Once the environment says **"🎉 DEMO ENVIRONMENT IS FULLY RUNNING! 🎉"**, yo
 
 Open a **new terminal tab** and run:
 
-```bash
-cd duit-api
-./scripts/seed-demo.sh
-```
+Create synthetic transactions through the application using an authorized demo account.
 
 You should see a `{"status":"success"}` response.
 
@@ -61,41 +58,8 @@ cd duit-api
 ./scripts/stop-demo.sh
 ```
 
-## 5. OCR Configuration Modes (For CP2 Hosting)
+## 5. Receipt OCR and Gmail
 
-For the demonstration script, we default to `OCR_PROVIDER=mock`. If you want to process real images, you can enable the OCR Sidecar.
-
-### 5.1 Using the Real OCR Sidecar
-Duit includes a Python FastAPI sidecar that leverages Tesseract OCR by default (with optional Google Cloud Vision support). 
-
-**Step 1: Start the OCR Sidecar**
-```bash
-cd duit-api
-docker compose up -d ocr
-```
-
-**Step 2: Update your Backend configuration**
-In your `.env` or run profile, ensure you set:
-```bash
-OCR_PROVIDER=sidecar
-OCR_SERVICE_URL=http://localhost:8082
-```
-If you are running the backend inside docker as well, use `OCR_SERVICE_URL=http://ocr:8082`.
-
-### 5.2 Manual Sidecar Testing
-You can verify the OCR engine directly using cURL:
-```bash
-# Check health
-curl http://localhost:8082/health
-
-# Upload an image
-curl -X POST http://localhost:8082/ocr \
-  -H "accept: application/json" \
-  -H "Content-Type: multipart/form-data" \
-  -F "file=@/path/to/your/receipt.jpg"
-```
-
-### 5.3 Troubleshooting OCR
-*   **Unsupported Media Type (HTTP 415):** The sidecar strictly only allows `image/jpeg`, `image/png`, and `image/webp`.
-*   **Payload Too Large (HTTP 413):** Images are strictly capped at 10MB to prevent memory exhaustion.
-*   **Google Vision Engine:** If you wish to use Google Cloud Vision instead of Tesseract, set the environment variable `OCR_ENGINE=google-vision` on the docker container and ensure Google credentials are bound to the container.
+Use Google Vision and Gemini with operator-configured credentials. Gmail may be
+disabled for a local demonstration or connected via Google OAuth using a synthetic
+test mailbox. Use synthetic data for the demo and keep provider secrets private.

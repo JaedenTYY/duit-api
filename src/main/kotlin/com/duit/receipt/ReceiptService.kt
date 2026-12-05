@@ -40,10 +40,6 @@ class ReceiptService(
         validateReceiptImage(imageBytes, contentType)
         val imageHash = imageHash(imageBytes)
 
-        if (aiExtractionService.isMockMode()) {
-            return mockReceiptExtraction(userId, imageBytes, contentType, imageHash)
-        }
-
         val extractedData = com.duit.provider.providerBudget(95) {
         // STEP 1: OCR
         val ocrResult = ocrService.performOcr(imageBytes, contentType)
@@ -142,48 +138,6 @@ class ReceiptService(
         receiptIntegrityRepository.linkItems(extractionId, transactionId, transaction.occurredAt)
 
         return transaction
-    }
-
-    private suspend fun mockReceiptExtraction(
-        userId: UUID,
-        imageBytes: ByteArray,
-        contentType: String,
-        imageHash: String
-    ): ReceiptExtractionResponse {
-        logger.warn(
-            "Mock receipt extraction is enabled; using mock receipt data contentType={}, bytes={}",
-            contentType,
-            imageBytes.size
-        )
-
-        val extractedData = aiExtractionService.extract(MockAiExtractionProvider.MOCK_RECEIPT_TEXT, 0.99)
-        val receiptItems = validateReceiptItems(extractedData)
-
-        deletionGuard.ensureActiveSuspend(userId)
-        val extraction = receiptPersistenceService.persist(userId, imageHash, extractedData, receiptItems)
-        val extractionId = extraction.id ?: error("Extraction ID null after save")
-        val duplicateImageWarning = receiptExtractionRepository.countByUserIdAndImageHash(userId, imageHash) > 1
-
-        val categorisation = extractedData.merchantName?.let {
-            categoryResolutionService.resolveByMerchantName(
-                userId,
-                it,
-                SemanticCallMode.ENCLOSED_BY_EXPENSIVE_OPERATION
-            )
-        }
-
-        return ReceiptExtractionResponse(
-            extractionId = extractionId,
-            extractedData = extractedData.toResponse(),
-            rawOcrText = "",
-            confidence = extractedData.confidence,
-            duplicateImageWarning = duplicateImageWarning,
-            suggestedCategoryId = categorisation?.categoryId,
-            suggestedCategoryName = categorisation?.categoryId?.let { categoryService.findById(it)?.name },
-            similarityScore = categorisation?.similarityScore,
-            categorisationConfidence = categorisation?.confidence?.name,
-            categorisationMessage = categorisation?.userFacingMessage()
-        )
     }
 
     private fun validateReceiptItems(extractedData: ExtractedReceiptData): List<ReceiptItemDraft> =

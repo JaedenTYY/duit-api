@@ -28,7 +28,6 @@ management:
         enabled: true
 
 app:
-  mock-ai: ${APP_MOCK_AI:false}
   privacy:
     # Dedicated ephemeral path; never point this at a shared or public directory.
     export-root: ${PRIVACY_EXPORT_ROOT:/app/privacy-exports}

@@ -29,11 +29,7 @@ class OcrService(
 
     suspend fun performOcr(imageBytes: ByteArray, contentType: String): OcrResult {
         val provider = selectedProvider()
-        if (provider.name == "mock") {
-            logger.info("Using mock OCR provider")
-        } else {
-            logger.info("Using OCR provider: {}", provider.name)
-        }
+        logger.info("Using OCR provider: {}", provider.name)
         val result = providerMetrics.observeSuspend(ProviderOperation.OCR, provider.name) {
             providerBudget(35) { provider.performOcr(imageBytes, contentType) }
         }

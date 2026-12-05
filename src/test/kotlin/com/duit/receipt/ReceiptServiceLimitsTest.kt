@@ -13,7 +13,7 @@ import java.util.UUID
 class ReceiptServiceLimitsTest {
     private fun service(maxImageBytes: Int = 10 * 1024 * 1024) = ReceiptService(
         ocrService = OcrService(listOf(MockOcrProvider()), "mock"),
-        aiExtractionService = AiExtractionService(listOf(MockAiExtractionProvider()), "mock", true),
+        aiExtractionService = AiExtractionService(listOf(MockAiExtractionProvider()), "mock"),
         receiptExtractionRepository = mockk<ReceiptExtractionRepository>(),
         receiptPersistenceService = mockk(),
         receiptIntegrityRepository = mockk(),

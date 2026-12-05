@@ -12,34 +12,31 @@ class ProviderConfigurationValidator(private val env: Environment) {
     @PostConstruct
     fun validate() {
         val production = env.activeProfiles.any { it in setOf("prod", "production") }
-        val mockAi = env.getProperty("app.mock-ai", Boolean::class.java, false)
-        val receipt = if (mockAi) "mock" else selector("ai.provider", "gemini")
-        val insight = if (mockAi) "mock" else selector("insight.ai-provider", "gemini")
-        val statement = selector("statement.provider", "mock").let {
-            if (it == "ai") selector("statement.ai-provider", "qwen") else it
+        val receipt = selector("ai.provider", "gemini")
+        val insight = selector("insight.ai-provider", "gemini")
+        val statement = selector("statement.provider", "gemini").let {
+            if (it == "ai") selector("statement.ai-provider", "gemini") else it
         }
-        val gmail = selector("gmail.provider", "mock")
-        val email = if (gmail == "mock") "mock" else selector("gmail.ai-provider", "qwen")
+        val gmail = selector("gmail.provider", "disabled")
         val embedding = selector("embedding.provider", "disabled")
         val ocr = selector("ocr.provider", "google-vision")
-        if (production) {
-            require(!mockAi && listOf(receipt, insight, statement, gmail, email, embedding, ocr).none { it == "mock" }) {
-                "Mock providers are forbidden in production; use an isolated dev, test, or demo profile"
-            }
+        require(listOf(receipt, insight, statement, gmail, embedding, ocr).none { it == "mock" }) {
+            "Mock providers are unavailable"
         }
-        setOf(receipt, insight, statement, email).forEach { validateAi(it, production) }
+        setOf(receipt, insight, statement).forEach { validateAi(it, production) }
         when (embedding) {
             "huggingface" -> {
                 required("embedding.huggingface.api-key")
                 url("embedding.huggingface.endpoint", production)
             }
             "qwen" -> throw IllegalArgumentException("Qwen embedding API does not support the required 384-dimensional schema")
-            "mock", "disabled" -> Unit
+            "disabled" -> Unit
             else -> throw IllegalArgumentException("Unsupported embedding provider")
         }
         if (ocr == "sidecar") url("ocr.service.url", false)
-        require(gmail in setOf("mock", "google")) { "Unsupported Gmail provider" }
+        require(gmail in setOf("disabled", "google")) { "Unsupported Gmail provider" }
         if (gmail == "google") {
+            validateAi(selector("gmail.ai-provider", "gemini"), production)
             required("gmail.client-id"); required("gmail.client-secret")
             url("gmail.oauth-base-url", production); url("gmail.api-base-url", production)
             url("gmail.redirect-uri", production); url("gmail.frontend-url", production)
@@ -62,7 +59,7 @@ class ProviderConfigurationValidator(private val env: Environment) {
     }
     private fun validateAi(provider: String, production: Boolean) {
         val namespace = when (provider) {
-            "mock" -> return
+            "mock" -> throw IllegalArgumentException("Mock providers are unavailable")
             "gemini", "qwen" -> provider
             "claude" -> "anthropic"
             // Registries validate test-injected providers separately.

@@ -1,9 +1,7 @@
 package com.duit.receipt
 
-import org.springframework.stereotype.Component
 import java.math.BigDecimal
 
-@Component
 class MockAiExtractionProvider : AiExtractionProvider {
     override val name = "mock"
 
