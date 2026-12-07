@@ -24,23 +24,37 @@ principal_id="$(az vm show --ids "$vm_id" --query identity.principalId -o tsv --
 role_name="Duit Staging VM Deallocator"
 group_scope="/subscriptions/$sub_id/resourceGroups/rg-duit-stg-ea"
 test -n "$vm_id" && test -n "$principal_id"
-umask 077
-role_file="$(mktemp)"
-jq --arg scope "$group_scope" '.AssignableScopes = [$scope]' deallocate-role.json > "$role_file"
-az role definition list --name "$role_name" --scope "$group_scope" --query 'length(@)' -o tsv
-# Create only when the preceding count is 0. Reuse an existing role only after exact comparison.
-az role definition create --role-definition "$role_file" --only-show-errors -o none
-role_id="$(az role definition list --name "$role_name" --scope "$group_scope" --query '[0].id' -o tsv --only-show-errors)"
-az role definition list --name "$role_name" --scope "$group_scope" -o json --only-show-errors |
-  jq -e --arg scope "$group_scope" '
-    length==1 and .[0].assignableScopes==[$scope]
-    and .[0].permissions==[{actions:["Microsoft.Compute/virtualMachines/deallocate/action"],notActions:[],dataActions:[],notDataActions:[]}]
-  '
-# Skip creation if the exact role, principal and VM scope already exist.
-assignment_id="$(az role assignment create --assignee-object-id "$principal_id" \
-  --assignee-principal-type ServicePrincipal --role "$role_id" --scope "$vm_id" \
-  --query id -o tsv --only-show-errors)"
-rm "$role_file"
+set -o pipefail
+role_count="$(az role definition list --name "$role_name" --scope "$group_scope" --query 'length(@)' -o tsv)"
+case "$role_count" in
+  0)
+    umask 077
+    role_file="$(mktemp)"
+    jq --arg scope "$group_scope" '.AssignableScopes = [$scope]' deallocate-role.json > "$role_file" || exit 1
+    az role definition create --role-definition "$role_file" --only-show-errors -o none || exit 1
+    rm "$role_file"
+    ;;
+  1) ;;
+  *) exit 1 ;;
+esac
+role_json="$(az role definition list --name "$role_name" --scope "$group_scope" -o json --only-show-errors)" || exit 1
+jq -e --arg scope "$group_scope" '
+  length==1 and .[0].assignableScopes==[$scope]
+  and (.[0].permissions | length==1 and
+    (.[0] | .actions==["Microsoft.Compute/virtualMachines/deallocate/action"]
+      and (.notActions // [])==[] and (.dataActions // [])==[] and (.notDataActions // [])==[]))
+' <<< "$role_json" || exit 1
+role_id="$(jq -er '.[0].id' <<< "$role_json")" || exit 1
+assignments="$(az role assignment list --scope "$vm_id" --assignee-object-id "$principal_id" \
+  --only-show-errors -o json)" || exit 1
+assignment_id="$(jq -r --arg scope "$vm_id" --arg role "$role_name" '
+  [.[] | select((.scope|ascii_downcase)==($scope|ascii_downcase) and .roleDefinitionName==$role) | .id][0] // ""
+' <<< "$assignments")" || exit 1
+if [[ -z "$assignment_id" ]]; then
+  assignment_id="$(az role assignment create --assignee-object-id "$principal_id" \
+    --assignee-principal-type ServicePrincipal --role "$role_id" --scope "$vm_id" \
+    --query id -o tsv --only-show-errors)" || exit 1
+fi
 ```
 
 Record the exact new assignment ID privately. List assignments at the exact VM scope and inherited levels using the operator identity. Match the one new role to the exact principal and resource. Preserve the existing storage contributor assignment and check that the VM identity still has no other compute privileges. The role's `AssignableScopes` merely limits where it can be assigned. The actual assignment must never target the group.
