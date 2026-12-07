@@ -1,0 +1,13 @@
+services:
+  api:
+    # The systemd unit starts the API only after Postgres and Redis are healthy.
+    restart: "on-failure:5"
+  caddy:
+    command: ["caddy", "run", "--config", "/srv/duit/edge/Caddyfile", "--adapter", "caddyfile"]
+    volumes:
+      - type: bind
+        source: ${DUIT_FRONTEND_ROOT:?Set DUIT_FRONTEND_ROOT to the installed frontend directory}
+        target: /srv/duit
+        read_only: true
+        bind:
+          create_host_path: false

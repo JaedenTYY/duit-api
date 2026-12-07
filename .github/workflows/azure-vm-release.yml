@@ -1,0 +1,62 @@
+name: Duit Azure VM release preparation
+
+on:
+  workflow_dispatch:
+    inputs:
+      frontend:
+        description: Exact approved frontend commit
+        required: true
+        type: string
+      backend:
+        description: Exact approved backend commit
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: duit-azure-vm-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'JaedenTYY/duit-api' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify requested pins, exact application CI and OpenAPI provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_FRONTEND: ${{ inputs.frontend }}
+          APPROVED_BACKEND: ${{ inputs.backend }}
+        run: |
+          pins=deploy/single-vm/release.json
+          test "$APPROVED_FRONTEND" = "$(jq -er .frontend "$pins")"
+          test "$APPROVED_BACKEND" = "$(jq -er .backend "$pins")"
+          python3 deploy/single-vm/release.py verify-ci
+      - name: Validate the combined production Caddyfile
+        run: |
+          pins=deploy/single-vm/release.json
+          PYTHONDONTWRITEBYTECODE=1 python3 deploy/single-vm/test_release.py
+          python3 deploy/single-vm/release.py config Caddyfile "$RUNNER_TEMP/Caddyfile"
+          docker run --rm -e API_DOMAIN=api.duit-now.my -e ACME_EMAIL=operator@example.test \
+            -v "$RUNNER_TEMP/Caddyfile:/etc/caddy/Caddyfile:ro" "$(jq -er .caddyImage "$pins")" \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Prepare checksum-verified operator tooling
+        run: |
+          tar -cf "$RUNNER_TEMP/duit-azure-vm-tooling.tar" deploy/single-vm Caddyfile
+          cd "$RUNNER_TEMP"
+          sha256sum duit-azure-vm-tooling.tar > duit-azure-vm-tooling.sha256
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: duit-azure-vm-operator-tooling-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/duit-azure-vm-tooling.tar
+            ${{ runner.temp }}/duit-azure-vm-tooling.sha256
+          if-no-files-found: error
+          retention-days: 14
