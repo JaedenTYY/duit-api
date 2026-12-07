@@ -1,0 +1,20 @@
+[Unit]
+Description=Check the Duit Azure VM allocation deadline
+Wants=network-online.target
+After=network-online.target time-sync.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/duit-frontend/tooling/cost-guard/cost_guard.py check
+StateDirectory=duit-cost-guard
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=45
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

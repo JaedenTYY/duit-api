@@ -1,0 +1,14 @@
+{
+  "Name": "Duit Staging VM Deallocator",
+  "IsCustom": true,
+  "Description": "Allows deallocation only. Assign to the Duit system-assigned identity at the exact VM resource scope.",
+  "Actions": [
+    "Microsoft.Compute/virtualMachines/deallocate/action"
+  ],
+  "NotActions": [],
+  "DataActions": [],
+  "NotDataActions": [],
+  "AssignableScopes": [
+    "/subscriptions/SUBSCRIPTION_ID/resourceGroups/rg-duit-stg-ea"
+  ]
+}
