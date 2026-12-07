@@ -17,13 +17,15 @@ From **6 January 2027 23:30 MYT** through **7 January 2027 18:00 MYT**, suspend 
 Run only after explicit approval. Use your existing Azure operator identity in your Terminal. The role definition is assignable within `rg-duit-stg-ea` and its **only assignment** is the exact VM resource and current system-assigned identity. It adds one management-plane action and no data actions. Preserve the existing private Blob role assignment.
 
 ```bash
-az account set --subscription "Azure for Students"
-sub_id="$(az account show --query id -o tsv --only-show-errors)"
-vm_id="$(az vm show -g rg-duit-stg-ea -n vm-duit-stg-ea --query id -o tsv --only-show-errors)"
-principal_id="$(az vm show --ids "$vm_id" --query identity.principalId -o tsv --only-show-errors)"
+az account set --subscription "Azure for Students" || exit 1
+[[ "$(az account show --query name -o tsv --only-show-errors)" == "Azure for Students" ]] || exit 1
+sub_id="$(az account show --query id -o tsv --only-show-errors)" || exit 1
+vm_id="$(az vm show -g rg-duit-stg-ea -n vm-duit-stg-ea --query id -o tsv --only-show-errors)" || exit 1
 role_name="Duit Staging VM Deallocator"
 group_scope="/subscriptions/$sub_id/resourceGroups/rg-duit-stg-ea"
-test -n "$vm_id" && test -n "$principal_id"
+[[ "$vm_id" == "$group_scope/providers/Microsoft.Compute/virtualMachines/vm-duit-stg-ea" ]] || exit 1
+principal_id="$(az vm show --ids "$vm_id" --query identity.principalId -o tsv --only-show-errors)" || exit 1
+[[ -n "$principal_id" ]] || exit 1
 set -o pipefail
 role_count="$(az role definition list --name "$role_name" --scope "$group_scope" --query 'length(@)' -o tsv)"
 case "$role_count" in
