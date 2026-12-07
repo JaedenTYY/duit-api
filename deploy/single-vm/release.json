@@ -1,0 +1,27 @@
+{
+  "frontend": "7f121086e0a24d9bf63555dff333cbd5233f9db6",
+  "backend": "4901a297d3089472de0b28e46b1bcf3b04409824",
+  "manifestSha256": "ed1f245fd573029085b37d83ec3f4ddd4ff3976a0d1b75da5690544feb30c06b",
+  "frontendZipSha256": "6b219e7582b43f78be67e78441235d5fe3c6ae83f6c3f8c9ea1ad23975d11872",
+  "staticFiles": 47,
+  "publicFiles": 46,
+  "caddyBaseSha256": "319d22b30ba17afbf91a1ccdfa00c0b14e9e9682c88b78bb813e9db4413ef083",
+  "caddyImage": "caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d",
+  "ociArchiveSha256": "889c67a1ef515929a514d05dd2569548d33fddb79e6f2873427bf657168c8bf3",
+  "ociManifestDigest": "sha256:feb4bccaf9a0b43488b2160e5e634cadda9b6739b414f538f52f053fd1ecc9b3",
+  "ociConfigDigest": "sha256:b8f3d6878a0dd990938b3ac0f5e1eb43db831dd16d65187bcd8bc68248738e87",
+  "openApiSha256": "1bf679f3c8cfaeb795eed9b7325afce02b6636cd77ebbe57e6c810f4b6b91d10",
+  "runs": {
+    "duit-web": {
+      "47652673282": "ci",
+      "47652673328": "codeql",
+      "47652673312": "supply-chain"
+    },
+    "duit-api": {
+      "47512544758": "ci",
+      "47512544803": "codeql",
+      "47512544779": "supply-chain",
+      "47512544776": "backup-restore-drill"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+[Unit]
+Description=Start installed Duit services in dependency health order
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=360
+EnvironmentFile=/etc/duit/single-vm-boot.env
+ExecStart=/opt/duit-frontend/tooling/start-installed-stack.sh
+
+[Install]
+WantedBy=multi-user.target

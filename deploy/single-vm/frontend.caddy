@@ -1,0 +1,46 @@
+app.duit-now.my {
+	encode zstd gzip
+	root * /srv/duit/current
+	header Cache-Control "public, max-age=0, must-revalidate"
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), geolocation=(), microphone=()"
+		Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://api.duit-now.my https://fonts.googleapis.com https://fonts.gstatic.com; form-action 'self'"
+		-Server
+	}
+
+	route {
+		@blocked path /api /api/* /actuator /actuator/* /auth /auth/* /gmail/callback /v3/api-docs /v3/api-docs/* /swagger-ui /swagger-ui/* /src /src/* /node_modules /node_modules/* /staticwebapp.config.json /vercel.json
+		respond @blocked 404
+		@hidden path_regexp hidden (^|/)\.[^/]*(/|$)
+		respond @hidden 404
+
+		@hashed {
+			path_regexp viteAsset ^/assets/[^/]+-[A-Za-z0-9_-]{8}\.(js|css)$
+			file
+		}
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+
+		@asset path /assets /assets/*
+		handle @asset {
+			file_server
+		}
+		@file path_regexp extension \.[^/]+/?$
+		handle @file {
+			file_server
+		}
+		@spa {
+			method GET HEAD
+			path / /dashboard /login /register /welcome /transactions /statements /inbox /gmail /insights /anomalies /tax /goals /split-bill /split-bill/* /settings /settings/avatar /settings/privacy /guest/bills/*
+		}
+		handle @spa {
+			rewrite * /index.html
+			file_server
+		}
+		respond 404
+	}
+}
