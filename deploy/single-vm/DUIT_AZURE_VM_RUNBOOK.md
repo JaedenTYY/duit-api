@@ -6,19 +6,19 @@ Vercel remains a rollback target. During normal operation Caddy serves the froze
 
 VM startup, V13 migration, live provider calls, changing DNS, and releasing public traffic are separate approvals. For the first rehearsal, propose **8 December 2026, 20:00–9 December 00:00 MYT**. Four hours of existing VM compute cost about **USD 0.21** at USD 0.0526 per hour. Use the first 30 minutes to start and identify the existing release, 90 minutes for the V11.2 backup and isolated recovery, 75 minutes for approved migration and initial verification if the backup gate passes, and 45 minutes for evidence and deallocation. Do not extend the window by default. Reserve the remaining capacity and provider tests for a separately approved window if needed.
 
-The new on-demand cost-control policy uses a manually issued two-hour allocation lease. The timer is prepared offline and remains disabled until the role, installation and live canary are approved. After enablement, use the manual lease-aware start wrapper in the [cost guard procedure](cost-guard/README.md). Use existing manual deallocation while approval is pending.
+The operator starts each approved test session manually. The VM identity has the deallocate-only role at the exact VM resource scope. Install the reviewed guest candidate disabled and keep manual deallocation in force until the supervised canary passes and the operator approves enablement. Reconfirm the Azure lease after each boot, including a reboot. The original deadline is retained. [Cost guard procedure](cost-guard/README.md)
 
 The demo exception runs **6 January 2027 23:30 through 7 January 18:00 MYT**, with a hard deallocation request at the end. A typical full test session costs USD 0.11 of compute. Continuous use for the 18.5-hour exception costs USD 0.97, before any preceding normal session. The retained disk, static IPv4 and light backup usage are about USD 6.10 every 30 days. Verify credits and expiry before startup. Preserve the spending limit and USD 20 alert. [Azure retail rates](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) · [Azure VM billing states](https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing)
 
 ## Start and verify the existing VM
 
-Run from your normal Terminal. The direct start below applies while the cost guard is disabled. After enablement, substitute the verified start-test-session.sh wrapper. Use the currently approved SSH source rule and the trusted staging host key. If connectivity fails, verify the source rule and the VM status. Keep SSH restricted.
+Run from your normal Terminal. The absolute wrapper path works from any Terminal directory and records a lease for the live canary. Use the currently approved SSH source rule and the trusted staging host key. If connectivity fails, verify the source rule and the VM status. Keep SSH restricted.
 
 ```bash
 az login --use-device-code
 az account set --subscription "Azure for Students"
 az account show --query '{subscription:name,state:state}' -o table
-az vm start -g rg-duit-stg-ea -n vm-duit-stg-ea --only-show-errors
+bash "/Users/jaedenting/Dev/duit-deployment/staging/vm-cost-guard/start-test-session.sh"
 az vm get-instance-view -g rg-duit-stg-ea -n vm-duit-stg-ea \
   --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv
 duit_ssh_user="$(az vm show -g rg-duit-stg-ea -n vm-duit-stg-ea --query osProfile.adminUsername -o tsv)"

@@ -94,7 +94,7 @@ def reason(now, lease, override_until=None):
     return 'lease_expired'
 
 
-DUE = {'demo_cutoff', 'untracked_allocation', 'lease_expired'}
+DUE = {'demo_cutoff', 'lease_expired'}
 
 
 @contextmanager
@@ -109,6 +109,8 @@ def locked_state(directory):
             state = {}
         except (ValueError, OSError) as error:
             raise GuardError('persistent_state_unavailable') from error
+        if not isinstance(state, dict):
+            raise GuardError('persistent_state_unavailable')
         yield path, state
 
 
@@ -122,6 +124,46 @@ def save(path, state):
             new.replace(path)
         finally:
             new.unlink(missing_ok=True)
+
+
+def boot_state():
+    try:
+        boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        time_lines = Path('/proc/stat').read_text().splitlines()
+        for line in time_lines:
+            if boot_id and line.startswith('btime '):
+                return boot_id, int(line.split()[1])
+    except (OSError, ValueError):
+        pass
+    raise GuardError('boot_identity_unavailable')
+
+
+def attest(directory, now, boot_id, target, observed_lease, expected_lease):
+    if not isinstance(target, str) or not RESOURCE.fullmatch(target):
+        raise GuardError('unexpected_vm_identity')
+    if lease_start(expected_lease, now) is None or observed_lease != expected_lease:
+        raise GuardError('authoritative_lease_not_visible_in_imds')
+    with locked_state(directory) as (path, state):
+        proof = state.get('attestation', {})
+        if proof.get('boot_id') == boot_id and proof.get('lease') != expected_lease:
+            raise GuardError('lease_cannot_change_during_boot')
+        state['attestation'] = {'boot_id': boot_id, 'target': target, 'lease': expected_lease}
+        save(path, state)
+
+
+def trusted_allocation(directory, now, boot_id, boot_started, target):
+    with locked_state(directory) as (_, state):
+        proof = state.get('attestation', {})
+        # shortcut: IMDS cannot prove a reboot kept the same allocation, so require fresh operator confirmation.
+        if proof.get('boot_id') == boot_id:
+            if target is not None and target.lower() != proof['target'].lower():
+                raise GuardError('attested_vm_identity_changed')
+            return proof['target'], proof['lease']
+    # A boot before the fixed cutoff establishes that this guest was already up
+    # before 18:00, even when IMDS has not yet caught up with the tag.
+    if target is not None and boot_started < DEMO_END <= now:
+        return target, None
+    return None
 
 
 def deallocate(target, http=HTTP):
@@ -208,6 +250,7 @@ def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_subparsers(dest='command', required=True)
     modes.add_parser('check').add_argument('--check-only', action='store_true')
+    modes.add_parser('attest').add_argument('--expected-lease', required=True)
     hold = modes.add_parser('maintenance')
     hold.add_argument('--until', required=True, help='Approved ISO 8601 MYT deadline with +08:00')
     hold.add_argument('--approval', required=True, help='Non-secret operator approval reference')
@@ -218,8 +261,26 @@ def main():
             clear_maintenance(STATE_DIR)
             print('maintenance_cleared')
             return 0
-        target, lease = instance()
+        boot_id, boot_started = boot_state()
         now = int(time.time())
+        try:
+            target, observed = instance()
+        except GuardError as error:
+            if str(error) != 'instance_metadata_unavailable' or args.command == 'attest':
+                raise
+            target, observed = None, None
+        if args.command == 'attest':
+            attest(STATE_DIR, now, boot_id, target, observed, args.expected_lease)
+            deadline = datetime.fromtimestamp(lease_start(args.expected_lease, now) + ALLOWANCE, MYT)
+            print('lease_attested deadline_myt=' + deadline.isoformat())
+            return 0
+        trusted = trusted_allocation(STATE_DIR, now, boot_id, boot_started, target)
+        if trusted is None:
+            if args.command == 'maintenance':
+                raise GuardError('maintenance_requires_attested_boot')
+            print('allocation_unconfirmed observed=' + reason(now, observed))
+            return 0
+        target, lease = trusted
         if args.command == 'maintenance':
             try:
                 until = datetime.fromisoformat(args.until)
