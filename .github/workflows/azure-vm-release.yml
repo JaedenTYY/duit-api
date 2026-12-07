@@ -43,6 +43,7 @@ jobs:
         run: |
           pins=deploy/single-vm/release.json
           PYTHONDONTWRITEBYTECODE=1 python3 deploy/single-vm/test_release.py
+          PYTHONDONTWRITEBYTECODE=1 python3 deploy/single-vm/cost-guard/test_cost_guard.py
           python3 deploy/single-vm/release.py config Caddyfile "$RUNNER_TEMP/Caddyfile"
           docker run --rm -e API_DOMAIN=api.duit-now.my -e ACME_EMAIL=operator@example.test \
             -v "$RUNNER_TEMP/Caddyfile:/etc/caddy/Caddyfile:ro" "$(jq -er .caddyImage "$pins")" \

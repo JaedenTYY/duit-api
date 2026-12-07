@@ -6,11 +6,13 @@ Vercel remains a rollback target. During normal operation Caddy serves the froze
 
 VM startup, V13 migration, live provider calls, changing DNS, and releasing public traffic are separate approvals. For the first rehearsal, propose **8 December 2026, 20:00–9 December 00:00 MYT**. Four hours of existing VM compute cost about **USD 0.21** at USD 0.0526 per hour. Use the first 30 minutes to start and identify the existing release, 90 minutes for the V11.2 backup and isolated recovery, 75 minutes for approved migration and initial verification if the backup gate passes, and 45 minutes for evidence and deallocation. Do not extend the window by default. Reserve the remaining capacity and provider tests for a separately approved window if needed.
 
-Plan **3 January 00:00 through 7 January 00:00 MYT**, including 3–6 January, for the rehearsal and demonstration. This is 96 hours and about USD 5.05 of compute. The retained disk, static IPv4 and light backup usage are about USD 6.10 per 30 days. The 60-day demo-only estimate is USD 17.24 before extra disk operations, egress, provider usage and tax. Verify Azure for Students balance and expiration privately in Azure Portal → Education → Overview. Preserve the spending limit and USD 20 budget alert. [Azure retail rates](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) · [Azure VM billing states](https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing)
+The new on-demand cost-control policy uses a manually issued two-hour allocation lease. The timer is prepared offline and remains disabled until the role, installation and live canary are approved. After enablement, use the manual lease-aware start wrapper in the [cost guard procedure](cost-guard/README.md). Use existing manual deallocation while approval is pending.
+
+The demo exception runs **6 January 2027 23:30 through 7 January 18:00 MYT**, with a hard deallocation request at the end. A typical full test session costs USD 0.11 of compute. Continuous use for the 18.5-hour exception costs USD 0.97, before any preceding normal session. The retained disk, static IPv4 and light backup usage are about USD 6.10 every 30 days. Verify credits and expiry before startup. Preserve the spending limit and USD 20 alert. [Azure retail rates](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices) · [Azure VM billing states](https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing)
 
 ## Start and verify the existing VM
 
-Run from your normal Terminal. Use the currently approved SSH source rule and the trusted staging host key. If connectivity fails, verify the source rule and the VM status. Keep SSH restricted.
+Run from your normal Terminal. The direct start below applies while the cost guard is disabled. After enablement, substitute the verified start-test-session.sh wrapper. Use the currently approved SSH source rule and the trusted staging host key. If connectivity fails, verify the source rule and the VM status. Keep SSH restricted.
 
 ```bash
 az login --use-device-code
