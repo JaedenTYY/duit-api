@@ -52,7 +52,7 @@ curl -fsS --max-time 10 https://api.duit-now.my/api/ping |
 Expected results are running Docker, three healthy application dependencies and a running Caddy. PostgreSQL returns `1` and Redis `PONG`. Both API checks return `true`. After cutover, verify the frontend as well.
 
 ```bash
-frontend_sha=7f121086e0a24d9bf63555dff333cbd5233f9db6
+frontend_sha=38384b85e57e7582496fe68f9a58a396d69b4c09
 python3 "$DUIT_TOOL_DIR/verify-site.py" https://app.duit-now.my \
   "$DUIT_FRONTEND_ROOT/manifests/$frontend_sha.json"
 ```
@@ -76,7 +76,7 @@ The manual GitHub workflow `Duit Azure VM release preparation` validates the exa
 
 ```bash
 gh workflow run azure-vm-release.yml -R JaedenTYY/duit-api --ref main \
-  -f frontend=7f121086e0a24d9bf63555dff333cbd5233f9db6 \
+  -f frontend=38384b85e57e7582496fe68f9a58a396d69b4c09 \
   -f backend=4901a297d3089472de0b28e46b1bcf3b04409824
 ```
 
