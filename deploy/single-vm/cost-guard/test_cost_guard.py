@@ -208,6 +208,43 @@ class AttestationTest(unittest.TestCase):
         self.assertIsNone(guard.trusted_allocation(self.state, end + 2, 'fresh', end + 1, TARGET))
 
 
+    def run_attestation(self, expected, now, boot_started, observed=None, error=None):
+        with (
+            patch.object(guard, 'STATE_DIR', self.state),
+            patch.object(guard, 'boot_state', return_value=('fresh-boot', boot_started)),
+            patch.object(guard, 'instance', return_value=(TARGET, observed), side_effect=error),
+            patch.object(guard.time, 'time', return_value=now),
+            patch.object(guard, 'deallocate') as azure_action,
+            patch('sys.argv', ['cost_guard.py', 'attest', '--fresh-start', '--expected-lease', expected]),
+            patch('builtins.print') as output,
+        ):
+            status = guard.main()
+        azure_action.assert_not_called()
+        return status, output.call_args.args[0]
+
+    def test_automatic_attestation_waits_for_fresh_imds_and_reports_demo_cutoff(self):
+        start = guard.DEMO_START
+        expected = lease(start, 'c')
+        for observed in (None, lease(start - 7200)):
+            status, _ = self.run_attestation(expected, start + 1, start, observed)
+            self.assertEqual(status, 75)
+        status, _ = self.run_attestation(expected, start + 1, start,
+                                         error=guard.GuardError('instance_metadata_unavailable'))
+        self.assertEqual(status, 75)
+        self.assertFalse((self.state / 'state.json').exists())
+        status, output = self.run_attestation(expected, start + 2, start, expected)
+        self.assertEqual(status, 0)
+        self.assertEqual(output, 'lease_attested deadline_myt=2027-01-07T18:00:00+08:00')
+
+    def test_automatic_attestation_rejects_a_preexisting_boot_or_expired_lease(self):
+        current = lease(BASE)
+        for now, boot_started in ((BASE + 1, BASE - 1), (BASE + guard.ALLOWANCE, BASE)):
+            status, output = self.run_attestation(current, now, boot_started, current)
+            self.assertEqual(status, 1)
+            self.assertEqual(output, 'fresh_allocation_boot_or_deadline_invalid')
+        self.assertFalse((self.state / 'state.json').exists())
+
+
 class AzureBoundaryTest(unittest.TestCase):
     def test_role_contains_only_the_one_management_action(self):
         role = json.loads(Path(__file__).with_name('deallocate-role.json').read_bytes())
@@ -259,7 +296,7 @@ with commands.open('a') as log:
 if argv[:2] == ['account', 'show']:
     print('Azure for Students')
 elif argv[:2] == ['vm', 'show']:
-    print('test-vm-id')
+    print('staging-operator' if 'osProfile.adminUsername' in argv else 'test-vm-id')
 elif argv[:2] == ['vm', 'get-instance-view']:
     seen = commands.read_text().count('vm get-instance-view')
     print(os.environ.get('AZ_TEST_LATE_STATE', os.environ['AZ_TEST_STATE']) if seen > 1 else os.environ['AZ_TEST_STATE'])
@@ -270,40 +307,75 @@ elif argv[:2] == ['resource', 'show'] and not os.environ.get('AZ_TEST_BAD_TAG'):
 '''
 
 
+SSH_STUB = '''#!/usr/bin/env python3
+import os
+from pathlib import Path
+import json
+import sys
+
+log = Path(os.environ['SSH_TEST_COMMANDS'])
+with log.open('a') as file:
+    file.write(json.dumps(sys.argv[1:]) + '\\n')
+codes = os.environ.get('SSH_TEST_STATUS', '0').split(',')
+sys.exit(int(codes[min(len(log.read_text().splitlines()) - 1, len(codes) - 1)]))
+'''
+
+
 class OperatorStartTest(unittest.TestCase):
     def simulate(self, state, **overrides):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            cli = root / 'az'
-            cli.write_text(AZ_STUB)
-            cli.chmod(0o700)
+            for name, source in {'az': AZ_STUB, 'ssh': SSH_STUB, 'sleep': '#!/bin/bash\nexit 0\n'}.items():
+                cli = root / name
+                cli.write_text(source)
+                cli.chmod(0o700)
             log = root / 'az.log'
+            ssh_log = root / 'ssh.log'
             result = subprocess.run(
                 ['bash', str(Path(__file__).resolve().with_name('start-test-session.sh'))],
                 env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}',
                      'XDG_CACHE_HOME': str(root / 'cache'), 'AZ_TEST_STATE': state,
-                     'AZ_TEST_COMMANDS': str(log), 'AZ_TEST_TAG': str(root / 'tag'), **overrides},
-                cwd=root, capture_output=True, text=True,
+                     'AZ_TEST_COMMANDS': str(log), 'AZ_TEST_TAG': str(root / 'tag'),
+                     'SSH_TEST_COMMANDS': str(ssh_log), **overrides},
+                cwd=root, capture_output=True, text=True, timeout=15,
             )
-            return result.returncode, log.read_text().splitlines()
+            ssh_calls = [json.loads(line) for line in ssh_log.read_text().splitlines()] if ssh_log.exists() else []
+            return result, log.read_text().splitlines(), ssh_calls
 
-    def test_real_start_is_guarded_by_deallocated_state_and_verified_tag(self):
-        result, calls = self.simulate('PowerState/deallocated')
-        self.assertEqual(result, 0)
-        self.assertTrue(any(call.startswith('tag update') for call in calls))
-        self.assertTrue(calls[-1].startswith('vm start --ids test-vm-id'))
+    def test_starts_once_and_passes_verified_lease_over_strict_ssh(self):
+        result, calls, ssh = self.simulate('PowerState/deallocated', SSH_TEST_STATUS='255,75,0')
+        self.assertEqual(result.returncode, 0)
+        tag = next(call.split('DuitAllocationLease=')[1].split()[0] for call in calls if call.startswith('tag update'))
+        self.assertEqual(sum(call.startswith('vm start --ids test-vm-id') for call in calls), 1)
+        self.assertEqual(len(ssh), 3)
+        for args in ssh:
+            for option in ('BatchMode=yes', 'StrictHostKeyChecking=yes', 'IdentitiesOnly=yes', 'ForwardAgent=no'):
+                self.assertIn(option, args)
+            self.assertEqual(args[-2], 'staging-operator@13.70.26.213')
+            self.assertTrue(args[-1].endswith('attest --fresh-start --expected-lease ' + tag))
 
     def test_running_or_allocated_vm_never_receives_a_replacement_lease(self):
         for state in ('PowerState/running', 'PowerState/stopped', 'PowerState/starting'):
-            result, calls = self.simulate(state)
-            self.assertNotEqual(result, 0)
+            result, calls, ssh = self.simulate(state)
+            self.assertNotEqual(result.returncode, 0)
             self.assertFalse(any(call.startswith(('tag update', 'vm start')) for call in calls))
+            self.assertFalse(ssh)
 
     def test_race_or_tag_mismatch_never_calls_start(self):
         for override in ({'AZ_TEST_LATE_STATE': 'PowerState/running'}, {'AZ_TEST_BAD_TAG': '1'}):
-            result, calls = self.simulate('PowerState/deallocated', **override)
-            self.assertNotEqual(result, 0)
+            result, calls, ssh = self.simulate('PowerState/deallocated', **override)
+            self.assertNotEqual(result.returncode, 0)
             self.assertFalse(any(call.startswith('vm start') for call in calls))
+            self.assertFalse(ssh)
+
+    def test_unconfirmed_or_missing_guard_preserves_the_single_start_and_reports_manual_stop(self):
+        for exit_code, attempts in (('75', 12), ('3', 1), ('1', 1)):
+            result, calls, ssh = self.simulate('PowerState/deallocated', SSH_TEST_STATUS=exit_code)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(len(ssh), attempts)
+            self.assertIn('Keep the approved manual deallocation deadline', result.stderr)
+            self.assertEqual(sum(call.startswith('vm start') for call in calls), 1)
+            self.assertFalse(any(call.startswith('vm deallocate') for call in calls))
 
 
 if __name__ == '__main__':

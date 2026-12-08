@@ -250,7 +250,9 @@ def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_subparsers(dest='command', required=True)
     modes.add_parser('check').add_argument('--check-only', action='store_true')
-    modes.add_parser('attest').add_argument('--expected-lease', required=True)
+    confirm = modes.add_parser('attest')
+    confirm.add_argument('--expected-lease', required=True)
+    confirm.add_argument('--fresh-start', action='store_true')
     hold = modes.add_parser('maintenance')
     hold.add_argument('--until', required=True, help='Approved ISO 8601 MYT deadline with +08:00')
     hold.add_argument('--approval', required=True, help='Non-secret operator approval reference')
@@ -270,8 +272,17 @@ def main():
                 raise
             target, observed = None, None
         if args.command == 'attest':
+            started = lease_start(args.expected_lease, now)
+            if started is None:
+                raise GuardError('invalid_expected_lease')
+            if args.fresh_start and (not started <= boot_started <= now or
+                                     reason(now, args.expected_lease) in DUE):
+                raise GuardError('fresh_allocation_boot_or_deadline_invalid')
             attest(STATE_DIR, now, boot_id, target, observed, args.expected_lease)
-            deadline = datetime.fromtimestamp(lease_start(args.expected_lease, now) + ALLOWANCE, MYT)
+            end = started + ALLOWANCE
+            if started < DEMO_END and end >= DEMO_START:
+                end = DEMO_END
+            deadline = datetime.fromtimestamp(end, MYT)
             print('lease_attested deadline_myt=' + deadline.isoformat())
             return 0
         trusted = trusted_allocation(STATE_DIR, now, boot_id, boot_started, target)
@@ -301,6 +312,10 @@ def main():
                 return 1
     except GuardError as error:
         print(str(error))
+        if args.command == 'attest' and str(error) in (
+            'instance_metadata_unavailable', 'authoritative_lease_not_visible_in_imds',
+        ):
+            return 75
         return 1
     return 0
 

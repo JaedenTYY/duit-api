@@ -10,7 +10,9 @@ Manually start from any directory in the operator Terminal:
 bash "/Users/jaedenting/Dev/duit-deployment/staging/vm-cost-guard/start-test-session.sh"
 ```
 
-The wrapper confirms Azure for Students and `PowerState/deallocated`, records a new allocation epoch and nonce in the VM's `DuitAllocationLease` tag, verifies the tag, and starts the exact VM. Two hours run from the UTC epoch recorded immediately before the start request, conservatively including allocation/startup overhead. An existing allocation, a guest restart and an Azure reboot preserve the tag. Match the current Azure lease to IMDS and confirm it once per Linux boot. A reboot preserves the original deadline and requires reconfirmation. Until then, the guard holds when it cannot identify the allocation. Normal enforcement uses the allocation epoch and ignores application traffic.
+The wrapper confirms Azure for Students and `PowerState/deallocated`, writes and verifies a new `DuitAllocationLease` tag and starts the exact VM. From the approved SSH source, it uses the existing trusted host key and dedicated identity loaded in your SSH agent. The installed guest guard accepts the lease only when IMDS matches, the boot followed issuance and the lease has time remaining. Expect `lease_attested deadline_myt=…`. The timer stays in its existing state.
+
+Allow up to 12 bounded attempts for SSH or IMDS to become ready. If the wrapper reports an unconfirmed guard, the VM may already be running. Keep the approved manual stop time and check Azure instead of running a second start. On the first qualification boot, `guard_install_required` is expected until the candidate is installed disabled. An ordinary lease runs two hours from the epoch recorded just before the start request, including startup overhead. A reboot preserves that epoch and needs reconfirmation of the same lease because the guest cannot identify a new allocation from a reboot alone. Normal enforcement ignores application traffic. [Azure IMDS](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service) · [OpenSSH host-key checks](https://man.openbsd.org/ssh_config.5)
 
 Use this wrapper for every fresh start. A direct Azure Portal or CLI start can retain an old tag. Keep start operations in one operator session. Management operations other than actual start remain available. Use the existing restricted SSH access and manual Azure deallocate command whenever appropriate.
 
@@ -94,14 +96,14 @@ Expect `disabled` and `inactive`. Those two status commands can return a nonzero
 
    Require `HOST_IMDS_PASS` and four `IMDS_DENIED` lines. Any reachable or inconclusive result blocks the canary. Restrict forwarding from the application networks to 169.254.169.254 with a persistent host rule, then retest host backup access and all four namespaces. An Azure NSG does not provide guest-local IMDS isolation. [Azure IMDS](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service) · [Docker firewall and forwarding](https://docs.docker.com/engine/network/firewall-iptables/)
 
-2. Start each fresh allocation using the wrapper. Read its current non-secret lease from the control plane in the operator Terminal. Retain it privately alongside the approved session time so it can be compared across a reboot.
+2. Start with the wrapper. After one-time disabled installation or a supervised reboot of that same allocation, read the non-secret lease from Azure in the operator Terminal.
 
    ```bash
    expected_lease="$(az vm show -g rg-duit-stg-ea -n vm-duit-stg-ea \
      --query tags.DuitAllocationLease -o tsv --only-show-errors)"
    ```
 
-   In the strict SSH session, set `expected_lease` to the lease issued by the wrapper for this allocation. A direct Azure Portal or CLI start can retain an old tag. Use manual deallocation if the start provenance is uncertain.
+   In the strict SSH session, set `expected_lease` from the current wrapper-issued allocation. After a reboot verify the lease still matches the one recorded before reboot. Use manual deallocation if allocation provenance is uncertain.
 
    ```bash
    guard=/opt/duit-frontend/tooling/cost-guard/cost_guard.py
@@ -110,7 +112,7 @@ Expect `disabled` and `inactive`. Those two status commands can return a nonzero
    sudo python3 "$guard" check --check-only
    ```
 
-   Before attestation, expect `allocation_unconfirmed` even if IMDS exposes a missing or expired lease. If stale metadata differs from the control-plane lease, attestation fails with `authoritative_lease_not_visible_in_imds`. Retry the read-only comparison until it matches or use manual deallocation at the planned stop. A successful attestation prints the original MYT deadline. Record the deadline and the `within_allowance` result on two fresh cold starts. Record any real IMDS propagation delay as observed. Exercise the missing and stale cases offline if they do not occur during the live check. After an approved reboot, verify the control-plane lease is unchanged and re-attest, then compare the deadline and repeat the container isolation probe.
+   Before attestation, expect `allocation_unconfirmed` even when IMDS exposes a missing or expired lease. The wrapper detects a stale value and retries without arming the guard. Confirm automatic attestation on a subsequent wrapper cold start and record both allocation deadlines. Exercise missing and stale cases offline if live IMDS does not produce them. After an approved reboot, compare the deadline after reconfirming and rerun the container isolation probe. During qualification, deallocate manually if any assertion fails or the approved cost window ends.
 
 3. During one of those approved allocations, wait for the recorded two-hour deadline. Verify `lease_expired` using `check --check-only` and confirm critical work is finished and canary deallocation is authorized. With the timer disabled, issue one supervised service invocation. This exercises the assigned identity against the actual ARM action.
 
