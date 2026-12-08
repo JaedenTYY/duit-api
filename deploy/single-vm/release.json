@@ -1,8 +1,8 @@
 {
-  "frontend": "7f121086e0a24d9bf63555dff333cbd5233f9db6",
+  "frontend": "38384b85e57e7582496fe68f9a58a396d69b4c09",
   "backend": "4901a297d3089472de0b28e46b1bcf3b04409824",
-  "manifestSha256": "ed1f245fd573029085b37d83ec3f4ddd4ff3976a0d1b75da5690544feb30c06b",
-  "frontendZipSha256": "6b219e7582b43f78be67e78441235d5fe3c6ae83f6c3f8c9ea1ad23975d11872",
+  "manifestSha256": "4c3d3c818df799317fa4963782e54bbfd5afbdfe0f4dac5a3fcb2f443215723c",
+  "frontendZipSha256": "9f2ee36ebdee7909477b6c8c27b4b3f0bb5c17093b102a56432e44d8c7dece28",
   "staticFiles": 47,
   "publicFiles": 46,
   "caddyBaseSha256": "319d22b30ba17afbf91a1ccdfa00c0b14e9e9682c88b78bb813e9db4413ef083",
@@ -13,9 +13,9 @@
   "openApiSha256": "1bf679f3c8cfaeb795eed9b7325afce02b6636cd77ebbe57e6c810f4b6b91d10",
   "runs": {
     "duit-web": {
-      "47652673282": "ci",
-      "47652673328": "codeql",
-      "47652673312": "supply-chain"
+      "47880858227": "ci",
+      "47880858253": "codeql",
+      "47880858173": "supply-chain"
     },
     "duit-api": {
       "47512544758": "ci",
