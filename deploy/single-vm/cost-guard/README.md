@@ -4,17 +4,19 @@ The VM identity has the approved exact-scope role. This guest candidate awaits l
 
 ## Operation
 
+Copy [tailnet-ssh.conf.example](tailnet-ssh.conf.example) to `tailnet-ssh.conf` beside the startup wrapper. Replace the placeholder with the verified VM Tailscale IPv4. Set mode 0600. Keep the dedicated SSH identity, strict host-key checking and `HostKeyAlias 13.70.26.213`. Confirm your Mac is connected to the approved tailnet.
+
 Manually start from any directory in the operator Terminal:
 
 ```bash
 bash "/Users/jaedenting/Dev/duit-deployment/staging/vm-cost-guard/start-test-session.sh"
 ```
 
-The wrapper confirms Azure for Students and `PowerState/deallocated`, writes and verifies a new `DuitAllocationLease` tag and starts the exact VM. From the approved SSH source, it uses the existing trusted host key and dedicated identity loaded in your SSH agent. The installed guest guard accepts the lease only when IMDS matches, the boot followed issuance and the lease has time remaining. Expect `lease_attested deadline_myt=…`. The timer stays in its existing state.
+The wrapper confirms Azure for Students and `PowerState/deallocated`, writes and verifies a new `DuitAllocationLease` tag and starts the exact VM. The wrapper rejects a missing or non-Tailscale SSH destination before calling Azure. It uses the existing trusted host key and dedicated identity over Tailscale. The installed guest guard accepts the lease only when IMDS matches, the boot followed issuance and the lease has time remaining. Expect `lease_attested deadline_myt=…`. The timer stays in its existing state.
 
 Allow up to 12 bounded attempts for SSH or IMDS to become ready. If the wrapper reports an unconfirmed guard, the VM may already be running. Keep the approved manual stop time and check Azure instead of running a second start. On the first qualification boot, `guard_install_required` is expected until the candidate is installed disabled. An ordinary lease runs two hours from the epoch recorded just before the start request, including startup overhead. A reboot preserves that epoch and needs reconfirmation of the same lease because the guest cannot identify a new allocation from a reboot alone. Normal enforcement ignores application traffic. [Azure IMDS](https://learn.microsoft.com/en-us/azure/virtual-machines/instance-metadata-service) · [OpenSSH host-key checks](https://man.openbsd.org/ssh_config.5)
 
-Use this wrapper for every fresh start. A direct Azure Portal or CLI start can retain an old tag. Keep start operations in one operator session. Management operations other than actual start remain available. Use the existing restricted SSH access and manual Azure deallocate command whenever appropriate.
+Use this wrapper for every fresh start. A direct Azure Portal or CLI start can retain an old tag. Keep start operations in one operator session. Management operations other than actual start remain available. Use the restricted tailnet connection for operator access. Keep the public SSH rule restricted until the effective tailnet rule and a cold startup over private SSH have passed. Manual Azure deallocation remains available.
 
 The systemd timer checks every 15 seconds. It asks ARM to deallocate the VM after two hours. It makes at most three requests per deadline and allocation. Transient responses retry after about a minute. An accepted async request gets two minutes to complete before a retry. An authorization or other permanent rejection stops further requests and requires manual deallocation. No access token, credentials or response body goes in the journal or on disk. The VM identity has no new permission to read platform logs, start or restart VMs, or change tags.
 
@@ -71,7 +73,7 @@ Record the exact new assignment ID privately. List assignments at the exact VM s
 
 ## Install disabled and qualify in a user-started session
 
-During the approved live session, transfer the reviewed scripts and units over strict SSH. From the transferred cost-guard directory on the VM, install root-owned copies and confirm the timer is disabled and inactive.
+During the approved live session, transfer the reviewed scripts and units with `scp -F` using the same operator configuration as the startup wrapper. From the transferred cost-guard directory on the VM, install root-owned copies and confirm the timer is disabled and inactive.
 
 ```bash
 sudo install -d -m 0755 /opt/duit-frontend/tooling/cost-guard
@@ -103,7 +105,7 @@ Expect `disabled` and `inactive`. Those two status commands can return a nonzero
      --query tags.DuitAllocationLease -o tsv --only-show-errors)"
    ```
 
-   In the strict SSH session, set `expected_lease` from the current wrapper-issued allocation. After a reboot verify the lease still matches the one recorded before reboot. Use manual deallocation if allocation provenance is uncertain.
+   In the strict Tailscale SSH session opened using `ssh -F`, set `expected_lease` from the current wrapper-issued allocation. After a reboot verify the lease still matches the one recorded before reboot. Use manual deallocation if allocation provenance is uncertain.
 
    ```bash
    guard=/opt/duit-frontend/tooling/cost-guard/cost_guard.py

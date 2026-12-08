@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+tool_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ssh_config="$tool_dir/tailnet-ssh.conf"
+if [[ ! -r "$ssh_config" ]]; then
+  printf '%s\n' 'Missing operator tailnet-ssh.conf. VM start was skipped.' >&2
+  exit 1
+fi
+target="$(ssh -G -F "$ssh_config" duit-azure-staging 2>/dev/null | awk '$1 == "hostname" {print $2}')"
+if ! python3 -c 'import ipaddress, sys; sys.exit(not ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network("100.64.0.0/10"))' "$target" 2>/dev/null; then
+  printf '%s\n' 'The operator SSH target must be a Tailscale IPv4 address. VM start was skipped.' >&2
+  exit 1
+fi
+
 [[ "$(az account show --query name -o tsv --only-show-errors)" == "Azure for Students" ]] || {
   printf '%s\n' 'Select the Azure for Students subscription first.' >&2
   exit 1
@@ -39,21 +51,17 @@ az vm start --ids "$vm_id" --only-show-errors -o none
 printf '%s\n' 'VM start accepted with a new two-hour allocation lease.'
 
 guard=/opt/duit-frontend/tooling/cost-guard/cost_guard.py
-ssh_options=(-nT -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes
-  -o ForwardAgent=no -o ClearAllForwardings=yes -o ControlPath=none
-  -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2
-  -i "$HOME/.ssh/duit-azure-staging")
 remote_attest="test -f $guard || { echo guard_install_required >&2; exit 3; }; exec sudo -n /usr/bin/timeout 15s /usr/bin/python3 $guard attest --fresh-start --expected-lease $lease"
 
 # The lease is from this start, so a still-visible tag from a previous boot cannot match it.
 for attempt in {1..12}; do
   status=0
-  ssh "${ssh_options[@]}" "$vm_user@13.70.26.213" "$remote_attest" || status=$?
+  ssh -nT -F "$ssh_config" -o StrictHostKeyChecking=yes -o HostKeyAlias=13.70.26.213 "$vm_user@duit-azure-staging" "$remote_attest" || status=$?
   case "$status" in
     0) exit 0 ;;
     75|124|255)
       if (( attempt < 12 )); then
-        printf 'Waiting for SSH or the current lease in IMDS (%s/12).\n' "$attempt" >&2
+        printf 'Waiting for tailnet SSH or the current lease in IMDS (%s/12).\n' "$attempt" >&2
         sleep 5
       fi
       ;;

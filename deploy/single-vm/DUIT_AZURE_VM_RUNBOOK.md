@@ -12,7 +12,7 @@ The demo exception runs **6 January 2027 23:30 through 7 January 18:00 MYT**, wi
 
 ## Start and verify the existing VM
 
-Run from your normal Terminal. The absolute wrapper path works from any Terminal directory. It starts the existing VM and attests the verified lease over strict SSH when the guest candidate is installed. Expect the original MYT deadline. Before the one-time disabled install, keep the manual stop deadline. If attestation fails after a successful start, verify the VM state and use the manual stop procedure. Use the currently approved SSH source rule and the trusted staging host key. If connectivity fails, verify the source rule and the VM status. Keep SSH restricted.
+Run from your normal Terminal. The absolute wrapper path works from any Terminal directory. It starts the existing VM and attests the verified lease over strict SSH when the guest candidate is installed. Expect the original MYT deadline. Before the one-time disabled install, keep the manual stop deadline. If attestation fails after a successful start, verify the VM state and use the manual stop procedure. The wrapper reads the operator's private Tailscale SSH configuration. Use the existing dedicated identity and trusted public-IP host-key alias. If connectivity fails, check Azure power state and Tailscale connectivity on both devices. Preserve the restricted public SSH rule until the tailnet rule and a post-install cold startup have been verified.
 
 ```bash
 az login --use-device-code
@@ -22,9 +22,12 @@ bash "/Users/jaedenting/Dev/duit-deployment/staging/vm-cost-guard/start-test-ses
 az vm get-instance-view -g rg-duit-stg-ea -n vm-duit-stg-ea \
   --query "instanceView.statuses[?starts_with(code, 'PowerState/')].code | [0]" -o tsv
 duit_ssh_user="$(az vm show -g rg-duit-stg-ea -n vm-duit-stg-ea --query osProfile.adminUsername -o tsv)"
-ssh -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
-  -i "$HOME/.ssh/duit-azure-staging" "$duit_ssh_user@13.70.26.213"
+duit_ssh_config="/Users/jaedenting/Dev/duit-deployment/staging/vm-cost-guard/tailnet-ssh.conf"
+duit_ssh_target="$duit_ssh_user@duit-azure-staging"
+ssh -F "$duit_ssh_config" "$duit_ssh_target"
 ```
+
+Create `tailnet-ssh.conf` from the [operator template](cost-guard/tailnet-ssh.conf.example) with the verified VM tailnet IPv4 and mode 0600. Test strict SSH and `sudo -n id -u` before release work. The public IP remains the known-hosts alias and the address used for HTTPS and DNS verification. Confirm that the effective tailnet policy allows TCP 22 from the approved operator device only, then repeat SSH and SCP on the first operator-started boot after deallocation. Keep the Azure NSG and application traffic unchanged during qualification.
 
 On the VM, use the exact Compose project and protected configuration paths from the previous deployment record. For the consolidated stack, set `DUIT_API_RELEASE_DIR`, `DUIT_IMAGE_OVERRIDE`, `PRODUCTION_ENV_FILE` and `COMPOSE_PROJECT_NAME` privately. `DUIT_FRONTEND_ROOT=/opt/duit-frontend` and `DUIT_TOOL_DIR=/opt/duit-frontend/tooling` are fixed. These values are names and paths. Keep all provider values in the existing protected environment file.
 
@@ -72,7 +75,7 @@ Use raw logs privately if needed. Share statuses and sanitized error categories 
 
 ## Verify and stage the frozen release
 
-The manual GitHub workflow `Duit Azure VM release preparation` validates the exact seven application runs, OpenAPI and the combined Caddy configuration. Once its tooling PR is approved and merged, dispatch it from backend `main` with these two reviewed pins. The workflow exports checksum-verified operator tooling. It has read-only GitHub permissions, no Azure credentials and no path to the VM. Start/installation stays in the operator Terminal through the approved SSH source. Avoid widening the NSG or keeping an Actions runner on the VM. [GitHub runner IP guidance](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#ip-addresses)
+The manual GitHub workflow `Duit Azure VM release preparation` validates the exact seven application runs, OpenAPI and the combined Caddy configuration. Once its tooling PR is approved and merged, dispatch it from backend `main` with these two reviewed pins. The workflow exports checksum-verified operator tooling. It has read-only GitHub permissions, no Azure credentials and no path to the VM. Start/installation stays in the operator Terminal over the verified Tailscale SSH connection. Avoid widening the NSG or keeping an Actions runner on the VM. [GitHub runner IP guidance](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#ip-addresses)
 
 ```bash
 gh workflow run azure-vm-release.yml -R JaedenTYY/duit-api --ref main \
@@ -90,7 +93,19 @@ python3 "$tool" stage "$disposable_frontend_root" "$frontend_zip" "$frontend_man
 python3 "$tool" config Caddyfile "$disposable_frontend_root/edge/Caddyfile"
 ```
 
-On the VM, after approval, copy the verified operator scripts into `/opt/duit-frontend/tooling` using strict SSH and root-owned installations. Create the stage with the verified ZIP and manifest. Keep the package, API archive, protected config, logs and backup material outside every served directory.
+Use the same SSH configuration for artifact transfers. Create a private scratch directory in a filesystem with enough space for the OCI archive.
+
+```bash
+remote_stage="$(ssh -nT -F "$duit_ssh_config" "$duit_ssh_target" \
+  'umask 077; mktemp -d /var/tmp/duit-stage.XXXXXXXX')"
+[[ "$remote_stage" =~ ^/var/tmp/duit-stage\.[a-zA-Z0-9]{8}$ ]] || exit 1
+scp -F "$duit_ssh_config" "$backend_oci_archive" "$frontend_zip" "$frontend_manifest" \
+  "$duit_ssh_target:$remote_stage/"
+```
+
+Reverify the transferred checksums before using the files. Keep signing custody and age recovery identities with the operator. Blob upload and read-back still use the scoped Azure identities.
+
+On the VM, after approval, copy the verified operator scripts into `/opt/duit-frontend/tooling` using the private SSH configuration and root-owned installations. Create the stage with the verified ZIP and manifest. Keep the package, API archive, protected config, logs and backup material outside every served directory.
 
 ```bash
 sudo install -d -m 0755 /opt/duit-frontend /opt/duit-frontend/tooling

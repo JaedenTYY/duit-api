@@ -313,6 +313,10 @@ from pathlib import Path
 import json
 import sys
 
+if '-G' in sys.argv:
+    config = Path(sys.argv[sys.argv.index('-F') + 1]).read_text()
+    print('hostname ' + next(line.split()[1] for line in config.splitlines() if line.strip().startswith('HostName ')))
+    sys.exit(0)
 log = Path(os.environ['SSH_TEST_COMMANDS'])
 with log.open('a') as file:
     file.write(json.dumps(sys.argv[1:]) + '\\n')
@@ -322,17 +326,26 @@ sys.exit(int(codes[min(len(log.read_text().splitlines()) - 1, len(codes) - 1)]))
 
 
 class OperatorStartTest(unittest.TestCase):
-    def simulate(self, state, **overrides):
+    def simulate(self, state, target='100.64.23.17', **overrides):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             for name, source in {'az': AZ_STUB, 'ssh': SSH_STUB, 'sleep': '#!/bin/bash\nexit 0\n'}.items():
                 cli = root / name
                 cli.write_text(source)
                 cli.chmod(0o700)
+            tooling = root / 'operator'
+            tooling.mkdir()
+            source = Path(__file__).resolve().parent
+            start = tooling / 'start-test-session.sh'
+            start.write_bytes((source / start.name).read_bytes())
+            if target is not None:
+                template = (source / 'tailnet-ssh.conf.example').read_text()
+                (tooling / 'tailnet-ssh.conf').write_text(
+                    template.replace('replace-with-vm-tailnet-ip.invalid', target))
             log = root / 'az.log'
             ssh_log = root / 'ssh.log'
             result = subprocess.run(
-                ['bash', str(Path(__file__).resolve().with_name('start-test-session.sh'))],
+                ['bash', str(start)],
                 env={**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}',
                      'XDG_CACHE_HOME': str(root / 'cache'), 'AZ_TEST_STATE': state,
                      'AZ_TEST_COMMANDS': str(log), 'AZ_TEST_TAG': str(root / 'tag'),
@@ -340,7 +353,7 @@ class OperatorStartTest(unittest.TestCase):
                 cwd=root, capture_output=True, text=True, timeout=15,
             )
             ssh_calls = [json.loads(line) for line in ssh_log.read_text().splitlines()] if ssh_log.exists() else []
-            return result, log.read_text().splitlines(), ssh_calls
+            return result, log.read_text().splitlines() if log.exists() else [], ssh_calls
 
     def test_starts_once_and_passes_verified_lease_over_strict_ssh(self):
         result, calls, ssh = self.simulate('PowerState/deallocated', SSH_TEST_STATUS='255,75,0')
@@ -349,10 +362,18 @@ class OperatorStartTest(unittest.TestCase):
         self.assertEqual(sum(call.startswith('vm start --ids test-vm-id') for call in calls), 1)
         self.assertEqual(len(ssh), 3)
         for args in ssh:
-            for option in ('BatchMode=yes', 'StrictHostKeyChecking=yes', 'IdentitiesOnly=yes', 'ForwardAgent=no'):
+            for option in ('StrictHostKeyChecking=yes', 'HostKeyAlias=13.70.26.213'):
                 self.assertIn(option, args)
-            self.assertEqual(args[-2], 'staging-operator@13.70.26.213')
+            self.assertEqual(Path(args[args.index('-F') + 1]).name, 'tailnet-ssh.conf')
+            self.assertEqual(args[-2], 'staging-operator@duit-azure-staging')
             self.assertTrue(args[-1].endswith('attest --fresh-start --expected-lease ' + tag))
+
+    def test_missing_unconfigured_or_public_target_never_calls_azure(self):
+        for target in (None, 'replace-with-vm-tailnet-ip.invalid', '13.70.26.213'):
+            result, calls, ssh = self.simulate('PowerState/deallocated', target=target)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(calls)
+            self.assertFalse(ssh)
 
     def test_running_or_allocated_vm_never_receives_a_replacement_lease(self):
         for state in ('PowerState/running', 'PowerState/stopped', 'PowerState/starting'):
