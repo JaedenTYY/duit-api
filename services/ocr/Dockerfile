@@ -18,6 +18,8 @@ ENV PATH="/usr/local/bin:${PATH}" \
 
 RUN apt-get update && apt-get install --yes --no-install-recommends \
     ca-certificates \
+    libc-bin \
+    libc6 \
     libgomp1 \
     tesseract-ocr \
     tesseract-ocr-eng \
