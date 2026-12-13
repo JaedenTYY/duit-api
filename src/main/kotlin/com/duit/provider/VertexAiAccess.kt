@@ -53,7 +53,7 @@ internal fun loadVertexCredentials(filename: String, mapper: ObjectMapper): Goog
         val config = mapper.readerFor(JsonNode::class.java)
             .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY, DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .readValue<JsonNode>(bytes)
-        val allowed = setOf("type", "audience", "subject_token_type", "token_url", "credential_source",
+        val allowed = setOf("type", "audience", "subject_token_type", "token_url", "token_info_url", "credential_source",
             "service_account_impersonation_url", "service_account_impersonation", "universe_domain")
         require(config.isObject && config.fieldNames().asSequence().all { it in allowed })
         require(config.path("type").asText() == "external_account")
@@ -62,6 +62,8 @@ internal fun loadVertexCredentials(filename: String, mapper: ObjectMapper): Goog
             "//iam\\.googleapis\\.com/projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+"
         )))
         require(config.path("token_url").asText() == "https://sts.googleapis.com/v1/token")
+        val introspection = config.path("token_info_url")
+        require(introspection.isMissingNode || introspection.asText() == "https://sts.googleapis.com/v1/introspect")
         require(config.path("universe_domain").asText("googleapis.com") == "googleapis.com")
         val source = config.path("credential_source")
         require(source.isObject && source.fieldNames().asSequence().all { it in setOf("file", "format") })

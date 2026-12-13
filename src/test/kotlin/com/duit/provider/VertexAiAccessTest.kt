@@ -40,6 +40,7 @@ class VertexAiAccessTest {
         val file = dir.resolve("wif.json")
         for (invalid in listOf(profile(source = """{"url":"http://example.test/private"}"""),
             profile(source = """{"file":"/other/secret"}"""), profile(sts = "https://example.test/token"),
+            profile().replace("https://sts.googleapis.com/v1/introspect", "https://example.test/introspect"),
             profile() + "{}", profile().replace("\"type\":", """"type":"external_account","type":"""))) {
             file.writeText(invalid)
             val error = assertThrows(IllegalArgumentException::class.java) {
@@ -128,6 +129,7 @@ class VertexAiAccessTest {
     private fun profile(source: String = """{"file":"$VERTEX_SUBJECT_FILE","format":{"type":"text"}}""",
                         sts: String = "https://sts.googleapis.com/v1/token") = """
         {"type":"external_account","audience":"//iam.googleapis.com/projects/12345/locations/global/workloadIdentityPools/test-pool/providers/test-provider",
-         "subject_token_type":"urn:ietf:params:oauth:token-type:jwt","token_url":"$sts","credential_source":$source}
+         "subject_token_type":"urn:ietf:params:oauth:token-type:jwt","token_url":"$sts",
+         "token_info_url":"https://sts.googleapis.com/v1/introspect","universe_domain":"googleapis.com","credential_source":$source}
     """.trimIndent()
 }

@@ -8,7 +8,7 @@ Retain Azure East Asia and hold the Malaysia West move. On 13 December 2026 MYT 
 
 ## Approval and read-only preflight
 
-Staging already has a system-assigned Azure identity for existing infrastructure operations. The other East Asia VM has no identity. The Google project was readable, WIF pool listing succeeded and the Vertex and IAM APIs are enabled. These checks leave provisioning privileges, service policies and the new identity binding unverified.
+Staging already has a system-assigned Azure identity for existing infrastructure operations. The other East Asia VM has no identity. The Google project was readable, WIF pool listing succeeded and the Vertex and IAM APIs are enabled. Security Token Service and Cloud Resource Manager were absent from the enabled-services result for this project. These checks leave provisioning privileges, service policies and the new identity binding unverified.
 
 An approved administrator should run these commands locally. Share success or failure only.
 
@@ -17,7 +17,7 @@ az account show --query '{state:state,cloud:environmentName}' -o json
 az vm show -g RG-DUIT-STG-EA -n vm-duit-stg-ea --query identity.type -o tsv
 gcloud projects describe duit-fyp --format='value(lifecycleState)'
 gcloud services list --enabled --project=duit-fyp \
-  --filter='config.name:(aiplatform.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com)' \
+  --filter='config.name:(aiplatform.googleapis.com iam.googleapis.com iamcredentials.googleapis.com sts.googleapis.com cloudresourcemanager.googleapis.com)' \
   --format='value(config.name)'
 gcloud iam workload-identity-pools list --project=duit-fyp --location=global --format='value(state)'
 ```
@@ -25,6 +25,12 @@ gcloud iam workload-identity-pools list --project=duit-fyp --location=global --f
 Obtain separate approval for new Azure and Google IAM objects, the allocation window, credential installation, live provider calls and any deployment. Ask the corresponding administrators to confirm authorization to create and attach the Azure identity, register an Entra app, create Google federation resources and make the proposed Google IAM grant. Preserve organization policy and existing Azure role assignments.
 
 ## Create environment-scoped federation after IAM approval
+
+Before provisioning federation, have a separately authorized Service Usage administrator enable the required APIs that the read-only preflight showed missing. Recheck service enablement before proceeding. This is a project change. [Google federation API prerequisites](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-other-clouds)
+
+```sh
+gcloud services enable sts.googleapis.com cloudresourcemanager.googleapis.com --project=duit-fyp --quiet
+```
 
 Use a **dedicated user-assigned managed identity per environment** with zero Azure management-plane role grants. Leave the system-assigned staging identity and its Blob and deallocation grants intact. Use separate Entra audience apps and Google pools for staging and production, or bind each environment to a different Google project. The commands below are for staging only. Production requires independent approval and identifiers.
 
