@@ -109,30 +109,11 @@ class ClaudeWeeklyInsightAiProvider(
 
 @Component
 class GeminiWeeklyInsightAiProvider(
-    @Value("\${gemini.api-key:}") private val apiKey: String,
-    @Value("\${gemini.base-url:https://generativelanguage.googleapis.com}") baseUrl: String,
-    @Value("\${gemini.model:gemini-flash-lite-latest}") private val model: String,
-    @Value("\${gemini.request-timeout-seconds:30}") private val timeoutSeconds: Long = 30
+    private val transport: GeminiJsonTransport
 ) : WeeklyInsightAiProvider {
     override val name = "gemini"
-    private val client = ProviderHttp.client(baseUrl, seconds = timeoutSeconds)
-    override fun generate(prompt: String): Mono<String> {
-        if (apiKey.isBlank()) return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
-        return client.post().uri("/v1beta/models/{model}:generateContent", model)
-            .header("x-goog-api-key", apiKey)
-            .contentType(MediaType.APPLICATION_JSON)
-            .bodyValue(mapOf(
-                "contents" to listOf(mapOf("role" to "user", "parts" to listOf(mapOf("text" to prompt)))),
-                "generationConfig" to mapOf("temperature" to 0, "responseMimeType" to "application/json", "maxOutputTokens" to 1600)
-            ))
-            .retrieve().bodyToMono(com.fasterxml.jackson.databind.JsonNode::class.java)
-            .providerCall(timeoutSeconds)
-            .map { response ->
-                response.path("candidates").path(0).path("content").path("parts").path(0).path("text")
-                    .asText().takeIf { it.isNotBlank() }
-                    ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
-            }
-    }
+
+    override fun generate(prompt: String): Mono<String> = transport.generate(null, prompt, 1600)
 }
 
 @Service

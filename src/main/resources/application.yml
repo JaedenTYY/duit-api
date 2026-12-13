@@ -84,11 +84,18 @@ anthropic:
   model: ${CLAUDE_MODEL:claude-sonnet-4-20250514}
 
 gemini:
+  transport: ${GEMINI_TRANSPORT:developer}
   api-key: ${GEMINI_API_KEY:}
   base-url: ${GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
   model: ${GEMINI_MODEL:gemini-flash-lite-latest}
   max-output-tokens: ${GEMINI_MAX_OUTPUT_TOKENS:1600}
   request-timeout-seconds: ${GEMINI_REQUEST_TIMEOUT_SECONDS:30}
+
+vertex:
+  project: ${VERTEX_PROJECT:}
+  location: ${VERTEX_LOCATION:}
+  model: ${VERTEX_MODEL:}
+  external-account-file: ${VERTEX_EXTERNAL_ACCOUNT_FILE:}
 
 app:
   auth-session:

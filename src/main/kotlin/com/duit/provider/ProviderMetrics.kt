@@ -1,5 +1,6 @@
 package com.duit.provider
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.micrometer.core.instrument.MeterRegistry
 import io.micrometer.core.instrument.Timer
 import kotlinx.coroutines.reactor.ReactorContext
@@ -38,11 +39,29 @@ class ProviderMetrics(private val registry: MeterRegistry) {
                 .tags("operation", operation, "provider", provider, "outcome", outcome).register(registry))
             if (outcome == "timeout") registry.counter("duit.provider.timeouts", "operation", operation, "provider", provider).increment()
         }
+        fun geminiTokens(transport: String, usage: JsonNode) {
+            for ((kind, field) in GEMINI_USAGE) {
+                val count = usage.path(field)
+                if (count.isIntegralNumber && count.canConvertToInt() && count.intValue() > 0) {
+                    registry.counter("duit.gemini.tokens", "operation", operation, "transport", transport, "kind", kind)
+                        .increment(count.doubleValue())
+                }
+            }
+        }
+
+        fun geminiFailure(transport: String, failure: ProviderFailure) {
+            val status = failure.status?.takeIf { it in 400..599 }?.toString() ?: "none"
+            registry.counter("duit.gemini.failures", "operation", operation, "transport", transport,
+                "outcome", failure.reason.name.lowercase(), "http_status", status).increment()
+        }
+
         fun retry() = registry.counter("duit.provider.retries", "operation", operation, "provider", provider, "kind", "http_status").increment()
     }
 
     companion object {
         internal const val CONTEXT_KEY = "duit.provider.metrics"
+        private val GEMINI_USAGE = mapOf("input" to "promptTokenCount", "output" to "candidatesTokenCount",
+            "thinking" to "thoughtsTokenCount", "total" to "totalTokenCount")
         private val PROVIDERS = setOf("disabled", "google", "google-vision", "sidecar", "gemini", "qwen", "claude", "huggingface")
     }
 }

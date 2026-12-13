@@ -1,0 +1,20 @@
+[Unit]
+Description=Publish the dedicated Duit Vertex federation assertion
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=10001
+UMask=0077
+EnvironmentFile=/etc/duit/vertex-subject.env
+ExecStart=/usr/bin/python3 /usr/local/lib/duit/publish-vertex-subject.py
+RuntimeDirectory=duit-vertex-subject
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=15
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

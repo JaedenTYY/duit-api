@@ -65,9 +65,15 @@ class ProviderConfigurationValidator(private val env: Environment) {
             // Registries validate test-injected providers separately.
             else -> { require(!production && env.activeProfiles.contains("test")) { "Unsupported AI provider" }; return }
         }
-        required("$namespace.api-key")
-        require(required("$namespace.model").matches(Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,199}"))) { "$namespace.model is invalid" }
-        url("$namespace.base-url", production)
+        val transport = if (provider == "gemini") env.getProperty("gemini.transport", "developer") else "developer"
+        require(transport in setOf("developer", "vertex")) { "GEMINI_TRANSPORT must be developer or vertex" }
+        if (transport == "vertex") {
+            listOf("vertex.project", "vertex.location", "vertex.model", "vertex.external-account-file").forEach { required(it) }
+        } else {
+            required("$namespace.api-key")
+            require(required("$namespace.model").matches(Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,199}"))) { "$namespace.model is invalid" }
+            url("$namespace.base-url", production)
+        }
         if (provider == "gemini") {
             require(env.getProperty("gemini.request-timeout-seconds", Long::class.java, 30) in 1..30) {
                 "Gemini request timeout must be between 1 and 30 seconds"

@@ -11,6 +11,8 @@ import com.duit.statement.StatementValidationException
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import io.mockk.every
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -20,6 +22,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.boot.test.system.CapturedOutput
 import org.springframework.boot.test.system.OutputCaptureExtension
 import reactor.core.publisher.Mono
@@ -49,26 +52,27 @@ class GeminiExtractionAdaptersTest {
         "occurredAt" to receivedAt.toString(), "merchantName" to "Synthetic shop", "amount" to amount, "currency" to "MYR"
     )
 
-    @Test
-    fun `both registries select Gemini and preserve original prompts and exact financial fields`() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `both registries select Gemini and preserve original prompts and exact financial fields`(vertex: Boolean) {
         val rows = listOf(statementRow, statementRow + ("direction" to "credit"))
-        fixture({ it.reply(envelope(mapper.writeValueAsString(mapOf("rows" to rows)))) }) { transport, calls ->
+        fixture({ it.reply(envelope(mapper.writeValueAsString(mapOf("rows" to rows)))) }, vertex = vertex) { transport, calls ->
             val adapter = GeminiStatementParsingProvider(mapper, transport)
             val actual = StatementParsingService(listOf(adapter), "ai", "gemini")
                 .parse(STATEMENT_TEXT).block()!!
             assertEquals(listOf(StatementDirection.debit, StatementDirection.credit), actual.map { it.direction })
             assertTrue(actual.all { it.amount == amount && it.currency == "MYR" })
             assertEquals(Instant.parse("2026-01-20T04:00:00Z"), actual.first().occurredAt)
-            verifyRequest(calls.single(), STATEMENT_TEXT, 32_768)
+            verifyRequest(calls.single(), STATEMENT_TEXT, 32_768, vertex)
         }
-        fixture({ it.reply(envelope(mapper.writeValueAsString(receipt), split = true)) }) { transport, calls ->
+        fixture({ it.reply(envelope(mapper.writeValueAsString(receipt), split = true)) }, vertex = vertex) { transport, calls ->
             val adapter = GeminiEmailReceiptParsingProvider(mapper, transport)
             val actual = EmailReceiptParsingService(listOf(adapter), "google", "gemini").parse(message).block()!!
             assertEquals("Synthetic shop", actual.merchantName)
             assertEquals(amount, actual.amount)
             assertEquals("MYR", actual.currency)
             assertEquals(receivedAt, actual.occurredAt)
-            verifyRequest(calls.single(), EMAIL_TEXT, 1600)
+            verifyRequest(calls.single(), EMAIL_TEXT, 1600, vertex)
         }
     }
 
@@ -218,9 +222,10 @@ class GeminiExtractionAdaptersTest {
         }
     }
 
-    private fun verifyRequest(request: Call, promptMarker: String, outputTokens: Int) {
-        assertEquals("/v1beta/models/gemini-test:generateContent", request.target)
-        assertEquals(API_KEY, request.apiKey)
+    private fun verifyRequest(request: Call, promptMarker: String, outputTokens: Int, vertex: Boolean = false) {
+        assertEquals(if (vertex) VERTEX_PATH else "/v1beta/models/gemini-test:generateContent", request.target)
+        assertEquals(if (vertex) null else API_KEY, request.apiKey)
+        assertEquals(if (vertex) "Bearer synthetic-access-token" else null, request.authorization)
         val body = mapper.readTree(request.body)
         assertTrue(body.path("systemInstruction").path("parts").path(0).path("text").asText().isNotBlank())
         assertTrue(body.path("contents").path(0).path("parts").path(0).path("text").asText().contains(promptMarker))
@@ -243,6 +248,7 @@ class GeminiExtractionAdaptersTest {
     private fun fixture(
         respond: (HttpExchange) -> Unit,
         timeoutSeconds: Long = 4,
+        vertex: Boolean = false,
         execute: (GeminiJsonTransport, ConcurrentLinkedQueue<Call>) -> Unit
     ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -250,13 +256,21 @@ class GeminiExtractionAdaptersTest {
         server.createContext("/") { exchange ->
             exchange.use {
                 calls += Call(it.requestURI.toString(), it.requestHeaders.getFirst("x-goog-api-key"),
+                    it.requestHeaders.getFirst("Authorization"),
                     it.requestBody.bufferedReader().use { stream -> stream.readText() })
                 respond(it)
             }
         }
         server.start()
         try {
-            execute(GeminiJsonTransport(API_KEY, "http://127.0.0.1:${server.address.port}", "gemini-test", mapper, timeoutSeconds), calls)
+            val url = "http://127.0.0.1:${server.address.port}"
+            val access = if (vertex) mockk<VertexAiAccess> {
+                every { baseUrl } returns url
+                every { path } returns VERTEX_PATH
+                every { model } returns "gemini-3.5-flash-lite"
+                every { token() } returns Mono.just("synthetic-access-token")
+            } else null
+            execute(GeminiJsonTransport(API_KEY, url, "gemini-test", mapper, timeoutSeconds, access), calls)
         } finally {
             server.stop(0)
         }
@@ -270,9 +284,10 @@ class GeminiExtractionAdaptersTest {
         responseBody.use { it.write(bytes) }
     }
 
-    private data class Call(val target: String, val apiKey: String?, val body: String)
+    private data class Call(val target: String, val apiKey: String?, val authorization: String?, val body: String)
 
     companion object {
+        private const val VERTEX_PATH = "/v1/projects/example-project/locations/global/publishers/google/models/gemini-3.5-flash-lite:generateContent"
         private const val API_KEY = "gemini-fixture-key"
         private const val STATEMENT_TEXT = "synthetic-private-statement-marker"
         private const val EMAIL_TEXT = "synthetic-private-email-marker"
