@@ -160,7 +160,7 @@ from the ensemble.
 - samples seen, reference/latest counters, and rotation count;
 - one sparse reference map and one sparse latest map per tree;
 - bounded auxiliary statistics used by projection and explanations;
-- bounded dismissal feedback retained for future evaluation.
+- bounded dismissal feedback used for later contextual alert decisions.
 
 Node IDs use binary-heap paths (`root=1`, `left=2n`, `right=2n+1`). Only visited
 nodes with positive mass are present. A completed rotation assigns latest maps
@@ -280,11 +280,13 @@ projection semantics. Threshold and bootstrap-limit changes do not rebuild.
 
 ## Feedback
 
-Dismissing an alert records its feedback signature, preserving the current API
-and future evaluation data. It does not alter the raw mass-depth score,
-normalized HST score, threshold result, or original persisted alert score.
-Product-level suppression can be designed later as a separate policy if real
-feedback data justifies it.
+A dismissal records its feedback signature. Two earlier dismissals of a
+matching known merchant/category signature can suppress a future contextual
+alert that scores below 1.0. Large amounts, velocity, drift, missing context and
+maximum-score observations remain eligible for alerts. The HST score,
+threshold and tree updates retain their original values. This policy applies
+to future alerts and does not modify stored resolutions.
+
 
 ## Deliberate deviations from the paper
 
