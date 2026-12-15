@@ -4,6 +4,7 @@ import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
 import jakarta.validation.Valid
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.reactor.mono
 import org.springframework.http.HttpStatus
 import org.springframework.http.codec.multipart.FilePart
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -36,6 +37,7 @@ import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import org.springframework.http.MediaType
 import org.springframework.validation.annotation.Validated
+import reactor.core.publisher.Mono
 
 @RestController
 @RequestMapping("/bills")
@@ -93,6 +95,15 @@ class BillController(
         exchange: ServerWebExchange
     ): ApiResponse<List<BillParticipantResponse>> =
         billSplitService.getParticipants(userId, id).toApiResponse(exchange)
+
+    @PostMapping("/{id}/renew-guest-link")
+    @Operation(summary = "Replace an expired guest link or return the existing active link")
+    fun renewGuestLink(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<BillResponse>> =
+        mono { billSplitService.renewGuestLink(userId, id).toApiResponse(exchange) }
 
     @PostMapping("/{id}/mark-paid")
     suspend fun markPaid(

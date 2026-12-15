@@ -91,6 +91,8 @@ gemini:
   request-timeout-seconds: ${GEMINI_REQUEST_TIMEOUT_SECONDS:30}
 
 app:
+  bill:
+    guest-link-ttl: ${BILL_GUEST_LINK_TTL:7d}
   auth-session:
     key-secret: ${REFRESH_SESSION_KEY_SECRET}
     retry-encryption-key: ${REFRESH_RETRY_ENCRYPTION_KEY}
