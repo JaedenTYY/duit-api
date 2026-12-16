@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
+import org.springframework.data.redis.core.script.RedisScript
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
@@ -205,9 +206,10 @@ class RedisRefreshSessionStoreIntegrationTest {
 
         assertThat(template.opsForZSet().range(indexKey, Range.unbounded()).collectList().block())
             .containsExactly(family.familyKey)
-        assertThat(template.getExpire(indexKey).block())
-            .isGreaterThan(Duration.ofDays(29))
-            .isLessThanOrEqualTo(Duration.ofDays(30))
+        // Compare the stored deadline directly so the client and Redis clocks need no synchronization.
+        val expiration = RedisScript.of("return redis.call('PEXPIRETIME', KEYS[1])", Long::class.javaObjectType)
+        assertThat(template.execute(expiration, listOf(indexKey)).blockFirst())
+            .isEqualTo(now.plus(Duration.ofDays(30)).toEpochMilli())
     }
 
     @Test

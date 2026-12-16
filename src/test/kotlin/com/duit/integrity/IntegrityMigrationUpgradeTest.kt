@@ -16,15 +16,23 @@ import java.util.UUID
 @Testcontainers
 class IntegrityMigrationUpgradeTest {
     @Test
-    fun `representative V11 source data upgrades deterministically to V11 point 1`() {
+    fun `representative source data upgrades through the frozen V11 point 2 checkpoint to V15`() {
         flyway("11").migrate()
         DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { connection ->
             connection.createStatement().use { it.execute(V11_FIXTURE) }
         }
 
-        val result = flyway().migrate()
+        val checkpoint = flyway("11.2")
+        assertEquals(2, checkpoint.migrate().migrationsExecuted)
+        checkpoint.validate()
+        val frozenHistory = checkpoint.info().applied().associate { it.version.version to it.checksum }
+        assertEquals(13, frozenHistory.size)
 
-        assertEquals(5, result.migrationsExecuted)
+        val candidate = flyway()
+        assertEquals(3, candidate.migrate().migrationsExecuted)
+        candidate.validate()
+        val upgradedHistory = candidate.info().applied().associate { it.version.version to it.checksum }
+        assertEquals(frozenHistory, upgradedHistory.filterKeys { it in frozenHistory })
         DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { connection ->
             connection.createStatement().use { statement ->
                 statement.executeQuery(
