@@ -90,11 +90,15 @@ class AccountDeletionDatabaseIntegrationTest {
     }
 
     @Test
-    fun `exported habits are scoped to the account owner`() = runBlocking {
+    fun `exported habits and insight schedules are scoped to the account owner`() = runBlocking {
         val alice = exportRepository.profile(USER_A).awaitSingle()
         val bob = exportRepository.profile(USER_B).awaitSingle()
         assertThat(alice.financialHabits?.primaryGoal?.name).isEqualTo("SAVE")
         assertThat(bob.financialHabits?.primaryGoal?.name).isEqualTo("TRACK")
+        assertThat(alice.weeklyInsightSchedule?.timeZone).isEqualTo("Asia/Kuala_Lumpur")
+        assertThat(alice.weeklyInsightSchedule?.enabled).isTrue()
+        assertThat(bob.weeklyInsightSchedule?.timeZone).isEqualTo("Asia/Jakarta")
+        assertThat(bob.weeklyInsightSchedule?.enabled).isFalse()
         Unit
     }
 
@@ -258,6 +262,7 @@ class AccountDeletionDatabaseIntegrationTest {
         "user_financial_habits" to scalar("SELECT COUNT(*) FROM user_financial_habits WHERE user_id = '$userId'"),
         "users" to scalar("SELECT COUNT(*) FROM users WHERE id = '$userId'"),
         "transactions" to scalar("SELECT COUNT(*) FROM transactions WHERE user_id = '$userId'"),
+        "weekly_insight_schedules" to scalar("SELECT COUNT(*) FROM weekly_insight_schedules WHERE user_id = '$userId'"),
         "insights" to scalar("SELECT COUNT(*) FROM insights WHERE user_id = '$userId'"),
         "anomaly_alerts" to scalar("SELECT COUNT(*) FROM anomaly_alerts WHERE user_id = '$userId'"),
         "anomaly_transaction_scores" to scalar("SELECT COUNT(*) FROM anomaly_transaction_scores WHERE user_id = '$userId'"),
@@ -281,6 +286,7 @@ class AccountDeletionDatabaseIntegrationTest {
     private suspend fun userOwnedFingerprints(userId: UUID): Map<String, List<String>> = linkedMapOf(
         "users" to fingerprints("SELECT * FROM users WHERE id = '$userId'"),
         "transactions" to fingerprints("SELECT * FROM transactions WHERE user_id = '$userId'"),
+        "weekly_insight_schedules" to fingerprints("SELECT * FROM weekly_insight_schedules WHERE user_id = '$userId'"),
         "insights" to fingerprints("SELECT * FROM insights WHERE user_id = '$userId'"),
         "anomaly_alerts" to fingerprints("SELECT * FROM anomaly_alerts WHERE user_id = '$userId'"),
         "anomaly_transaction_scores" to fingerprints("SELECT * FROM anomaly_transaction_scores WHERE user_id = '$userId'"),
@@ -422,6 +428,8 @@ class AccountDeletionDatabaseIntegrationTest {
               INSERT INTO bill_item_claims(id,bill_id,participant_id,bill_item_id,allocated_amount) VALUES
                 ('77000000-0000-0000-0000-000000000017','71000000-0000-0000-0000-000000000011','75000000-0000-0000-0000-000000000015','73000000-0000-0000-0000-000000000013',10),
                 ('78000000-0000-0000-0000-000000000018','72000000-0000-0000-0000-000000000012','76000000-0000-0000-0000-000000000016','74000000-0000-0000-0000-000000000014',20);
+              INSERT INTO weekly_insight_schedules(user_id,time_zone,enabled) VALUES
+                ('$USER_A','Asia/Kuala_Lumpur',true),('$USER_B','Asia/Jakarta',false);
               INSERT INTO anomaly_models(user_id,state) VALUES ('$USER_A','{}'),('$USER_B','{}');
               INSERT INTO gmail_source_tombstones(user_id,gmail_message_id,reason) VALUES
                 ('$USER_A','message-deleted-a','disconnect_delete'),
@@ -503,6 +511,7 @@ class AccountDeletionDatabaseIntegrationTest {
             PersonalDataTable("email_extractions", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "gmail.json"),
             PersonalDataTable("gmail_source_tombstones", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
             PersonalDataTable("financial_idempotency_records", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
+            PersonalDataTable("weekly_insight_schedules", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "profile.json"),
             PersonalDataTable("insights", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "insights.json"),
             PersonalDataTable("anomaly_alerts", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "anomaly-data.json"),
             PersonalDataTable("anomaly_transaction_scores", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "anomaly-data.json"),
