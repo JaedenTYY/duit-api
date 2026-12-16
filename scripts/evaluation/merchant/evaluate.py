@@ -124,18 +124,24 @@ def local_onnx(model_dir, kind, catalogue):
 
     vectors = {r["family"]: encode(r["text"], "passage: " if kind == "e5" else "") for r in catalogue}
 
+    queries = {}
+
     def predict(text, rows):
         query = encode(text, "query: " if kind == "e5" else "")
+        queries[text] = query.tolist()
         return closest(rows, [float(query @ vectors[row["family"]]) for row in rows], threshold=0.70)
 
     return predict, {"model_sha256": digest(model_path), "tokenizer_sha256": digest(tokenizer_path),
-                     "runtime": ort.__version__, "provider": "CPUExecutionProvider", "threads": 2}
+                     "runtime": ort.__version__, "provider": "CPUExecutionProvider", "threads": 2}, {
+        "catalogue": {key: vector.tolist() for key, vector in vectors.items()}, "queries": queries,
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--minilm", type=Path, help="Local directory with model.onnx and tokenizer.json")
     parser.add_argument("--e5", type=Path, help="Local directory with model.onnx and tokenizer.json")
+    parser.add_argument("--write-vectors", type=Path, help="Optional local vector export for a disposable catalogue")
     args = parser.parse_args()
     catalogue = read_table("catalogue.tsv")
     queries = read_table("queries.tsv")
@@ -147,14 +153,20 @@ def main():
     assert lexical("DUITNOW TRF", catalogue) == ABSTAIN
     methods = {"exact": exact, "token_jaccard": lexical}
     models = {}
+    vectors = {}
     for kind in ("minilm", "e5"):
         path = getattr(args, kind)
         if path:
-            methods[kind], models[kind] = local_onnx(path, kind, catalogue)
-    print(json.dumps({
-        "fixtures_sha256": {name: digest(ROOT / name) for name in ("catalogue.tsv", "queries.tsv")},
-        "models": models, "results": evaluate(catalogue, queries, methods),
-    }, indent=2, sort_keys=True))
+            methods[kind], models[kind], vectors[kind] = local_onnx(path, kind, catalogue)
+    hashes = {name: digest(ROOT / name) for name in ("catalogue.tsv", "queries.tsv")}
+    results = evaluate(catalogue, queries, methods)
+    if args.write_vectors:
+        if not vectors:
+            parser.error("--write-vectors requires at least one local model")
+        args.write_vectors.write_text(json.dumps({
+            "fixtures_sha256": hashes, "models": models, "vectors": vectors,
+        }) + "\n")
+    print(json.dumps({"fixtures_sha256": hashes, "models": models, "results": results}, indent=2, sort_keys=True))
 
 
 if __name__ == "__main__":

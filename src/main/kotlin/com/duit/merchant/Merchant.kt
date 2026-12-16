@@ -15,7 +15,6 @@ data class Merchant(
     /** Global system baseline only; personal choices live in user_merchant_category_preferences. */
     @Column("category_id")
     val categoryId: UUID? = null,
-    val embedding: String? = null,
     @Column("created_at")
     val createdAt: Instant = Instant.now()
 )
