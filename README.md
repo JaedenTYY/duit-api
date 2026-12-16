@@ -232,6 +232,24 @@ The local profile keeps local database and Redis defaults, but it does not force
 mock receipt extraction. Receipt upload and split-bill receipt parsing use the
 providers configured in `credentials.json` or environment variables.
 
+### Start the full local stack with Compose
+
+Clone `duit-api` and `duit-web` as adjacent directories. From `duit-api`:
+
+```bash
+docker compose -f docker-compose.dev.yml up --build
+```
+
+Open **http://localhost:5173**. PostgreSQL and Redis are private to this Compose
+project. Flyway runs against its separate local database volume. The API
+and web ports are bound to loopback. These checked-in settings are for local
+synthetic development only. Gmail and embeddings are disabled, and OCR and
+generative AI fail explicitly without sending requests to live providers.
+The API generates temporary authentication keys when it starts, so a restart
+requires signing in again. Provider qualification uses its own approved
+runtime and credentials.
+Set `DUIT_WEB_DIR` to select an isolated frontend worktree.
+
 ## Local Credentials
 
 For local development, create a private `credentials.json` from the example:
