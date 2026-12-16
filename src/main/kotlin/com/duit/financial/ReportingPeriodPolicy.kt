@@ -2,6 +2,8 @@ package com.duit.financial
 
 import org.springframework.stereotype.Component
 import java.time.Clock
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -28,8 +30,16 @@ class ReportingPeriodPolicy {
         )
     }
 
-    fun currentWeek(clock: Clock): WeeklyReportingPeriod {
-        val periodEnd = LocalDate.now(clock.withZone(zoneId))
+    fun currentWeek(clock: Clock): WeeklyReportingPeriod =
+        weekEnding(LocalDate.now(clock.withZone(zoneId)), zoneId)
+
+    fun completedWeek(clock: Clock, userZone: ZoneId): WeeklyReportingPeriod {
+        val currentMonday = LocalDate.now(clock.withZone(userZone))
+            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        return weekEnding(currentMonday.minusDays(1), userZone)
+    }
+
+    private fun weekEnding(periodEnd: LocalDate, zoneId: ZoneId): WeeklyReportingPeriod {
         val periodStart = periodEnd.minusDays(6)
         val currentFrom = periodStart.atStartOfDay(zoneId).toInstant()
         val currentTo = periodEnd.plusDays(1).atStartOfDay(zoneId).toInstant()

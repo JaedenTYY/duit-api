@@ -1,6 +1,8 @@
 package com.duit.insight
 
 import com.duit.financial.ReportingPeriodPolicy
+import com.duit.financial.WeeklyReportingPeriod
+import com.duit.privacy.DeletionGuard
 import org.springframework.stereotype.Service
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
@@ -15,20 +17,30 @@ class WeeklyInsightGeneratorService(
     private val narrativeService: InsightNarrativeService,
     private val contentFactory: WeeklyInsightContentFactory,
     private val clock: Clock,
-    private val reportingPeriodPolicy: ReportingPeriodPolicy
+    private val reportingPeriodPolicy: ReportingPeriodPolicy,
+    private val deletionGuard: DeletionGuard
 ) {
     fun generate(userId: UUID): Mono<Insight> =
         aggregate(userId)
-            .flatMap { snapshot ->
-                narrativeService.generate(snapshot)
-                    .map { narrative -> snapshot to contentFactory.create(snapshot, narrative) }
-            }
-            .flatMap { (snapshot, content) ->
-                insightRepository.save(
-                    userId = userId,
-                    periodStart = snapshot.periodStart,
-                    periodEnd = snapshot.periodEnd,
-                    content = content
+            .flatMap { snapshot -> generateFromSnapshot(userId, snapshot) }
+
+    fun generateCompletedWeek(userId: UUID, period: WeeklyReportingPeriod): Mono<Insight> =
+        aggregate(userId, period)
+            .filter { it.current.transactionCount > 0 }
+            .flatMap { snapshot -> generateFromSnapshot(userId, snapshot) }
+
+    private fun generateFromSnapshot(userId: UUID, snapshot: WeeklySpendingSnapshot): Mono<Insight> =
+        deletionGuard.ensureActive(userId)
+            .then(narrativeService.generate(snapshot))
+            .map { narrative -> contentFactory.create(snapshot, narrative) }
+            .flatMap { content ->
+                deletionGuard.ensureActive(userId).then(
+                    insightRepository.save(
+                        userId = userId,
+                        periodStart = snapshot.periodStart,
+                        periodEnd = snapshot.periodEnd,
+                        content = content
+                    )
                 )
             }
 
@@ -38,8 +50,10 @@ class WeeklyInsightGeneratorService(
 
     fun list(userId: UUID): Flux<Insight> = insightRepository.findByUserId(userId)
 
-    internal fun aggregate(userId: UUID): Mono<WeeklySpendingSnapshot> {
-        val period = reportingPeriodPolicy.currentWeek(clock)
+    internal fun aggregate(userId: UUID): Mono<WeeklySpendingSnapshot> =
+        aggregate(userId, reportingPeriodPolicy.currentWeek(clock))
+
+    private fun aggregate(userId: UUID, period: WeeklyReportingPeriod): Mono<WeeklySpendingSnapshot> {
 
         val core = Mono.zip(
             aggregationRepository.total(userId, period.current.from, period.current.to),

@@ -48,6 +48,7 @@ receipt:
   allowed-content-types: ${RECEIPT_ALLOWED_CONTENT_TYPES:image/jpeg,image/png,image/webp}
 
 insight:
+  weekly-schedule-enabled: ${INSIGHT_WEEKLY_SCHEDULE_ENABLED:false}
   ai-provider: ${INSIGHT_AI_PROVIDER:${AI_PROVIDER:gemini}}
 
 embedding:
