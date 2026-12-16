@@ -7,10 +7,9 @@ import com.duit.integrity.InvalidIdempotencyKeyException
 import com.duit.privacy.DeletionGuard
 import com.duit.receipt.ReceiptService
 import com.duit.receipt.ReceiptUpload
-import com.duit.receipt.ReceiptExtractionRepository
-import com.duit.receipt.ReceiptItemRepository
 import com.duit.transaction.Transaction
-import com.duit.transaction.TransactionMutationRepository
+import com.duit.transaction.TransactionService
+import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import kotlinx.coroutines.flow.toList
 import org.springframework.beans.factory.annotation.Value
@@ -36,9 +35,7 @@ class BillSplitService(
     private val billPersistenceService: BillPersistenceService,
     private val deletionGuard: DeletionGuard,
     private val billIntegrityRepository: BillIntegrityRepository,
-    private val transactions: TransactionMutationRepository,
-    private val receipts: ReceiptExtractionRepository,
-    private val receiptItems: ReceiptItemRepository,
+    private val transactions: TransactionService,
     @param:Value("\${app.bill.guest-link-ttl:7d}") private val guestLinkTtl: Duration
 ) {
     init {
@@ -111,9 +108,8 @@ class BillSplitService(
     suspend fun createFromRecordedTransaction(owner: UUID, transactionId: UUID): BillResponse {
         deletionGuard.ensureActiveSuspend(owner)
         // Match receipt confirmation's lock ordering when the expense has a receipt.
-        val receiptId = receipts.findByTransactionIdAndUserId(transactionId, owner)?.id
-        val receipt = receiptId?.let { receipts.findByIdAndUserIdForUpdate(it, owner) }
-        val transaction = transactions.findForUpdate(transactionId, owner).awaitSingleOrNull()
+        val receipt = receiptService.lockTransactionReceiptForSplit(owner, transactionId).awaitSingleOrNull()
+        val transaction = transactions.lockForBillSplit(owner, transactionId).awaitSingleOrNull()
             ?: throw BillNotFoundException()
         val existing = billRepository.findByOwnerUserIdAndSourceTransactionId(owner, transactionId)
             ?: receipt?.id?.let { billRepository.findByOwnerUserIdAndSourceReceiptId(owner, it) }
@@ -131,7 +127,7 @@ class BillSplitService(
             }
             return getOwnerBill(owner, id)
         }
-        val confirmedItems = receipt?.id?.let { receiptItems.findByReceiptExtractionIdOrderByCreatedAtAsc(it).toList() }.orEmpty()
+        val confirmedItems = receipt?.id?.let { receiptService.receiptItemsForSplit(it).collectList().awaitSingle() }.orEmpty()
         val items = confirmedItems.map { DraftBillItem(it.name, it.quantity, it.unitPrice, it.lineTotal) }
             .ifEmpty { listOf(DraftBillItem(
                 transaction.description?.trim()?.takeIf { it.isNotEmpty() } ?: "Recorded expense",
@@ -145,13 +141,13 @@ class BillSplitService(
     @Transactional
     suspend fun createFromReviewedReceipt(owner: UUID, request: ReviewedBillRequest): BillResponse {
         deletionGuard.ensureActiveSuspend(owner)
-        val extraction = receipts.findByIdAndUserIdForUpdate(request.extractionId, owner)
+        val extraction = receiptService.lockReceiptForSplit(owner, request.extractionId).awaitSingleOrNull()
             ?: throw BillNotFoundException()
         if (extraction.status !in setOf("pending", "confirmed")) {
             throw BillValidationException("Only a pending or confirmed receipt can be used to create a split")
         }
         val linked = extraction.transactionId?.let {
-            transactions.findForUpdate(it, owner).awaitSingleOrNull() ?: throw BillNotFoundException()
+            transactions.lockForBillSplit(owner, it).awaitSingleOrNull() ?: throw BillNotFoundException()
         }
         val existing = billRepository.findByOwnerUserIdAndSourceReceiptId(owner, request.extractionId)
             ?: linked?.id?.let { billRepository.findByOwnerUserIdAndSourceTransactionId(owner, it) }
