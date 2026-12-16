@@ -8,6 +8,7 @@ import com.duit.privacy.DeletionGuard
 import com.duit.receipt.ReceiptService
 import com.duit.receipt.ReceiptUpload
 import kotlinx.coroutines.flow.toList
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
@@ -29,8 +30,15 @@ class BillSplitService(
     private val allocationCalculator: BillAllocationCalculator,
     private val billPersistenceService: BillPersistenceService,
     private val deletionGuard: DeletionGuard,
-    private val billIntegrityRepository: BillIntegrityRepository
+    private val billIntegrityRepository: BillIntegrityRepository,
+    @param:Value("\${app.bill.guest-link-ttl:7d}") private val guestLinkTtl: Duration
 ) {
+    init {
+        require(guestLinkTtl in Duration.ofMinutes(5)..Duration.ofDays(7)) {
+            "app.bill.guest-link-ttl must be between 5 minutes and 7 days"
+        }
+    }
+
     fun validateReceiptUpload(upload: ReceiptUpload) {
         receiptService.validateReceiptImage(upload.bytes, upload.contentType)
     }
@@ -101,7 +109,7 @@ class BillSplitService(
             taxAmount = financials.taxAmount,
             serviceCharge = financials.serviceCharge,
             totalAmount = financials.totalAmount,
-            expiresAt = Instant.now().plus(DEFAULT_EXPIRY),
+            expiresAt = Instant.now().plus(guestLinkTtl),
             paymentQrProfileId = selectedProfile?.id,
             allocationVersion = INITIAL_ALLOCATION_VERSION
         )
@@ -143,6 +151,27 @@ class BillSplitService(
         val bill = billRepository.findByIdAndOwnerUserId(billId, ownerUserId)
             ?: throw BillNotFoundException()
         return participantResponses(snapshot(bill))
+    }
+
+    @Transactional
+    suspend fun renewGuestLink(ownerUserId: UUID, billId: UUID): BillResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        val bill = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId)
+            ?: throw BillNotFoundException()
+        ensureOwnerMutationAllowed(bill)
+        val now = billIntegrityRepository.currentTimestamp()
+        // Returning the existing active link makes retries safe without changing allocation versions.
+        if (bill.status == "expired" || bill.expiresAt <= now) {
+            billRepository.save(
+                bill.copy(
+                    shareToken = tokenService.newShareToken(),
+                    status = "active",
+                    expiresAt = now.plus(guestLinkTtl),
+                    updatedAt = now
+                )
+            )
+        }
+        return getOwnerBill(ownerUserId, billId)
     }
 
     @Transactional
@@ -593,7 +622,6 @@ class BillSplitService(
     )
 
     private companion object {
-        val DEFAULT_EXPIRY: Duration = Duration.ofDays(7)
         const val INITIAL_ALLOCATION_VERSION: Long = 1
         val JOIN_KEY_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
     }

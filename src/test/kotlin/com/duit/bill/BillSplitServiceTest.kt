@@ -24,9 +24,11 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.springframework.http.MediaType
 import java.math.BigDecimal
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -42,7 +44,9 @@ class BillSplitServiceTest {
     private val billPersistenceService = BillPersistenceService(billRepository, billItemRepository)
     private val deletionGuard = mockk<com.duit.privacy.DeletionGuard>(relaxed = true)
     private val billIntegrityRepository = mockk<BillIntegrityRepository>()
-    private val service = BillSplitService(
+    private val service = newService(Duration.ofHours(1))
+
+    private fun newService(guestLinkTtl: Duration) = BillSplitService(
         receiptService,
         billRepository,
         billItemRepository,
@@ -54,13 +58,23 @@ class BillSplitServiceTest {
         BillAllocationCalculator(),
         billPersistenceService,
         deletionGuard,
-        billIntegrityRepository
+        billIntegrityRepository,
+        guestLinkTtl
     )
 
     init {
         coEvery { billIntegrityRepository.currentTimestamp() } returns Instant.parse("2026-01-01T00:00:00Z")
         every { participantRepository.findByBillIdOrderByJoinedAtAsc(any()) } returns flowOf()
         every { claimRepository.findByBillId(any()) } returns flowOf()
+    }
+
+    @Test
+    fun `guest link lifetime must be between five minutes and seven days`() {
+        listOf(Duration.ofSeconds(299), Duration.ofDays(7).plusSeconds(1)).forEach {
+            assertThrows(IllegalArgumentException::class.java) { newService(it) }
+        }
+        newService(Duration.ofMinutes(5))
+        newService(Duration.ofDays(7))
     }
 
     @Test
@@ -82,8 +96,10 @@ class BillSplitServiceTest {
             )
         }
 
+        val before = Instant.now()
         val response = service.createFromReceipt(ownerId, imageUpload())
 
+        assertTrue(response.expiresAt in before.plusSeconds(3600)..Instant.now().plusSeconds(3600))
         assertEquals(billId, response.id)
         assertEquals("share-token", response.shareToken)
         assertEquals("Kedai Makan", response.merchantName)
@@ -91,6 +107,44 @@ class BillSplitServiceTest {
         assertEquals("10.0000", response.taxAmount)
         assertEquals("110.0000", response.totalAmount)
         assertEquals(2, response.items.size)
+    }
+
+    @Test
+    fun `expired link rotation is owner scoped and retry reuses the new link without changing allocation`() = runBlocking {
+        val owner = UUID.randomUUID()
+        val billId = UUID.randomUUID()
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        var saved = Bill(
+            id = billId,
+            ownerUserId = owner,
+            shareToken = "old-link",
+            merchantName = null,
+            status = "expired",
+            currency = "MYR",
+            subtotal = BigDecimal("10.00"),
+            taxAmount = BigDecimal.ZERO,
+            serviceCharge = BigDecimal.ZERO,
+            totalAmount = BigDecimal("10.00"),
+            expiresAt = now,
+            allocationVersion = 3
+        )
+        coEvery { billRepository.lockByIdAndOwnerUserId(billId, owner) } answers { saved }
+        coEvery { billRepository.findByIdAndOwnerUserId(billId, owner) } answers { saved }
+        every { billItemRepository.findByBillIdOrderByCreatedAtAsc(billId) } returns flowOf()
+        every { tokenService.newShareToken() } returns "new-link"
+        coEvery { billRepository.save(any()) } answers { firstArg<Bill>().also { saved = it } }
+
+        val renewed = service.renewGuestLink(owner, billId)
+        val repeated = service.renewGuestLink(owner, billId)
+        assertEquals("new-link", renewed.shareToken)
+        assertEquals(renewed, repeated)
+        assertEquals(3L, repeated.allocationVersion)
+        assertEquals(now.plusSeconds(3600), repeated.expiresAt)
+        coVerify(exactly = 1) { billRepository.save(any()) }
+
+        val otherUser = UUID.randomUUID()
+        coEvery { billRepository.lockByIdAndOwnerUserId(billId, otherUser) } returns null
+        assertThrows(BillNotFoundException::class.java) { runBlocking { service.renewGuestLink(otherUser, billId) } }
     }
 
     @Test
@@ -148,7 +202,8 @@ class BillSplitServiceTest {
             BillAllocationCalculator(),
             billPersistenceService,
             deletionGuard,
-            billIntegrityRepository
+            billIntegrityRepository,
+            Duration.ofDays(7)
         )
 
         coEvery { extractionRepository.save(any()) } answers {
