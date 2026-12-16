@@ -45,9 +45,7 @@ class BillSplitServiceTest {
     private val billPersistenceService = BillPersistenceService(billRepository, billItemRepository)
     private val deletionGuard = mockk<com.duit.privacy.DeletionGuard>(relaxed = true)
     private val billIntegrityRepository = mockk<BillIntegrityRepository>()
-    private val transactions = mockk<com.duit.transaction.TransactionMutationRepository>()
-    private val receipts = mockk<ReceiptExtractionRepository>()
-    private val receiptItems = mockk<com.duit.receipt.ReceiptItemRepository>()
+    private val transactions = mockk<com.duit.transaction.TransactionService>()
     private val service = newService(Duration.ofHours(1))
 
     private fun newService(guestLinkTtl: Duration) = BillSplitService(
@@ -64,8 +62,6 @@ class BillSplitServiceTest {
         deletionGuard,
         billIntegrityRepository,
         transactions,
-        receipts,
-        receiptItems,
         guestLinkTtl
     )
 
@@ -172,8 +168,8 @@ class BillSplitServiceTest {
             description = "Dinner",
             occurredAt = now
         )
-        coEvery { receipts.findByTransactionIdAndUserId(transactionId, any()) } returns null
-        every { transactions.findForUpdate(transactionId, owner) } returns Mono.just(transaction)
+        every { receiptService.lockTransactionReceiptForSplit(any(), transactionId) } returns Mono.empty()
+        every { transactions.lockForBillSplit(owner, transactionId) } returns Mono.just(transaction)
         coEvery { billRepository.findByOwnerUserIdAndSourceTransactionId(owner, transactionId) } returns null
         coEvery { qrService.defaultOrSelectedProfile(owner, null) } returns null
         every { tokenService.newShareToken() } returns "new-source-link"
@@ -190,7 +186,7 @@ class BillSplitServiceTest {
             billRepository.save(match { it.sourceTransactionOccurredAt == now && it.ownerUserId == owner })
         }
         val other = UUID.randomUUID()
-        every { transactions.findForUpdate(transactionId, other) } returns Mono.empty()
+        every { transactions.lockForBillSplit(other, transactionId) } returns Mono.empty()
         assertThrows(BillNotFoundException::class.java) {
             runBlocking { service.createFromRecordedTransaction(other, transactionId) }
         }
@@ -208,7 +204,7 @@ class BillSplitServiceTest {
             extractedData = io.r2dbc.postgresql.codec.Json.of("{}"),
             confidence = "high"
         )
-        coEvery { receipts.findByIdAndUserIdForUpdate(receiptId, owner) } returns raw
+        every { receiptService.lockReceiptForSplit(owner, receiptId) } returns Mono.just(raw)
         coEvery { billRepository.findByOwnerUserIdAndSourceReceiptId(owner, receiptId) } returns null
         coEvery { qrService.defaultOrSelectedProfile(owner, null) } returns null
         every { tokenService.newShareToken() } returns "reviewed-link"
@@ -283,8 +279,6 @@ class BillSplitServiceTest {
             billPersistenceService,
             deletionGuard,
             billIntegrityRepository,
-            mockk(),
-            mockk(),
             mockk(),
             Duration.ofDays(7)
         )

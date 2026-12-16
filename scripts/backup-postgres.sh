@@ -130,7 +130,8 @@ metadata_preflight="$(jq --compact-output --sort-keys . <<<"${initial_metadata}"
 migration_versions="$(jq -r '[.flyway_history[].version] | join(",")' <<<"${metadata_preflight}")"
 case "${migration_versions}" in
     "${DUIT_FLYWAY_LEGACY_VERSIONS}") flyway_level=11.2 ;;
-    "${DUIT_FLYWAY_CURRENT_VERSIONS}") flyway_level=13 ;;
+    "${DUIT_FLYWAY_V13_VERSIONS}") flyway_level=13 ;;
+    "${DUIT_FLYWAY_CURRENT_VERSIONS}") flyway_level="${DUIT_FLYWAY_CURRENT_LEVEL}" ;;
     *) recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}" ;;
 esac
 jq --exit-status 'all(.flyway_history[]; .success == true)' \

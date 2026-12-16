@@ -14,6 +14,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import com.duit.privacy.DeletionGuard
 import com.duit.financial.FinancialDecimalPolicy
+import kotlinx.coroutines.reactor.mono
 
 @Service
 class ReceiptService(
@@ -34,6 +35,16 @@ class ReceiptService(
         .map { it.trim().lowercase() }
         .filter { it.isNotBlank() }
         .toSet()
+
+    fun lockReceiptForSplit(owner: UUID, extractionId: UUID) =
+        mono { receiptExtractionRepository.findByIdAndUserIdForUpdate(extractionId, owner) }
+
+    fun lockTransactionReceiptForSplit(owner: UUID, transactionId: UUID) = mono {
+        receiptExtractionRepository.findByTransactionIdAndUserId(transactionId, owner)?.id
+            ?.let { receiptExtractionRepository.findByIdAndUserIdForUpdate(it, owner) }
+    }
+
+    fun receiptItemsForSplit(extractionId: UUID) = receiptPersistenceService.receiptItems(extractionId)
 
     suspend fun processReceipt(userId: UUID, imageBytes: ByteArray, contentType: String): ReceiptExtractionResponse {
         deletionGuard.ensureActiveSuspend(userId)
