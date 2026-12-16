@@ -3,6 +3,7 @@ package com.duit.receipt
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.r2dbc.postgresql.codec.Json
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.reactor.asFlux
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.util.UUID
@@ -13,6 +14,9 @@ class ReceiptPersistenceService(
     private val itemRepository: ReceiptItemRepository,
     private val objectMapper: ObjectMapper
 ) {
+    internal fun receiptItems(extractionId: UUID) =
+        itemRepository.findByReceiptExtractionIdOrderByCreatedAtAsc(extractionId).asFlux()
+
     @Transactional
     suspend fun persist(
         userId: UUID,

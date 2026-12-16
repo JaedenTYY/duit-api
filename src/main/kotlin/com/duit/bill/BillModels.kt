@@ -22,6 +22,9 @@ data class Bill(
     @Column("expires_at") val expiresAt: Instant,
     @Column("payment_qr_profile_id") val paymentQrProfileId: UUID? = null,
     @Column("allocation_version") val allocationVersion: Long = 0,
+    @Column("source_receipt_id") val sourceReceiptId: UUID? = null,
+    @Column("source_transaction_id") val sourceTransactionId: UUID? = null,
+    @Column("source_transaction_occurred_at") val sourceTransactionOccurredAt: Instant? = null,
     @Column("created_at") val createdAt: Instant = Instant.now(),
     @Column("updated_at") val updatedAt: Instant = Instant.now()
 )

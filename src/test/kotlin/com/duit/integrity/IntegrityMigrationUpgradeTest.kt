@@ -24,7 +24,7 @@ class IntegrityMigrationUpgradeTest {
 
         val result = flyway().migrate()
 
-        assertEquals(3, result.migrationsExecuted)
+        assertEquals(4, result.migrationsExecuted)
         DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { connection ->
             connection.createStatement().use { statement ->
                 statement.executeQuery(
@@ -33,7 +33,7 @@ class IntegrityMigrationUpgradeTest {
                     val versions = buildList {
                         while (rows.next()) add(rows.getString(1))
                     }
-                    assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13"), versions)
+                    assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13", "14"), versions)
                 }
                 statement.executeQuery(
                     """
