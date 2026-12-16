@@ -30,6 +30,7 @@ services:
         export JWT_SECRET="$$(head -c 32 /dev/urandom | base64)"
         export REFRESH_SESSION_KEY_SECRET="$$(head -c 32 /dev/urandom | base64)"
         export REFRESH_RETRY_ENCRYPTION_KEY="$$(head -c 32 /dev/urandom | base64)"
+        export RATE_LIMIT_KEY_SECRET="$$(head -c 32 /dev/urandom | base64)"
         exec java -jar /app/duit-api.jar
     environment:
       SPRING_PROFILES_ACTIVE: local
