@@ -112,4 +112,37 @@ class ImportedTransactionServiceTest {
         }
         coVerify(exactly = 0) { preferenceService.upsert(any(), any(), any(), any()) }
     }
+    @Test
+    fun `imported debits preserve exact supplied historical rates for all five currencies`() = runBlocking {
+        val user = UUID.randomUUID()
+        val merchant = Merchant(UUID.randomUUID(), "Synthetic shop", "synthetic shop", null)
+        val category = UUID.randomUUID()
+        coEvery { merchantService.findOrCreate(user, merchant.name, SemanticCallMode.NO_PROVIDER_CALL) } returns MerchantLookupResult(merchant)
+        coEvery { transactionRepository.save(any()) } answers { firstArg<Transaction>().copy(id = UUID.randomUUID()) }
+        coEvery { postWriteProcessor.process(any()) } returns Unit
+        coEvery { preferenceService.requireCategory(category) } returns Unit
+        coEvery { categoryRepository.findById(category) } returns null
+        coEvery { merchantService.findById(merchant.id!!) } returns merchant
+
+        val cases = listOf(
+            Triple("MYR", null, "10.0000"),
+            Triple("SGD", "3.21", "32.1000"),
+            Triple("IDR", "0.000270", "0.0027"),
+            Triple("USD", "4.462", "44.6200"),
+            Triple("THB", "0.1263", "1.2630")
+        )
+        for ((index, case) in cases.withIndex()) {
+            val (currency, rate, expected) = case
+            val timestamp = Instant.parse("2026-07-02T04:00:00Z").plusSeconds(86_400L * index)
+            val response = service.createImportedTransaction(
+                user, BigDecimal("10"), merchant.name, category, "Synthetic fixture",
+                timestamp, if (index % 2 == 0) "gmail" else "statement",
+                currency = currency, fxRate = rate
+            )
+            assertEquals(currency, response.currency)
+            assertEquals("10.0000", response.amount)
+            assertEquals(expected, response.amountMyr)
+            assertEquals(timestamp, response.occurredAt)
+        }
+    }
 }

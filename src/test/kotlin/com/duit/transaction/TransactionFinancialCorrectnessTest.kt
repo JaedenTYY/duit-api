@@ -82,6 +82,23 @@ class TransactionFinancialCorrectnessTest {
     }
 
     @Test
+    fun `moving a foreign expense to a different Malaysian date requires an explicit historical rate`() = runBlocking {
+        val existing = transaction(currency = "SGD", amount = "10.0000", rate = "3.000000")
+        every { mutationRepository.findForUpdate(existing.id!!, existing.userId) } returns reactor.core.publisher.Mono.just(existing)
+        val moved = existing.occurredAt.plusSeconds(86_400)
+        val request = UpdateTransactionRequest(expectedVersion = existing.version, occurredAt = moved)
+        assertThrows(FinancialValidationException::class.java) {
+            runBlocking { service.updateTransaction(existing.userId, existing.id!!, request) }
+        }
+        coEvery { mutationRepository.moveOccurredAt(existing, any(), existing.version) } answers {
+            arg<Transaction>(1).copy(version = existing.version + 1)
+        }
+        val revised = service.updateTransaction(existing.userId, existing.id!!, request.copy(fxRate = "3.25"))
+        assertEquals("32.5000", revised.amountMyr)
+        assertEquals(moved, revised.occurredAt)
+    }
+
+    @Test
     fun `changing foreign currency to MYR uses canonical one`() = runBlocking {
         val existing = transaction(currency = "SGD", amount = "10.0000", rate = "3.000000")
         every { mutationRepository.findForUpdate(existing.id!!, existing.userId) } returns reactor.core.publisher.Mono.just(existing)

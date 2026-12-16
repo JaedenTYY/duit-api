@@ -237,13 +237,6 @@ class GmailExtractionService(
                         GmailExtractionConflictException("Skipped email extraction cannot be confirmed")
                     )
                     EmailExtractionStatus.pending -> {
-                        if (extraction.currency != "MYR") {
-                            return@flatMap Mono.error(
-                                GmailValidationException(
-                                    "Only MYR eReceipts can be imported until transaction FX rates are available"
-                                )
-                            )
-                        }
                         val categoryId = request.categoryId
                             ?: extraction.suggestedCategoryId.takeIf {
                                 extraction.categorisationConfidence == "HIGH"
@@ -258,7 +251,9 @@ class GmailExtractionService(
                                 occurredAt = extraction.occurredAt,
                                 source = "gmail",
                                 rememberMerchantCategory = request.rememberMerchantCategory,
-                                preferenceSource = UserMerchantCategoryPreferenceSource.GMAIL_REVIEW
+                                preferenceSource = UserMerchantCategoryPreferenceSource.GMAIL_REVIEW,
+                                currency = extraction.currency,
+                                fxRate = request.fxRate
                             )
                         }.flatMap { transaction ->
                             repository.markConfirmed(

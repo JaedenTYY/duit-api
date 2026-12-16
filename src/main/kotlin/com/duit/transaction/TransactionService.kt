@@ -146,9 +146,18 @@ class TransactionService(
         occurredAt: Instant,
         source: String,
         rememberMerchantCategory: Boolean = false,
-        preferenceSource: UserMerchantCategoryPreferenceSource? = null
+        preferenceSource: UserMerchantCategoryPreferenceSource? = null,
+        currency: String = "MYR",
+        fxRate: String? = null
     ): TransactionResponse {
         deletionGuard.ensureActiveSuspend(userId)
+        val sourceCurrency = SupportedCurrency.parse(currency)
+        val conversion = FinancialDecimalPolicy.conversion(
+            amount,
+            sourceCurrency,
+            FinancialDecimalPolicy.rateFor(sourceCurrency, fxRate)
+        )
+        require(source in setOf("statement", "gmail")) { "Imported transaction source must be explicit" }
         val merchant = merchantService.findOrCreate(
             userId,
             merchantName,
@@ -168,14 +177,12 @@ class TransactionService(
         val finalCategoryId = categoryId ?: categorisation?.categoryId?.takeIf {
             categorisation.isAutomaticCategory()
         }
-        val normalizedAmount = FinancialDecimalPolicy.validateAmount(amount)
-        require(source in setOf("statement", "gmail")) { "Imported transaction source must be explicit" }
         val transaction = Transaction(
             userId = userId,
-            amount = normalizedAmount,
-            currency = "MYR",
-            amountMyr = normalizedAmount,
-            fxRate = FinancialDecimalPolicy.MYR_RATE,
+            amount = conversion.amount,
+            currency = conversion.currency.name,
+            amountMyr = conversion.amountMyr,
+            fxRate = conversion.fxRate,
             merchantId = merchantId,
             categoryId = finalCategoryId,
             description = description,
@@ -288,7 +295,12 @@ class TransactionService(
         val expectedVersion = requireNotNull(request.expectedVersion) { "Expected version is required" }
         if (existing.version != expectedVersion) throw StaleTransactionException()
 
-        val changesFinancialValue = request.amount != null || request.currency != null || request.fxRate != null
+        val rateDateChanged = request.occurredAt?.let { date ->
+            date.atZone(reportingPeriodPolicy.zoneId).toLocalDate() !=
+                existing.occurredAt.atZone(reportingPeriodPolicy.zoneId).toLocalDate()
+        } == true
+        val changesFinancialValue = request.amount != null || request.currency != null ||
+            request.fxRate != null || rateDateChanged
         val conversion = if (changesFinancialValue) {
             val amount = request.amount?.let(FinancialDecimalPolicy::parseAmount)
                 ?: FinancialDecimalPolicy.validateAmount(existing.amount)
@@ -297,9 +309,9 @@ class TransactionService(
             val currencyChanged = currency.name != existing.currency
             val rate = when {
                 currency == SupportedCurrency.MYR -> FinancialDecimalPolicy.rateFor(currency, request.fxRate)
-                currencyChanged && request.fxRate == null -> throw FinancialValidationException(
+                (currencyChanged || rateDateChanged) && request.fxRate == null -> throw FinancialValidationException(
                     "fxRate",
-                    "A new exchange rate is required when changing currency"
+                    "Enter the historical exchange rate when changing currency or transaction date"
                 )
                 request.fxRate != null -> FinancialDecimalPolicy.parseFxRate(request.fxRate)
                 else -> FinancialDecimalPolicy.validateFxRate(existing.fxRate)
