@@ -63,6 +63,9 @@ class TransactionService(
         )
     }
 
+    fun lockForBillSplit(owner: UUID, transactionId: UUID) =
+        transactionMutationRepository.findForUpdate(transactionId, owner)
+
     suspend fun getTransaction(userId: UUID, transactionId: UUID): TransactionResponse {
         val transaction = transactionRepository.findByIdAndUserId(transactionId, userId)
             ?: throw TransactionNotFoundException("Transaction not found or access denied")

@@ -21,6 +21,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.flowOf
+import reactor.core.publisher.Mono
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -44,6 +45,7 @@ class BillSplitServiceTest {
     private val billPersistenceService = BillPersistenceService(billRepository, billItemRepository)
     private val deletionGuard = mockk<com.duit.privacy.DeletionGuard>(relaxed = true)
     private val billIntegrityRepository = mockk<BillIntegrityRepository>()
+    private val transactions = mockk<com.duit.transaction.TransactionService>()
     private val service = newService(Duration.ofHours(1))
 
     private fun newService(guestLinkTtl: Duration) = BillSplitService(
@@ -59,6 +61,7 @@ class BillSplitServiceTest {
         billPersistenceService,
         deletionGuard,
         billIntegrityRepository,
+        transactions,
         guestLinkTtl
     )
 
@@ -148,6 +151,79 @@ class BillSplitServiceTest {
     }
 
     @Test
+    fun `recorded expense split is scoped to its owner and does not create a new expense`() = runBlocking {
+        val owner = UUID.randomUUID()
+        val transactionId = UUID.randomUUID()
+        val billId = UUID.randomUUID()
+        val now = Instant.parse("2026-01-01T00:00:00Z")
+        val transaction = com.duit.transaction.Transaction(
+            id = transactionId,
+            userId = owner,
+            amount = BigDecimal("12.3400"),
+            currency = "MYR",
+            amountMyr = BigDecimal("12.3400"),
+            fxRate = BigDecimal.ONE,
+            merchantId = null,
+            categoryId = null,
+            description = "Dinner",
+            occurredAt = now
+        )
+        every { receiptService.lockTransactionReceiptForSplit(any(), transactionId) } returns Mono.empty()
+        every { transactions.lockForBillSplit(owner, transactionId) } returns Mono.just(transaction)
+        coEvery { billRepository.findByOwnerUserIdAndSourceTransactionId(owner, transactionId) } returns null
+        coEvery { qrService.defaultOrSelectedProfile(owner, null) } returns null
+        every { tokenService.newShareToken() } returns "new-source-link"
+        coEvery { billRepository.save(any()) } answers { firstArg<Bill>().copy(id = billId) }
+        every { billItemRepository.saveAll(any<Iterable<BillItem>>()) } answers {
+            flowOf(firstArg<Iterable<BillItem>>().single().copy(id = UUID.randomUUID()))
+        }
+
+        val split = service.createFromRecordedTransaction(owner, transactionId)
+        assertEquals("12.3400", split.totalAmount)
+        assertEquals(transactionId, split.sourceTransactionId)
+        assertEquals("Dinner", split.items.single().name)
+        coVerify(exactly = 1) {
+            billRepository.save(match { it.sourceTransactionOccurredAt == now && it.ownerUserId == owner })
+        }
+        val other = UUID.randomUUID()
+        every { transactions.lockForBillSplit(other, transactionId) } returns Mono.empty()
+        assertThrows(BillNotFoundException::class.java) {
+            runBlocking { service.createFromRecordedTransaction(other, transactionId) }
+        }
+    }
+
+    @Test
+    fun `reviewed receipt keeps corrected lines and exact total without confirming a transaction`() = runBlocking {
+        val owner = UUID.randomUUID()
+        val receiptId = UUID.randomUUID()
+        val billId = UUID.randomUUID()
+        val raw = ReceiptExtraction(
+            id = receiptId,
+            userId = owner,
+            rawOcrText = "",
+            extractedData = io.r2dbc.postgresql.codec.Json.of("{}"),
+            confidence = "high"
+        )
+        every { receiptService.lockReceiptForSplit(owner, receiptId) } returns Mono.just(raw)
+        coEvery { billRepository.findByOwnerUserIdAndSourceReceiptId(owner, receiptId) } returns null
+        coEvery { qrService.defaultOrSelectedProfile(owner, null) } returns null
+        every { tokenService.newShareToken() } returns "reviewed-link"
+        coEvery { billRepository.save(any()) } answers { firstArg<Bill>().copy(id = billId) }
+        every { billItemRepository.saveAll(any<Iterable<BillItem>>()) } answers {
+            flowOf(firstArg<Iterable<BillItem>>().single().copy(id = UUID.randomUUID()))
+        }
+        val edited = ReviewedBillRequest(receiptId, "Dining", "MYR", "10.00", "0.60", "1.00", "11.60",
+            listOf(ReviewedBillItem("Corrected item", "2", "5.00")))
+
+        val split = service.createFromReviewedReceipt(owner, edited)
+        assertEquals(receiptId, split.sourceReceiptId)
+        assertEquals(null, split.sourceTransactionId)
+        assertEquals("11.6000", split.totalAmount)
+        assertEquals("10.0000", split.items.single().lineTotal)
+        assertEquals("Corrected item", split.items.single().name)
+    }
+
+    @Test
     fun `test OCR and AI fixtures create bill from uploaded receipt file`() = runBlocking {
         val ownerId = UUID.randomUUID()
         val billId = UUID.randomUUID()
@@ -203,6 +279,7 @@ class BillSplitServiceTest {
             billPersistenceService,
             deletionGuard,
             billIntegrityRepository,
+            mockk(),
             Duration.ofDays(7)
         )
 

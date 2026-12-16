@@ -8,6 +8,8 @@ import java.util.UUID
 
 interface BillRepository : CoroutineCrudRepository<Bill, UUID> {
     suspend fun findByIdAndOwnerUserId(id: UUID, ownerUserId: UUID): Bill?
+    suspend fun findByOwnerUserIdAndSourceReceiptId(ownerUserId: UUID, sourceReceiptId: UUID): Bill?
+    suspend fun findByOwnerUserIdAndSourceTransactionId(ownerUserId: UUID, sourceTransactionId: UUID): Bill?
     suspend fun findByShareToken(shareToken: String): Bill?
 
     @Query("SELECT * FROM bills WHERE id = :id AND owner_user_id = :ownerUserId FOR UPDATE")
