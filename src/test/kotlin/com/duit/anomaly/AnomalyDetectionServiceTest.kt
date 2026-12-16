@@ -42,6 +42,33 @@ class AnomalyDetectionServiceTest {
     }
 
     @Test
+    fun `repeated contextual dismissals affect alert decision but retain financial and maximum-score alerts`() {
+        val features = AnomalyFeatureVector(
+            merchantId = "merchant",
+            categoryId = "category",
+            feedbackSignature = "known-context",
+            reasonCodes = listOf(TransactionFeatureExtractor.TIME_REASON)
+        )
+        val score = AnomalyScoringResult(
+            score = BigDecimal("0.96"),
+            threshold = BigDecimal("0.95"),
+            rawHstMassDepthScore = 8.0,
+            title = "Unusual time",
+            explanation = "Test source",
+            features = features,
+            isAnomaly = true,
+            coldStart = false
+        )
+        val feedback = OnlineAnomalyModel(dismissedSignatures = mapOf("known-context" to 2))
+        assertEquals(score.copy(isAnomaly = false), applyDismissalFeedback(score, feedback))
+        assertEquals(score, applyDismissalFeedback(score, OnlineAnomalyModel()))
+        assertTrue(applyDismissalFeedback(score.copy(score = BigDecimal.ONE), feedback).isAnomaly)
+        val financial = features.copy(reasonCodes = features.reasonCodes + TransactionFeatureExtractor.AMOUNT_REASON)
+        assertTrue(applyDismissalFeedback(score.copy(features = financial), feedback).isAnomaly)
+        assertTrue(applyDismissalFeedback(score.copy(features = features.copy(merchantId = null)), feedback).isAnomaly)
+    }
+
+    @Test
     fun `new user remains cold start and model is saved without alert`() = runBlocking {
         val transaction = transaction("20.0000")
         val savedModel = slot<OnlineAnomalyModel>()

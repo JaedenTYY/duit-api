@@ -6,6 +6,7 @@ import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.math.BigDecimal
 import java.util.UUID
 
 @Service
@@ -50,12 +51,13 @@ class AnomalyDetectionService(
 
         modelRepository.save(transaction.userId, updatedModel).awaitSingleOrNull()
 
-        val alert = if (scoringOutcome.scoring.isAnomaly) {
+        val scoring = applyDismissalFeedback(scoringOutcome.scoring, model)
+        val alert = if (scoring.isAnomaly) {
             alertRepository.save(
                 transaction.userId,
                 transactionId,
                 transaction.occurredAt,
-                scoringOutcome.scoring
+                scoring
             ).awaitSingle()
         } else {
             null
@@ -64,10 +66,10 @@ class AnomalyDetectionService(
             transactionId = transactionId,
             transactionOccurredAt = transaction.occurredAt,
             userId = transaction.userId,
-            scoring = scoringOutcome.scoring,
+            scoring = scoring,
             alertId = alert?.id
         ).awaitSingleOrNull()
-        return AnomalyProcessingResult(scoringOutcome.scoring, alert)
+        return AnomalyProcessingResult(scoring, alert)
     }
 
     private suspend fun rebuildIfRequired(
@@ -147,6 +149,25 @@ class AnomalyDetectionService(
         }
         return resolved.toResponse()
     }
+}
+
+internal fun applyDismissalFeedback(
+    scoring: AnomalyScoringResult,
+    model: OnlineAnomalyModel
+): AnomalyScoringResult {
+    val features = scoring.features
+    val contextualReasons = setOf(
+        TransactionFeatureExtractor.MERCHANT_REASON,
+        TransactionFeatureExtractor.CATEGORY_REASON,
+        TransactionFeatureExtractor.TIME_REASON
+    )
+    // Dismissals can silence familiar contextual alerts, while strong or financial signals retain their score decision.
+    val repeatedDismissals = model.dismissedSignatures.getOrDefault(features.feedbackSignature, 0) >= 2
+    val isKnownContext = features.merchantId != null && features.categoryId != null &&
+        features.reasonCodes.isNotEmpty() && features.reasonCodes.all { it in contextualReasons }
+    return if (scoring.isAnomaly && scoring.score < BigDecimal.ONE &&
+        repeatedDismissals && isKnownContext
+    ) scoring.copy(isAnomaly = false) else scoring
 }
 
 @Service
