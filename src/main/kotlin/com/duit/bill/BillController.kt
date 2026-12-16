@@ -80,6 +80,24 @@ class BillController(
         }.toApiResponse(exchange)
     }
 
+    @PostMapping("/from-transaction/{transactionId}")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun createFromTransaction(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable transactionId: UUID,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<BillResponse>> =
+        mono { billSplitService.createFromRecordedTransaction(userId, transactionId).toApiResponse(exchange) }
+
+    @PostMapping("/from-reviewed-receipt")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun createFromReviewedReceipt(
+        @AuthenticationPrincipal userId: UUID,
+        @Valid @RequestBody request: ReviewedBillRequest,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<BillResponse>> =
+        mono { billSplitService.createFromReviewedReceipt(userId, request).toApiResponse(exchange) }
+
     @GetMapping("/{id}")
     suspend fun getBill(
         @AuthenticationPrincipal userId: UUID,

@@ -10,5 +10,7 @@ interface ReceiptExtractionRepository : CoroutineCrudRepository<ReceiptExtractio
     @Query("SELECT * FROM receipt_extractions WHERE id = :id AND user_id = :userId FOR UPDATE")
     suspend fun findByIdAndUserIdForUpdate(id: UUID, userId: UUID): ReceiptExtraction?
 
+    suspend fun findByTransactionIdAndUserId(transactionId: UUID, userId: UUID): ReceiptExtraction?
+
     suspend fun countByUserIdAndImageHash(userId: UUID, imageHash: String): Long
 }
