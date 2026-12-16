@@ -4,10 +4,13 @@ import hashlib
 import json
 import math
 import subprocess
+import time
 from collections import Counter
 from decimal import Decimal, InvalidOperation
+from difflib import SequenceMatcher
+from email import message_from_bytes
 from email.message import EmailMessage
-from email.policy import SMTP
+from email.policy import SMTP, default
 from pathlib import Path
 
 MANIFEST = Path(__file__).with_name("cases.json")
@@ -66,6 +69,36 @@ def fixtures(cases, output):
     return artifacts
 
 
+def raw_text_baseline(cases, inputs):
+    """Measure text acquisition independently of structured financial parsing."""
+    result = {}
+    for case in cases:
+        base = inputs / case["id"]
+        started = time.perf_counter()
+        if case["task"] == "receipt":
+            actual = subprocess.check_output(
+                ["tesseract", str(base.with_suffix(".png")), "stdout", "-l", "eng", "--psm", "3"],
+                text=True,
+            )
+        elif case["task"] == "statement":
+            actual = subprocess.check_output(["pdftotext", "-layout", str(base.with_suffix(".pdf")), "-"], text=True)
+        else:
+            message = message_from_bytes(base.with_suffix(".eml").read_bytes(), policy=default)
+            actual = message.get_content()
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        expected_lines = [" ".join(line.split()) for line in case["source"]]
+        actual_lines = [" ".join(line.split()) for line in actual.splitlines() if line.strip()]
+        exact = sum((Counter(expected_lines) & Counter(actual_lines)).values())
+        expected_text, actual_text = " ".join(expected_lines), " ".join(actual_lines)
+        result[case["id"]] = {
+            "exact_source_lines": exact,
+            "source_lines": len(expected_lines),
+            "text_similarity": SequenceMatcher(None, expected_text, actual_text, autojunk=False).ratio(),
+            "latency_ms": elapsed_ms,
+        }
+    return result
+
+
 def field_outcome(expected, actual, numeric):
     if actual is None:
         return "missing"
@@ -92,6 +125,7 @@ def score(cases, rows):
         cases_for_task = [case for case in cases if case["task"] == task]
         fields = Counter()
         money = Counter()
+        quantities = Counter()
         outcomes = Counter()
         latency = []
         token_usage = 0
@@ -113,17 +147,20 @@ def score(cases, rows):
                 measured_tokens += 1
             outcomes[outcome] += 1
             for name, expected in case["expected"].items():
-                numeric = name in MONEY_FIELDS or name.endswith(("_amount", "_quantity"))
+                monetary = name in MONEY_FIELDS or name.endswith("_amount")
+                quantity = name.endswith("_quantity")
                 actual = row.get("fields", {}).get(name) if outcome == "success" else None
-                status = field_outcome(expected, actual, numeric)
+                status = field_outcome(expected, actual, monetary or quantity)
                 fields[status] += 1
-                if numeric:
+                if monetary:
                     money[status] += 1
+                if quantity:
+                    quantities[status] += 1
         latency.sort()
         result[task] = {
             "case_outcomes": dict(outcomes), "field_counts": dict(fields), "amount_counts": dict(money),
-            "field_accuracy": fields["correct"] / fields.total(),
-            "exact_amount_accuracy": money["correct"] / money.total(),
+            "field_accuracy": fields["correct"] / fields.total(), "quantity_counts": dict(quantities),
+            "exact_amount_accuracy": money["correct"] / money.total() if money.total() else None,
             "latency_samples": len(latency),
             "latency_p50_ms": latency[math.ceil(len(latency) * 0.5) - 1] if latency else None,
             "latency_p95_ms": latency[math.ceil(len(latency) * 0.95) - 1] if latency else None,
@@ -135,6 +172,7 @@ def score(cases, rows):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--render", type=Path)
+    parser.add_argument("--raw-text-baseline", type=Path, help="Read rendered inputs using local Tesseract, Poppler and MIME")
     parser.add_argument("--results", type=Path, help="JSON array of sanitized application results")
     parser.add_argument("--provider", help="Actual provider and model identifier for a results run")
     args = parser.parse_args()
@@ -145,6 +183,9 @@ def main():
     manifest_hash = hashlib.sha256(MANIFEST.read_bytes()).hexdigest()
     if args.render:
         print(json.dumps({"manifest_sha256": manifest_hash, "inputs": fixtures(cases, args.render)}, indent=2))
+    if args.raw_text_baseline:
+        print(json.dumps({"manifest_sha256": manifest_hash, "raw_text": raw_text_baseline(cases, args.raw_text_baseline)},
+                         indent=2))
     if args.results:
         if not args.provider:
             parser.error("--results requires --provider")
