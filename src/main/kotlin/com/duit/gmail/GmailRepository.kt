@@ -13,6 +13,17 @@ import java.util.UUID
 class GmailRepository(
     private val databaseClient: DatabaseClient
 ) {
+    fun findScheduledSyncUsers(): Flux<UUID> =
+        databaseClient.sql(
+            """
+            SELECT user_id FROM gmail_connections
+            WHERE status = 'connected' AND encrypted_refresh_token IS NOT NULL
+            ORDER BY user_id
+            """.trimIndent()
+        )
+            .map { row, _ -> requireNotNull(row.get("user_id", UUID::class.java)) }
+            .all()
+
     fun findConnection(userId: UUID): Mono<GmailConnection> =
         databaseClient.sql(
             """

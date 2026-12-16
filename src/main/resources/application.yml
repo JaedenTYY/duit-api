@@ -67,6 +67,8 @@ gmail:
   api-base-url: ${GMAIL_API_BASE_URL:https://gmail.googleapis.com}
   ai-provider: ${GMAIL_AI_PROVIDER:gemini}
   provider: ${GMAIL_PROVIDER:disabled}
+  scheduled-sync-enabled: ${GMAIL_SCHEDULED_SYNC_ENABLED:false}
+  scheduled-sync-interval: ${GMAIL_SCHEDULED_SYNC_INTERVAL:1h}
   client-id: ${GMAIL_CLIENT_ID:}
   client-secret: ${GMAIL_CLIENT_SECRET:}
   redirect-uri: ${GMAIL_REDIRECT_URI:http://localhost:8080/gmail/callback}
