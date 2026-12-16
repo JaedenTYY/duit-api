@@ -205,11 +205,7 @@ class StatementImportService(
                                     "Statement credits are not supported for expense import"
                                 )
                             }
-                            if (row.currency != "MYR") {
-                                throw StatementValidationException(
-                                    "Only MYR rows can be imported until statement FX rates are available"
-                                )
-                            }
+
                         }
 
                         Flux.fromIterable(selectedRows)
@@ -228,7 +224,9 @@ class StatementImportService(
                                         occurredAt = row.occurredAt,
                                         source = "statement",
                                         rememberMerchantCategory = selection.rememberMerchantCategory,
-                                        preferenceSource = UserMerchantCategoryPreferenceSource.STATEMENT_REVIEW
+                                        preferenceSource = UserMerchantCategoryPreferenceSource.STATEMENT_REVIEW,
+                                        currency = row.currency,
+                                        fxRate = selection.fxRate
                                     )
                                 }.flatMap { transaction ->
                                     repository.markImported(
