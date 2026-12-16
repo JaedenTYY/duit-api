@@ -2,6 +2,7 @@ package com.duit.privacy
 
 import com.duit.profile.FinancialHabitsRepository
 import com.duit.profile.FinancialHabitsResponse
+import com.duit.insight.InsightSchedulePreference
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.r2dbc.postgresql.codec.Json
@@ -24,7 +25,8 @@ data class ExportProfile(
     val isActive: Boolean,
     val createdAt: Instant,
     val updatedAt: Instant,
-    val financialHabits: FinancialHabitsResponse? = null
+    val financialHabits: FinancialHabitsResponse? = null,
+    val weeklyInsightSchedule: InsightSchedulePreference? = null
 )
 
 data class ExportTransaction(
@@ -206,14 +208,19 @@ class PrivacyExportRepository(
 ) {
     fun profile(userId: UUID): Mono<ExportProfile> = databaseClient.sql(
         """
-        SELECT id, email, full_name, preferred_currency, is_active, created_at, updated_at
-        FROM users WHERE id = :userId
+        SELECT u.id, u.email, u.full_name, u.preferred_currency, u.is_active, u.created_at, u.updated_at,
+               w.time_zone AS weekly_zone, w.enabled AS weekly_enabled
+        FROM users u LEFT JOIN weekly_insight_schedules w ON w.user_id = u.id
+        WHERE u.id = :userId
         """.trimIndent()
     ).bind("userId", userId).map { row, _ ->
         ExportProfile(
             uuid(row, "id"), text(row, "email"), text(row, "full_name"),
             text(row, "preferred_currency"), bool(row, "is_active"),
-            instant(row, "created_at"), instant(row, "updated_at")
+            instant(row, "created_at"), instant(row, "updated_at"),
+            weeklyInsightSchedule = row.get("weekly_zone", String::class.java)?.let {
+                InsightSchedulePreference(bool(row, "weekly_enabled"), it)
+            }
         )
     }.one().flatMap { profile ->
         financialHabitsRepository.findByUserId(userId)

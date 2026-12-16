@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
+import java.time.Duration
 import java.time.ZoneOffset
 
 class ReportingPeriodPolicyTest {
@@ -31,6 +33,16 @@ class ReportingPeriodPolicyTest {
         assertEquals("2026-07-10", period.periodEnd.toString())
         assertEquals(Instant.parse("2026-07-03T16:00:00Z"), period.current.from)
         assertEquals(Instant.parse("2026-07-10T16:00:00Z"), period.current.to)
+        assertEquals(period.current.from, period.previous.to)
+    }
+    @Test
+    fun `completed user week respects daylight saving and excludes the new week`() {
+        val clock = Clock.fixed(Instant.parse("2026-03-09T12:30:00Z"), ZoneOffset.UTC)
+        val period = policy.completedWeek(clock, ZoneId.of("America/New_York"))
+        assertEquals("2026-03-02", period.periodStart.toString())
+        assertEquals("2026-03-08", period.periodEnd.toString())
+        assertEquals(Instant.parse("2026-03-09T04:00:00Z"), period.current.to)
+        assertEquals(Duration.ofHours(167), Duration.between(period.current.from, period.current.to))
         assertEquals(period.current.from, period.previous.to)
     }
 }
