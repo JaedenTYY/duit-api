@@ -1,0 +1,72 @@
+name: duit-local
+
+services:
+  postgres:
+    image: timescale/timescaledb-ha:pg16.13-ts2.26.4
+    environment:
+      POSTGRES_DB: duit
+      POSTGRES_USER: duit
+      POSTGRES_PASSWORD: duit_local_only
+    volumes:
+      - postgres_data:/home/postgres/pgdata/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "duit", "-d", "duit"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7.2-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  api:
+    build: .
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        export JWT_SECRET="$$(head -c 32 /dev/urandom | base64)"
+        export REFRESH_SESSION_KEY_SECRET="$$(head -c 32 /dev/urandom | base64)"
+        export REFRESH_RETRY_ENCRYPTION_KEY="$$(head -c 32 /dev/urandom | base64)"
+        exec java -jar /app/duit-api.jar
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      DATABASE_URL: r2dbc:postgresql://postgres:5432/duit
+      JDBC_DATABASE_URL: jdbc:postgresql://postgres:5432/duit
+      DATABASE_PASSWORD: duit_local_only
+      REDIS_HOST: redis
+      JWT_EXPIRY: 900
+      JWT_ISSUER: http://localhost:8080
+      JWT_AUDIENCE: duit-web-local
+      CORS_ALLOWED_ORIGINS: http://localhost:5173
+      GEMINI_API_KEY: local-disabled
+      GEMINI_BASE_URL: http://127.0.0.1:1
+      OCR_PROVIDER: sidecar
+      OCR_SERVICE_URL: http://127.0.0.1:1
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+  web:
+    image: node:22.23.5-bookworm-slim
+    working_dir: /workspace
+    command: ["sh", "-ec", "npm ci && npm run dev -- --host 0.0.0.0"]
+    environment:
+      VITE_API_BASE_URL: http://localhost:8080
+    volumes:
+      - ${DUIT_WEB_DIR:-../duit-web}:/workspace
+      - web_dependencies:/workspace/node_modules
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  web_dependencies:
