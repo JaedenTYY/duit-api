@@ -67,6 +67,17 @@ class ProviderConfigurationTest {
         assertThrows(IllegalArgumentException::class.java) { ProviderConfigurationValidator(env).validate() }
     }
     @Test
+    fun `Vertex requires dedicated settings and does not require a Developer API key`() {
+        val env = syntheticEnvironment().withProperty("gemini.api-key", "").withProperty("gemini.transport", "vertex")
+        assertThrows(IllegalArgumentException::class.java) { ProviderConfigurationValidator(env).validate() }
+        env.withProperty("vertex.project", "example-project").withProperty("vertex.location", "global")
+            .withProperty("vertex.model", "gemini-test").withProperty("vertex.external-account-file", "/test/wif.json")
+        ProviderConfigurationValidator(env).validate()
+        env.withProperty("gemini.transport", "invalid")
+        assertThrows(IllegalArgumentException::class.java) { ProviderConfigurationValidator(env).validate() }
+    }
+
+    @Test
     fun `Qwen incompatible dimensions fail before first request`() {
         val env = syntheticEnvironment().withProperty("embedding.provider", "qwen")
         assertThrows(IllegalArgumentException::class.java) { ProviderConfigurationValidator(env).validate() }

@@ -30,6 +30,8 @@ jobs:
         run: |
           ./gradlew resolveAndLockAll --write-locks
           git diff --exit-code -- gradle.lockfile
+      - name: Verify Vertex assertion publisher
+        run: python3 scripts/tests/vertex-subject-test.py
       - name: Run unit tests
         run: ./gradlew clean test
       - name: Verify deterministic OpenAPI export

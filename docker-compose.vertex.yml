@@ -1,0 +1,17 @@
+# Overlay only for an approved Vertex environment. See docs/VERTEX_AI_ROLLOUT.md.
+services:
+  api:
+    volumes:
+      - type: bind
+        source: ${VERTEX_WIF_HOST_PATH:?Set the approved Vertex federation configuration path}
+        target: /run/secrets/vertex-wif.json
+        read_only: true
+        bind:
+          create_host_path: false
+      # Mount the directory so an atomic rename on the host becomes visible to the client.
+      - type: bind
+        source: /run/duit-vertex-subject
+        target: /run/secrets/vertex-subject
+        read_only: true
+        bind:
+          create_host_path: false

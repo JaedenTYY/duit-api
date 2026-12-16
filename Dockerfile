@@ -18,7 +18,7 @@ RUN ./gradlew --no-daemon clean bootJar \
 FROM eclipse-temurin:21-jre-jammy@sha256:a8bff88f760e87e0c8844f8461f807c203fd5e8f78c951c843024647e965eaf5 AS runtime
 
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates curl \
+    && apt-get install --yes --no-install-recommends ca-certificates curl libc-bin libc6 locales \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 duit \
     && useradd --system --uid 10001 --gid duit --home-dir /app --shell /usr/sbin/nologin duit

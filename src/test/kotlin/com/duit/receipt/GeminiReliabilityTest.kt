@@ -25,10 +25,10 @@ class GeminiReliabilityTest {
             exchange.responseBody.use { it.write(bytes) }
         }
         server.start()
-        try { check(GeminiAiExtractionProvider("secret-test-key", "http://127.0.0.1:${server.address.port}", "test", mapper, requestTimeoutSeconds = 1), count) }
+        try { check(GeminiAiExtractionProvider(GeminiJsonTransport("secret-test-key", "http://127.0.0.1:${server.address.port}", "test", mapper, 1), mapper), count) }
         finally { server.stop(0) }
     }
-    private fun content(value: String) = mapper.writeValueAsString(mapOf("candidates" to listOf(mapOf("content" to mapOf("parts" to listOf(mapOf("text" to value)))))))
+    private fun content(value: String) = mapper.writeValueAsString(mapOf("candidates" to listOf(mapOf("finishReason" to "STOP", "content" to mapOf("parts" to listOf(mapOf("text" to value)))))))
     @Test
     fun `malformed successful response never causes transport retry`() {
         for (body in listOf("not-json", "{}", "{\"candidates\":[]}")) exercise(listOf(200 to body)) { provider, calls ->

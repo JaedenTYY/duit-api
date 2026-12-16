@@ -5,7 +5,6 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.springframework.beans.factory.annotation.Value
-import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import com.duit.provider.*
 import java.util.concurrent.CancellationException
@@ -15,23 +14,16 @@ import java.math.RoundingMode
 
 @Component
 class GeminiAiExtractionProvider(
-    @Value("\${gemini.api-key:}") private val apiKey: String,
-    @Value("\${gemini.base-url:https://generativelanguage.googleapis.com}") private val baseUrl: String,
-    @Value("\${gemini.model:gemini-flash-lite-latest}") private val model: String,
+    private val transport: GeminiJsonTransport,
     private val objectMapper: ObjectMapper,
     @Value("\${gemini.max-output-tokens:1600}") private val maxOutputTokens: Int = 1600,
-    @Value("\${gemini.request-timeout-seconds:30}") private val requestTimeoutSeconds: Long = 30,
     @Value("\${receipt.max-ocr-chars:12000}") private val maxOcrChars: Int = 12000
 ) : AiExtractionProvider {
     override val name = "gemini"
 
-    private val client by lazy { ProviderHttp.client(baseUrl, seconds = requestTimeoutSeconds) }
     private val moneyTolerance = BigDecimal("0.05")
 
     override suspend fun extract(ocrText: String, ocrConfidence: Double): ExtractedReceiptData {
-        if (apiKey.isBlank()) {
-            throw ProviderFailure(ProviderFailureReason.CONFIGURATION)
-        }
         validateOcrText(ocrText)
 
         val firstResponseText = requestGemini(buildGenerateContentRequest(ocrText, ocrConfidence))
@@ -53,32 +45,8 @@ class GeminiAiExtractionProvider(
         }
     }
 
-    private suspend fun requestGemini(request: GeminiGenerateContentRequest): String {
-        val response = try {
-            client.post()
-                .uri { builder ->
-                    builder
-                        .path("/v1beta/models/{model}:generateContent")
-                        .build(model)
-                }
-                .header("x-goog-api-key", apiKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue(request)
-                .retrieve()
-                .bodyToMono(GeminiGenerateContentResponse::class.java)
-                .providerCall(requestTimeoutSeconds)
-                .awaitSingle()
-        } catch (error: Exception) {
-            throw providerError(error)
-        }
-
-        return response.candidates
-            .firstOrNull()
-            ?.content
-            ?.parts
-            ?.firstNotNullOfOrNull { it.text?.takeIf(String::isNotBlank) }
-            ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
-    }
+    private suspend fun requestGemini(request: GeminiGenerateContentRequest): String =
+        transport.generate(request).awaitSingle()
 
     fun buildGenerateContentRequest(ocrText: String, ocrConfidence: Double) = GeminiGenerateContentRequest(
         systemInstruction = GeminiContent(parts = listOf(GeminiPart(text = GEMINI_EXTRACTION_SYSTEM_PROMPT))),
@@ -351,18 +319,6 @@ data class GeminiGenerationConfig(
     val responseMimeType: String,
     val maxOutputTokens: Int
 )
-
-@JsonIgnoreProperties(ignoreUnknown = true)
-data class GeminiGenerateContentResponse(val candidates: List<GeminiCandidate> = emptyList())
-
-@JsonIgnoreProperties(ignoreUnknown = true)
-data class GeminiCandidate(val content: GeminiResponseContent? = null)
-
-@JsonIgnoreProperties(ignoreUnknown = true)
-data class GeminiResponseContent(val parts: List<GeminiResponsePart> = emptyList())
-
-@JsonIgnoreProperties(ignoreUnknown = true)
-data class GeminiResponsePart(val text: String? = null)
 
 @JsonIgnoreProperties(ignoreUnknown = true)
 data class GeminiReceiptPayload(
