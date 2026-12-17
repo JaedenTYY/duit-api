@@ -1,0 +1,32 @@
+id	family	split	cohort	language	label	text
+101	selera-hujan	tuning	alias	ms	Food & Dining	DUITNOW KEDAI MAKAN SELERA HUJAN
+102	kopi-awan	tuning	alias	ms	Food & Dining	Kopi Awan Pagi
+103	bas-lembah	tuning	alias	ms	Transport	TNG EWALLET BAS LEMBAH
+104	teksi-suria	tuning	alias	ms	Transport	Teksi Suria Kota
+105	pasar-mentari	tuning	alias	ms	Shopping	GrabPay PASAR RAYA MENTARI
+106	buku-cendana	tuning	alias	ms	Shopping	Kedai Buku Cendana
+107	klinik-kenanga	tuning	alias	ms	Health & Medical	DUITNOW KLINIK KENANGA
+108	farmasi-bayu	tuning	alias	ms	Health & Medical	Farmasi Bayu Medika
+109	fiber-awan	tuning	alias	en	Utilities	FIBER AWAN INTERNET BILL
+110	air-lembah	tuning	alias	ms	Utilities	Bil Air Lembah
+111	soto-rantau	tuning	unseen	id	Food & Dining	SOTO AYAM RANTAU BARU
+112	angkut-kota	tuning	unseen	id	Transport	ANGKUT KOTA NUSANTARA
+113	sandang-selatan	tuning	unseen	id	Shopping	TOKO SANDANG SELATAN
+114	apotek-rimba	tuning	unseen	id	Health & Medical	APOTEK RIMBA OBAT
+115	listrik-senja	tuning	unseen	id	Utilities	BAYAR LISTRIK SENJA
+116	wallet-funding	tuning	ambiguous	en	ABSTAIN	TNG EWALLET RELOAD
+117	unknown-trace	tuning	ambiguous	en	ABSTAIN	PAYMENT REF X00008
+201	warung-bayu	holdout	alias	ms	Food & Dining	DUITNOW WARUNG NASI BAYU
+202	parkir-senja	holdout	alias	en	Transport	SENJA KOTA CAR PARK
+203	pakaian-seri	holdout	alias	ms	Shopping	TNG EWALLET BUTIK PAKAIAN SERI
+204	gigi-damai	holdout	alias	ms	Health & Medical	Klinik Gigi Damai
+205	elektrik-suria	holdout	alias	en	Utilities	DUITNOW SURIA METRO ELECTRIC BILL
+206	mie-timur	holdout	unseen	id	Food & Dining	MIE AYAM TIMUR DELIVERY
+207	minyak-pantai	holdout	unseen	ms	Transport	MINYAK PETROL STESEN PANTAI
+208	pasar-bulanan	holdout	unseen	id	Shopping	PASAR BULANAN KENCANA BELANJA
+209	medika-timur	holdout	unseen	id	Health & Medical	PUSAT MEDIKA TIMUR OBAT
+210	internet-bukit	holdout	unseen	en	Utilities	ONLINE INTERNET BUKIT KENCANA
+211	duitnow-unresolved	holdout	ambiguous	ms	ABSTAIN	DUITNOW TRF
+212	grab-funding	holdout	ambiguous	en	ABSTAIN	GRABPAY CASH IN
+213	unknown-descriptor	holdout	ambiguous	en	ABSTAIN	TRX ZQ1901
+214	ambiguous-mixed	holdout	ambiguous	ms	ABSTAIN	TNG EWALLET BAYU

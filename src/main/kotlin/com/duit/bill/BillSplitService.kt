@@ -7,7 +7,12 @@ import com.duit.integrity.InvalidIdempotencyKeyException
 import com.duit.privacy.DeletionGuard
 import com.duit.receipt.ReceiptService
 import com.duit.receipt.ReceiptUpload
+import com.duit.transaction.Transaction
+import com.duit.transaction.TransactionService
+import kotlinx.coroutines.reactor.awaitSingle
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import kotlinx.coroutines.flow.toList
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
@@ -29,8 +34,16 @@ class BillSplitService(
     private val allocationCalculator: BillAllocationCalculator,
     private val billPersistenceService: BillPersistenceService,
     private val deletionGuard: DeletionGuard,
-    private val billIntegrityRepository: BillIntegrityRepository
+    private val billIntegrityRepository: BillIntegrityRepository,
+    private val transactions: TransactionService,
+    @param:Value("\${app.bill.guest-link-ttl:7d}") private val guestLinkTtl: Duration
 ) {
+    init {
+        require(guestLinkTtl in Duration.ofMinutes(5)..Duration.ofDays(7)) {
+            "app.bill.guest-link-ttl must be between 5 minutes and 7 days"
+        }
+    }
+
     fun validateReceiptUpload(upload: ReceiptUpload) {
         receiptService.validateReceiptImage(upload.bytes, upload.contentType)
     }
@@ -88,12 +101,96 @@ class BillSplitService(
             throw BillValidationException("Bill financial field ${error.field} is invalid: ${error.reason}")
         }
 
+        return createBill(ownerUserId, receipt.merchantName, currency, financials, extraction.extractionId)
+    }
+
+    @Transactional
+    suspend fun createFromRecordedTransaction(owner: UUID, transactionId: UUID): BillResponse {
+        deletionGuard.ensureActiveSuspend(owner)
+        // Match receipt confirmation's lock ordering when the expense has a receipt.
+        val receipt = receiptService.lockTransactionReceiptForSplit(owner, transactionId).awaitSingleOrNull()
+        val transaction = transactions.lockForBillSplit(owner, transactionId).awaitSingleOrNull()
+            ?: throw BillNotFoundException()
+        val existing = billRepository.findByOwnerUserIdAndSourceTransactionId(owner, transactionId)
+            ?: receipt?.id?.let { billRepository.findByOwnerUserIdAndSourceReceiptId(owner, it) }
+        if (existing != null) {
+            val id = requireNotNull(existing.id)
+            val locked = billRepository.lockByIdAndOwnerUserId(id, owner) ?: throw BillNotFoundException()
+            if (locked.sourceTransactionId == null) {
+                if (locked.currency != transaction.currency || locked.totalAmount.compareTo(transaction.amount) != 0) {
+                    throw BillValidationException("The existing receipt split does not match the recorded transaction")
+                }
+                billRepository.save(locked.copy(
+                    sourceTransactionId = transactionId,
+                    sourceTransactionOccurredAt = transaction.occurredAt
+                ))
+            }
+            return getOwnerBill(owner, id)
+        }
+        val confirmedItems = receipt?.id?.let { receiptService.receiptItemsForSplit(it).collectList().awaitSingle() }.orEmpty()
+        val items = confirmedItems.map { DraftBillItem(it.name, it.quantity, it.unitPrice, it.lineTotal) }
+            .ifEmpty { listOf(DraftBillItem(
+                transaction.description?.trim()?.takeIf { it.isNotEmpty() } ?: "Recorded expense",
+                BigDecimal.ONE, transaction.amount, transaction.amount
+            )) }
+        val subtotal = FinancialDecimalPolicy.sumAmounts(items.map { it.lineTotal }, "subtotal")
+        val financials = DraftBillFinancials(items, subtotal, zeroAmount(), zeroAmount(), transaction.amount)
+        return createBill(owner, null, SupportedCurrency.parse(transaction.currency), financials, receipt?.id, transaction)
+    }
+
+    @Transactional
+    suspend fun createFromReviewedReceipt(owner: UUID, request: ReviewedBillRequest): BillResponse {
+        deletionGuard.ensureActiveSuspend(owner)
+        val extraction = receiptService.lockReceiptForSplit(owner, request.extractionId).awaitSingleOrNull()
+            ?: throw BillNotFoundException()
+        if (extraction.status !in setOf("pending", "confirmed")) {
+            throw BillValidationException("Only a pending or confirmed receipt can be used to create a split")
+        }
+        val linked = extraction.transactionId?.let {
+            transactions.lockForBillSplit(owner, it).awaitSingleOrNull() ?: throw BillNotFoundException()
+        }
+        val existing = billRepository.findByOwnerUserIdAndSourceReceiptId(owner, request.extractionId)
+            ?: linked?.id?.let { billRepository.findByOwnerUserIdAndSourceTransactionId(owner, it) }
+        if (existing != null) return getOwnerBill(owner, requireNotNull(existing.id))
+        val currency = SupportedCurrency.parse(request.currency)
+        val items = request.items.mapIndexed { index, item ->
+            val quantity = FinancialDecimalPolicy.parseAmount(item.quantity, "items[$index].quantity")
+            val unitPrice = FinancialDecimalPolicy.validateNonNegativeAmount(
+                item.unitPrice.toBigDecimal(), "items[$index].unitPrice"
+            )
+            DraftBillItem(
+                item.name.trim(), quantity, unitPrice,
+                FinancialDecimalPolicy.multiplyAmounts(quantity, unitPrice, "items[$index].lineTotal")
+            )
+        }
+        val total = FinancialDecimalPolicy.parseAmount(request.total, "total")
+        if (linked != null && (currency.name != linked.currency || total.compareTo(linked.amount) != 0)) {
+            throw BillValidationException("The reviewed total and currency must match the recorded transaction")
+        }
+        val financials = DraftBillFinancials(
+            items,
+            FinancialDecimalPolicy.validateNonNegativeAmount(request.subtotal.toBigDecimal(), "subtotal"),
+            FinancialDecimalPolicy.validateNonNegativeAmount(request.tax.toBigDecimal(), "tax"),
+            FinancialDecimalPolicy.validateNonNegativeAmount(request.serviceCharge.toBigDecimal(), "serviceCharge"),
+            total
+        )
+        return createBill(owner, request.merchantName, currency, financials, request.extractionId, linked)
+    }
+
+    private suspend fun createBill(
+        ownerUserId: UUID,
+        merchantName: String?,
+        currency: SupportedCurrency,
+        financials: DraftBillFinancials,
+        receiptId: UUID?,
+        transaction: Transaction? = null
+    ): BillResponse {
         validatePayableBasis(currency, financials)
         val selectedProfile = paymentQrProfileService.defaultOrSelectedProfile(ownerUserId, null)
         deletionGuard.ensureActiveSuspend(ownerUserId)
         val draftBill = Bill(
             ownerUserId = ownerUserId,
-            merchantName = receipt.merchantName?.trim(),
+            merchantName = merchantName?.trim()?.takeIf { it.isNotBlank() },
             shareToken = tokenService.newShareToken(),
             status = "active",
             currency = currency.name,
@@ -101,9 +198,12 @@ class BillSplitService(
             taxAmount = financials.taxAmount,
             serviceCharge = financials.serviceCharge,
             totalAmount = financials.totalAmount,
-            expiresAt = Instant.now().plus(DEFAULT_EXPIRY),
+            expiresAt = Instant.now().plus(guestLinkTtl),
             paymentQrProfileId = selectedProfile?.id,
-            allocationVersion = INITIAL_ALLOCATION_VERSION
+            allocationVersion = INITIAL_ALLOCATION_VERSION,
+            sourceReceiptId = receiptId,
+            sourceTransactionId = transaction?.id,
+            sourceTransactionOccurredAt = transaction?.occurredAt
         )
         val persisted = billPersistenceService.persist(
             draftBill,
@@ -143,6 +243,27 @@ class BillSplitService(
         val bill = billRepository.findByIdAndOwnerUserId(billId, ownerUserId)
             ?: throw BillNotFoundException()
         return participantResponses(snapshot(bill))
+    }
+
+    @Transactional
+    suspend fun renewGuestLink(ownerUserId: UUID, billId: UUID): BillResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        val bill = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId)
+            ?: throw BillNotFoundException()
+        ensureOwnerMutationAllowed(bill)
+        val now = billIntegrityRepository.currentTimestamp()
+        // Returning the existing active link makes retries safe without changing allocation versions.
+        if (bill.status == "expired" || bill.expiresAt <= now) {
+            billRepository.save(
+                bill.copy(
+                    shareToken = tokenService.newShareToken(),
+                    status = "active",
+                    expiresAt = now.plus(guestLinkTtl),
+                    updatedAt = now
+                )
+            )
+        }
+        return getOwnerBill(ownerUserId, billId)
     }
 
     @Transactional
@@ -593,7 +714,6 @@ class BillSplitService(
     )
 
     private companion object {
-        val DEFAULT_EXPIRY: Duration = Duration.ofDays(7)
         const val INITIAL_ALLOCATION_VERSION: Long = 1
         val JOIN_KEY_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
     }
@@ -646,7 +766,9 @@ private fun Bill.toOwnerResponse(
     expiresAt = expiresAt,
     paymentQrProfile = qrProfile?.toResponse(),
     items = items.map { it.toResponse(allocation) },
-    participants = participants
+    participants = participants,
+    sourceReceiptId = sourceReceiptId,
+    sourceTransactionId = sourceTransactionId
 )
 
 private fun Bill.toGuestResponse(

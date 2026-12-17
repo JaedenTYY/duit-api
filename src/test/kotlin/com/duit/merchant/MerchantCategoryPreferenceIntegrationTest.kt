@@ -5,6 +5,8 @@ import com.duit.transaction.Transaction
 import com.duit.transaction.TransactionService
 import com.duit.transaction.UpdateTransactionRequest
 import com.ninjasquad.springmockk.MockkBean
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -52,6 +54,9 @@ class MerchantCategoryPreferenceIntegrationTest {
     private lateinit var preferenceRepository: UserMerchantCategoryPreferenceRepository
 
     @Autowired
+    private lateinit var merchantRepository: MerchantRepository
+
+    @Autowired
     private lateinit var similarityRepository: MerchantSimilarityRepository
 
     @Autowired
@@ -84,7 +89,7 @@ class MerchantCategoryPreferenceIntegrationTest {
             .collectList()
             .awaitSingle()
 
-        assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13"), versions)
+        assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13", "14", "15"), versions)
         assertTrue(constraints.any { it.contains("pkey") })
         assertTrue(constraints.any { it.contains("user_id_fkey") })
         assertTrue(constraints.any { it.contains("merchant_id_fkey") })
@@ -258,6 +263,31 @@ class MerchantCategoryPreferenceIntegrationTest {
         assertEquals(categorisedFar, excluded?.id)
         assertEquals(transport, excluded?.categoryId)
         assertEquals(0.0, requireNotNull(excluded).similarity, 1e-12)
+    }
+
+    @Test
+    fun `new semantic merchant persists a 384 dimensional vector and is retrievable by pgvector`() = runBlocking {
+        val label = categoryId("Food & Dining")
+        val embedding = List(384) { if (it == 120) 1f else if (it == 0) -0.2f else 0f }
+        val example = insertSemanticMerchant(label, embedding)
+        val provider = mockk<EmbeddingService>()
+        val displayName = "Synthetic Kedai Awan"
+        coEvery { provider.getEmbedding(displayName) } returns embedding
+        val service = MerchantService(
+            merchantRepository,
+            MerchantCanonicalizer(),
+            GlobalMerchantCategorisationService(provider, similarityRepository),
+            provider,
+            similarityRepository,
+            mockk()
+        )
+
+        val created = service.findOrCreate(UUID.randomUUID(), displayName, SemanticCallMode.ENCLOSED_BY_EXPENSIVE_OPERATION)
+        val candidate = similarityRepository.findNearestCategorisedMerchant(embedding, example)
+        assertEquals(label, created.merchant.categoryId)
+        assertEquals(created.merchant.id, candidate?.id)
+        assertEquals(1.0, requireNotNull(candidate).similarity, 1e-6)
+        assertEquals(384L, count("SELECT vector_dims(embedding)::bigint FROM merchants WHERE id = :id", created.merchant.id!!))
     }
 
     private suspend fun insertUser(): UUID {

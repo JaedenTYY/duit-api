@@ -3,8 +3,11 @@ package com.duit.insight
 import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
 import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
@@ -19,7 +22,9 @@ import com.duit.ratelimit.RateLimitSubjectTypes
 @RequestMapping("/insights")
 class InsightController(
     private val weeklyInsightGeneratorService: WeeklyInsightGeneratorService,
-    private val rateLimitCoordinator: RateLimitCoordinator
+    private val schedules: WeeklyInsightScheduleRepository,
+    private val rateLimitCoordinator: RateLimitCoordinator,
+    @param:Value("\${insight.weekly-schedule-enabled:false}") private val schedulerAvailable: Boolean
 ) {
     @GetMapping
     fun list(
@@ -37,6 +42,21 @@ class InsightController(
     ): Mono<ApiResponse<Insight>> =
         weeklyInsightGeneratorService.latest(userId)
             .map { it.toApiResponse(exchange) }
+
+    @GetMapping("/schedule")
+    fun getSchedule(
+        @AuthenticationPrincipal userId: UUID,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<InsightScheduleStatus>> =
+        schedules.get(userId).map { InsightScheduleStatus(it.enabled, it.timeZone, schedulerAvailable).toApiResponse(exchange) }
+
+    @PutMapping("/schedule")
+    fun saveSchedule(
+        @AuthenticationPrincipal userId: UUID,
+        @RequestBody preference: InsightSchedulePreference,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<InsightScheduleStatus>> =
+        schedules.save(userId, preference).map { InsightScheduleStatus(it.enabled, it.timeZone, schedulerAvailable).toApiResponse(exchange) }
 
     @PostMapping("/generate")
     fun generate(

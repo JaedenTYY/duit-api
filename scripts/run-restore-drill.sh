@@ -370,7 +370,7 @@ jq --null-input \
       backup_duration_seconds: $backup_duration,
       restore_duration_seconds: $restore_duration,
       total_duration_seconds: $total_duration,
-      flyway_validation: "passed-v1-v13",
+      flyway_validation: "passed-v1-v15",
       extension_validation: "passed",
       table_assertions: 23,
       user_isolation_assertions: 4,

@@ -1,8 +1,12 @@
 package com.duit.bill
 
 import com.duit.common.validation.NoDuplicateUuids
+import com.duit.financial.StrictDecimalStringDeserializer
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import io.swagger.v3.oas.annotations.media.Schema
+import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.util.UUID
@@ -27,7 +31,9 @@ data class BillResponse(
     val expiresAt: Instant,
     val paymentQrProfile: PaymentQrProfileResponse?,
     val items: List<BillItemResponse>,
-    val participants: List<BillParticipantResponse> = emptyList()
+    val participants: List<BillParticipantResponse> = emptyList(),
+    val sourceReceiptId: UUID? = null,
+    val sourceTransactionId: UUID? = null
 )
 
 data class BillItemResponse(
@@ -184,4 +190,35 @@ data class GuestPaymentQrProfileResponse(
     val displayName: String,
     val qrImageUrl: String?,
     val qrPayload: String?
+)
+
+private const val BILL_DECIMAL = "^[0-9]{1,8}([.][0-9]{1,4})?$"
+
+data class ReviewedBillItem(
+    @field:NotBlank @field:Size(max = 255) val name: String,
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    val quantity: String,
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    val unitPrice: String
+)
+
+data class ReviewedBillRequest(
+    val extractionId: UUID,
+    @field:Size(max = 255) val merchantName: String?,
+    val currency: String,
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    val subtotal: String,
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    val tax: String,
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    val serviceCharge: String,
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    val total: String,
+    @field:Valid @field:Size(min = 1, max = 200) val items: List<ReviewedBillItem>
 )

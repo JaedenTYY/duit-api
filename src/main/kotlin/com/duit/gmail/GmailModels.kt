@@ -1,5 +1,7 @@
 package com.duit.gmail
 
+import com.duit.financial.StrictDecimalStringDeserializer
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -104,7 +106,9 @@ data class GmailDisconnectResponse(
 
 data class ConfirmEmailExtractionRequest(
     val categoryId: UUID? = null,
-    val rememberMerchantCategory: Boolean = false
+    val rememberMerchantCategory: Boolean = false,
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    val fxRate: String? = null
 )
 
 fun EmailExtraction.toResponse() = EmailExtractionResponse(

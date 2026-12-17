@@ -8,6 +8,7 @@ import com.duit.receipt.GeminiAiExtractionProvider
 import com.duit.receipt.QwenAiExtractionProvider
 import com.duit.statement.JsonAiStatementParsingProvider
 import com.duit.statement.StatementDraftRow
+import com.duit.provider.GeminiJsonTransport
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -33,7 +34,7 @@ class ProviderPayloadPrivacyTest {
     fun `receipt AI request builders contain document text but no application identifiers`() {
         val qwen = QwenAiExtractionProvider("provider-key", "https://example.test", "qwen", mapper)
         val claude = ClaudeAiExtractionProvider("provider-key", "https://example.test", "claude", mapper)
-        val gemini = GeminiAiExtractionProvider("provider-key", "https://example.test", "gemini", mapper)
+        val gemini = GeminiAiExtractionProvider(GeminiJsonTransport("provider-key", "https://example.test", "gemini", mapper), mapper)
 
         assertMinimized(mapper.writeValueAsString(qwen.buildChatCompletionRequest(documentText, 0.8)))
         assertMinimized(mapper.writeValueAsString(claude.buildMessagesRequest(documentText, 0.8)))

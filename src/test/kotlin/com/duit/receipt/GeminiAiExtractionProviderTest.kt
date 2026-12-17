@@ -1,5 +1,6 @@
 package com.duit.receipt
 
+import com.duit.provider.GeminiJsonTransport
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.runBlocking
@@ -14,9 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class GeminiAiExtractionProviderTest {
     private val objectMapper = jacksonObjectMapper()
     private val provider = GeminiAiExtractionProvider(
-        apiKey = "test-key",
-        baseUrl = "https://gemini.example",
-        model = "gemini-test",
+        transport = GeminiJsonTransport("test-key", "https://gemini.example", "gemini-test", objectMapper),
         objectMapper = objectMapper
     )
 
@@ -171,9 +170,7 @@ class GeminiAiExtractionProviderTest {
 
         try {
             val retryingProvider = GeminiAiExtractionProvider(
-                apiKey = "test-key",
-                baseUrl = "http://127.0.0.1:${server.address.port}",
-                model = "gemini-test",
+                transport = GeminiJsonTransport("test-key", "http://127.0.0.1:${server.address.port}", "gemini-test", objectMapper),
                 objectMapper = objectMapper
             )
 
@@ -199,9 +196,7 @@ class GeminiAiExtractionProviderTest {
     @Test
     fun `rejects OCR text that exceeds configured limit before Gemini request`() {
         val limitedProvider = GeminiAiExtractionProvider(
-            apiKey = "test-key",
-            baseUrl = "https://gemini.example",
-            model = "gemini-test",
+            transport = GeminiJsonTransport("test-key", "https://gemini.example", "gemini-test", objectMapper),
             objectMapper = objectMapper,
             maxOcrChars = 8
         )
@@ -214,14 +209,7 @@ class GeminiAiExtractionProviderTest {
     }
 
     private fun geminiResponse(text: String): String = objectMapper.writeValueAsString(
-        GeminiGenerateContentResponse(
-            candidates = listOf(
-                GeminiCandidate(
-                    content = GeminiResponseContent(
-                        parts = listOf(GeminiResponsePart(text = text))
-                    )
-                )
-            )
-        )
+        mapOf("candidates" to listOf(mapOf("finishReason" to "STOP",
+            "content" to mapOf("parts" to listOf(mapOf("text" to text))))))
     )
 }

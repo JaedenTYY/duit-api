@@ -90,7 +90,7 @@ class GmailController(
             else -> connectionService.completeGoogleConnection(code, state)
         }
         return completion
-            .then(redirect(response, "$frontendUrl?connected=true"))
+            .then(Mono.defer { redirect(response, "$frontendUrl?connected=true") })
             .onErrorResume { redirect(response, "$frontendUrl?connected=false") }
     }
 

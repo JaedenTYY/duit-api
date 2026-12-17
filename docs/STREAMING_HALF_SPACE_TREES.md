@@ -160,7 +160,7 @@ from the ensemble.
 - samples seen, reference/latest counters, and rotation count;
 - one sparse reference map and one sparse latest map per tree;
 - bounded auxiliary statistics used by projection and explanations;
-- bounded dismissal feedback retained for future evaluation.
+- bounded dismissal feedback used for later contextual alert decisions.
 
 Node IDs use binary-heap paths (`root=1`, `left=2n`, `right=2n+1`). Only visited
 nodes with positive mass are present. A completed rotation assigns latest maps
@@ -280,11 +280,13 @@ projection semantics. Threshold and bootstrap-limit changes do not rebuild.
 
 ## Feedback
 
-Dismissing an alert records its feedback signature, preserving the current API
-and future evaluation data. It does not alter the raw mass-depth score,
-normalized HST score, threshold result, or original persisted alert score.
-Product-level suppression can be designed later as a separate policy if real
-feedback data justifies it.
+A dismissal records its feedback signature. Two earlier dismissals of a
+matching known merchant/category signature can suppress a future contextual
+alert that scores below 1.0. Large amounts, velocity, drift, missing context and
+maximum-score observations remain eligible for alerts. The HST score,
+threshold and tree updates retain their original values. This policy applies
+to future alerts and does not modify stored resolutions.
+
 
 ## Deliberate deviations from the paper
 
@@ -357,3 +359,28 @@ explicitly.
 - A frontend label currently renders the normalized value as “Risk”; the API
   value is specifically an anomaly score and should not be interpreted as fraud
   likelihood.
+
+## Chronological synthetic temporal replay
+
+Run `./gradlew evaluateHst --args='build/reports/hst/temporal-v1.txt temporal-v1'`
+with Java 21. The replay uses 12 independent users, a fixed seed of 54243,
+210 generated days per user, different user spending scales, workday and
+weekend routines, payday effects and occasional expensive normal purchases.
+It processes the app's real feature extraction, state update and scorer.
+Thresholds remain the deployed 0.95, historical study 0.65 and Z-score 3.0.
+No threshold was fitted on this replay. Real database, external behaviour and
+provider overhead are outside this measurement.
+
+| Method | Precision | Recall | F1 | False positives over 3,578 normal expenses | FPR |
+| --- | --- | --- | --- | --- | --- |
+| HST deployed 0.95 | 0.1180 | 0.3008 | 0.1695 | 299 | 8.36% |
+| HST prior-study 0.65 | 0.0482 | 0.9098 | 0.0915 | 2,390 | 66.80% |
+| Online amount Z 3.0 | 0.6667 | 0.0902 | 0.1589 | 6 | 0.17% |
+
+The run scored 3,711 events, including 1,200 cold events and 12 injections
+during the cold phase. There are 133 total positive labels, including the
+cold injections, and 3,578 normals. The first run averaged 33.335 µs per event
+for feature extraction, HST and the state update on the local host. Read the
+per-user and per-scenario denominators before interpreting subgroup metrics.
+The original 100% recall and under-5% FPR targets remain unmet by HST on this
+replay. Do not change the deployment threshold from these synthetic results.

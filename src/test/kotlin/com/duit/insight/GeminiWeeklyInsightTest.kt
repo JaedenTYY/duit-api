@@ -1,5 +1,6 @@
 package com.duit.insight
 
+import com.duit.provider.GeminiJsonTransport
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Assertions.*
@@ -17,14 +18,14 @@ class GeminiWeeklyInsightTest {
             "positiveNote":"You tracked your spending.","riskLevel":"LOW"}
         """.trimIndent()
         server.createContext("/") { exchange ->
-            val body = mapper.writeValueAsBytes(mapOf("candidates" to listOf(mapOf("content" to mapOf("parts" to listOf(mapOf("text" to narrative)))))))
+            val body = mapper.writeValueAsBytes(mapOf("candidates" to listOf(mapOf("finishReason" to "STOP", "content" to mapOf("parts" to listOf(mapOf("text" to narrative)))))))
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
         }
         server.start()
         try {
-            val provider = GeminiWeeklyInsightAiProvider("test", "http://127.0.0.1:${server.address.port}", "test")
+            val provider = GeminiWeeklyInsightAiProvider(GeminiJsonTransport("test", "http://127.0.0.1:${server.address.port}", "test", mapper))
             val ai = WeeklyInsightAiService(listOf(provider), " GEMINI ")
             ai.validateSelection()
             val service = InsightNarrativeService(ai, io.mockk.mockk(), mapper)

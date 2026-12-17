@@ -1,5 +1,7 @@
 package com.duit.statement
 
+import com.duit.financial.StrictDecimalStringDeserializer
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -93,7 +95,9 @@ data class ConfirmStatementRequest(
 data class ConfirmStatementRow(
     val rowId: UUID,
     val categoryId: UUID? = null,
-    val rememberMerchantCategory: Boolean = false
+    val rememberMerchantCategory: Boolean = false,
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    val fxRate: String? = null
 )
 
 data class StatementImportResponse(

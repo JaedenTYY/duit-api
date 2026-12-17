@@ -4,7 +4,10 @@ import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
 import jakarta.validation.Valid
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.reactor.awaitSingleOrNull
+import kotlinx.coroutines.reactor.mono
 import org.springframework.http.HttpStatus
+import org.springframework.http.codec.ServerSentEvent
 import org.springframework.http.codec.multipart.FilePart
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.web.bind.annotation.DeleteMapping
@@ -36,6 +39,8 @@ import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import org.springframework.http.MediaType
 import org.springframework.validation.annotation.Validated
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
 
 @RestController
 @RequestMapping("/bills")
@@ -43,6 +48,7 @@ import org.springframework.validation.annotation.Validated
 class BillController(
     private val billSplitService: BillSplitService,
     private val receiptUploadReader: ReceiptUploadReader,
+    private val liveUpdates: BillLiveUpdates,
     private val rateLimitCoordinator: RateLimitCoordinator
 ) {
 
@@ -78,6 +84,24 @@ class BillController(
         }.toApiResponse(exchange)
     }
 
+    @PostMapping("/from-transaction/{transactionId}")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun createFromTransaction(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable transactionId: UUID,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<BillResponse>> =
+        mono { billSplitService.createFromRecordedTransaction(userId, transactionId).toApiResponse(exchange) }
+
+    @PostMapping("/from-reviewed-receipt")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun createFromReviewedReceipt(
+        @AuthenticationPrincipal userId: UUID,
+        @Valid @RequestBody request: ReviewedBillRequest,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<BillResponse>> =
+        mono { billSplitService.createFromReviewedReceipt(userId, request).toApiResponse(exchange) }
+
     @GetMapping("/{id}")
     suspend fun getBill(
         @AuthenticationPrincipal userId: UUID,
@@ -94,14 +118,38 @@ class BillController(
     ): ApiResponse<List<BillParticipantResponse>> =
         billSplitService.getParticipants(userId, id).toApiResponse(exchange)
 
+    @GetMapping("/{id}/events", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
+    @Operation(summary = "Subscribe to owner-only bill snapshot invalidation events")
+    fun billEvents(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        exchange: ServerWebExchange
+    ): Flux<ServerSentEvent<String>> {
+        exchange.response.headers.cacheControl = "no-store"
+        return liveUpdates.ownerEvents(userId, id)
+    }
+
+    @PostMapping("/{id}/renew-guest-link")
+    @Operation(summary = "Replace an expired guest link or return the existing active link")
+    fun renewGuestLink(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<BillResponse>> =
+        mono { billSplitService.renewGuestLink(userId, id).toApiResponse(exchange) }
+            .flatMap { response -> liveUpdates.afterOwnerMutation(id).thenReturn(response) }
+
     @PostMapping("/{id}/mark-paid")
     suspend fun markPaid(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
         @Valid @RequestBody request: MarkPaidRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<BillParticipantResponse> =
-        billSplitService.markPaid(userId, id, request).toApiResponse(exchange)
+    ): ApiResponse<BillParticipantResponse> {
+        val participant = billSplitService.markPaid(userId, id, request)
+        liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
+        return participant.toApiResponse(exchange)
+    }
 
     @PatchMapping("/{id}/payment-qr-profile")
     suspend fun setPaymentQrProfile(
@@ -109,15 +157,21 @@ class BillController(
         @PathVariable id: UUID,
         @Valid @RequestBody request: BillPaymentQrProfileRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<BillResponse> =
-        billSplitService.setPaymentQrProfile(userId, id, request).toApiResponse(exchange)
+    ): ApiResponse<BillResponse> {
+        val bill = billSplitService.setPaymentQrProfile(userId, id, request)
+        liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
+        return bill.toApiResponse(exchange)
+    }
 }
 
 @RestController
 @RequestMapping("/guest/bills")
 @Validated
 @SecurityRequirements
-class GuestBillController(private val billSplitService: BillSplitService) {
+class GuestBillController(
+    private val billSplitService: BillSplitService,
+    private val liveUpdates: BillLiveUpdates
+) {
 
     @GetMapping("/{shareToken}")
     suspend fun getGuestBill(
@@ -141,16 +195,22 @@ class GuestBillController(private val billSplitService: BillSplitService) {
         idempotencyKey: String,
         @Valid @RequestBody request: JoinBillRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<JoinBillResponse> =
-        billSplitService.joinGuestBill(shareToken, request, idempotencyKey).toApiResponse(exchange)
+    ): ApiResponse<JoinBillResponse> {
+        val joined = billSplitService.joinGuestBill(shareToken, request, idempotencyKey)
+        liveUpdates.afterGuestMutation(shareToken).awaitSingleOrNull()
+        return joined.toApiResponse(exchange)
+    }
 
     @PostMapping("/{shareToken}/items")
     suspend fun selectItems(
         @PathVariable shareToken: String,
         @Valid @RequestBody request: SelectBillItemsRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<GuestBillSummaryResponse> =
-        billSplitService.selectGuestItems(shareToken, request).toApiResponse(exchange)
+    ): ApiResponse<GuestBillSummaryResponse> {
+        val summary = billSplitService.selectGuestItems(shareToken, request)
+        liveUpdates.afterGuestMutation(shareToken).awaitSingleOrNull()
+        return summary.toApiResponse(exchange)
+    }
 
     @GetMapping("/{shareToken}/summary")
     suspend fun summary(
