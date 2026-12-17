@@ -67,6 +67,9 @@ class GoogleVisionSdkTextDetector(
         val request = AnnotateImageRequest.newBuilder()
             .addFeatures(Feature.newBuilder().setType(Feature.Type.TEXT_DETECTION))
             .setImage(Image.newBuilder().setContent(ByteString.copyFrom(imageBytes)))
+            // TEXT_DETECTION omits confidence scores unless they are requested.
+            .setImageContext(ImageContext.newBuilder().setTextDetectionParams(
+                TextDetectionParams.newBuilder().setEnableTextDetectionConfidenceScore(true)))
             .build()
         val annotator = client()
         val deadline = minOf(deadlineNanos ?: Long.MAX_VALUE,
@@ -147,15 +150,20 @@ class GoogleVisionSdkTextDetector(
 
         internal fun extractConfidence(response: AnnotateImageResponse): Double? {
             if (!response.hasFullTextAnnotation()) return null
-            val values = response.fullTextAnnotation.pagesList.flatMap { page ->
+            val pages = response.fullTextAnnotation.pagesList
+            val blockValues = pages.flatMap { page ->
                 page.blocksList.map { it.confidence }.ifEmpty { listOf(page.confidence) }
             }
-            if (values.any { !it.isFinite() || it !in 0f..1f }) {
+            val wordValues = pages.flatMap { it.blocksList }.flatMap { it.paragraphsList }
+                .flatMap { it.wordsList }.map { it.confidence }
+            if ((blockValues + wordValues).any { !it.isFinite() || it !in 0f..1f }) {
                 throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
             // Proto3 does not expose presence for this scalar. Zero may mean unspecified.
-            if (values.isEmpty() || values.any { it == 0f }) return null
-            return values.average()
+            // Vision does not document which levels it scores, so fall back from blocks to words.
+            return listOf(blockValues, wordValues)
+                .firstOrNull { values -> values.isNotEmpty() && values.none { it == 0f } }
+                ?.average()
         }
     }
 }

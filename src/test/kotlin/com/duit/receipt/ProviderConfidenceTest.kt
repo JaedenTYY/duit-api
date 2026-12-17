@@ -2,7 +2,13 @@ package com.duit.receipt
 
 import com.duit.provider.ProviderFailure
 import com.google.cloud.vision.v1.AnnotateImageResponse
+import com.google.cloud.vision.v1.BatchAnnotateImagesRequest
+import com.google.cloud.vision.v1.Block
 import com.google.cloud.vision.v1.ImageAnnotatorSettings
+import com.google.cloud.vision.v1.Page
+import com.google.cloud.vision.v1.Paragraph
+import com.google.cloud.vision.v1.TextAnnotation
+import com.google.cloud.vision.v1.Word
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -25,6 +31,17 @@ class ProviderConfidenceTest {
         assertNull(GoogleVisionSdkTextDetector.extractConfidence(AnnotateImageResponse.getDefaultInstance()))
     }
     @Test
+    fun `confidence uses block scores then word scores and stays unknown without either`() {
+        fun response(block: Float, vararg words: Float) = AnnotateImageResponse.newBuilder().setFullTextAnnotation(
+            TextAnnotation.newBuilder().addPages(Page.newBuilder().addBlocks(Block.newBuilder().setConfidence(block)
+                .addParagraphs(Paragraph.newBuilder().addAllWords(words.map { Word.newBuilder().setConfidence(it).build() }))))
+        ).build()
+        assertEquals(0.75, GoogleVisionSdkTextDetector.extractConfidence(response(0.75f, 0.25f)))
+        assertEquals(0.5, GoogleVisionSdkTextDetector.extractConfidence(response(0f, 0.25f, 0.75f)))
+        assertNull(GoogleVisionSdkTextDetector.extractConfidence(response(0f, 0f, 0.75f)))
+        assertThrows(ProviderFailure::class.java) { GoogleVisionSdkTextDetector.extractConfidence(response(0.75f, 1.5f)) }
+    }
+    @Test
     fun `SDK has explicit bounded RPC and total deadline with no implicit retries`() {
         val settings = ImageAnnotatorSettings.newBuilder()
         GoogleVisionSdkTextDetector.configureDeadline(settings, 25)
@@ -44,7 +61,8 @@ class ProviderConfidenceTest {
         val future = mockk<com.google.api.core.ApiFuture<com.google.cloud.vision.v1.BatchAnnotateImagesResponse>>()
         every { client.batchAnnotateImagesCallable() } returns callable
         val context = slot<com.google.api.gax.rpc.ApiCallContext>()
-        every { callable.futureCall(any(), capture(context)) } returns future
+        val request = slot<BatchAnnotateImagesRequest>()
+        every { callable.futureCall(capture(request), capture(context)) } returns future
         every { future.get(any(), java.util.concurrent.TimeUnit.NANOSECONDS) } throws java.util.concurrent.TimeoutException()
         every { future.isDone } returns false
         every { future.cancel(true) } returns true
@@ -56,6 +74,7 @@ class ProviderConfidenceTest {
         }
         assertEquals(com.duit.provider.ProviderFailureReason.TIMEOUT, failure.reason)
         verify(exactly = 1) { future.cancel(true) }
+        assertTrue(request.captured.getRequests(0).imageContext.textDetectionParams.enableTextDetectionConfidenceScore)
         assertTrue(requireNotNull(context.captured.timeoutDuration) <= Duration.ofSeconds(25))
         assertThrows(java.util.concurrent.TimeoutException::class.java) {
             detector.detectText(byteArrayOf(1), System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(1))
