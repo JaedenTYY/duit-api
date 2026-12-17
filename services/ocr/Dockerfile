@@ -21,9 +21,13 @@ RUN apt-get update && apt-get install --yes --no-install-recommends \
     libc-bin \
     libc6 \
     libgomp1 \
+    login \
+    passwd \
     tesseract-ocr \
     tesseract-ocr-eng \
     tesseract-ocr-msa \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' login)" ge '1:4.13+dfsg1-4ubuntu3.4' \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' passwd)" ge '1:4.13+dfsg1-4ubuntu3.4' \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10002 ocr \
     && useradd --system --uid 10002 --gid ocr --home-dir /app --shell /usr/sbin/nologin ocr
