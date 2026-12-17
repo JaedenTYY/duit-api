@@ -36,6 +36,40 @@ class GmailProviderReliabilityTest {
         } finally { server.stop(0) }
     }
     @Test
+    fun `Google replies with fields Duit does not use still connect and read mail`() {
+        val mail = java.util.Base64.getUrlEncoder().encodeToString("Total paid: RM 20.50".toByteArray())
+        val replies = mapOf(
+            "/token" to """{"access_token":"access","expires_in":3599,"refresh_token":"refresh",
+                "scope":"$GMAIL_READONLY_SCOPE","token_type":"Bearer","refresh_token_expires_in":604799}""",
+            "/gmail/v1/users/me/profile" to """{"emailAddress":"mailbox@example.test","messagesTotal":1,"threadsTotal":1,"historyId":"9"}""",
+            "/gmail/v1/users/me/messages" to """{"messages":[{"id":"m1","threadId":"t1"}],"resultSizeEstimate":1}""",
+            "/gmail/v1/users/me/messages/m1" to """{"id":"m1","threadId":"t1","labelIds":["INBOX"],"snippet":"s","historyId":"9",
+                "internalDate":"1796118120000","sizeEstimate":900,"payload":{"partId":"","mimeType":"multipart/alternative","filename":"",
+                "headers":[{"name":"From","value":"shop@example.test"},{"name":"Subject","value":"Receipt"}],"body":{"size":0},
+                "parts":[{"partId":"0","mimeType":"text/plain","filename":"","headers":[],"body":{"size":20,"data":"$mail"}}]}}"""
+        )
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            val body = replies.getValue(exchange.requestURI.path).toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}"
+            val client = GoogleGmailOAuthClient("client", "secret", "https://callback.test", url, url)
+            assertEquals("refresh", client.exchangeCode("code").block()!!.refreshToken)
+            assertEquals("mailbox@example.test", client.providerEmail("access").block())
+
+            val encryption = mockk<GmailTokenEncryptionService> { every { decrypt("encrypted") } returns "refresh" }
+            val connection = mockk<GmailConnection> { every { encryptedRefreshToken } returns "encrypted" }
+            val message = GoogleGmailMessageProvider(client, encryption, url).messages(connection).single().block()!!
+            assertEquals("Receipt", message.subject)
+            assertEquals("Total paid: RM 20.50", message.body)
+        } finally { server.stop(0) }
+    }
+    @Test
     fun `whole sync absolute deadline cancels provider and does not insert`() {
         val repository = mockk<GmailRepository>()
         val messages = mockk<GmailMessageProviderService>()

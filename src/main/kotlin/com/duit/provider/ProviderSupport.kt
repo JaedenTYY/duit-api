@@ -6,6 +6,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.reactor.ReactorContext
 import kotlin.coroutines.coroutineContext
 import reactor.util.context.Context
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import org.springframework.http.client.reactive.ReactorClientHttpConnector
 import org.springframework.http.codec.json.Jackson2JsonDecoder
@@ -94,7 +95,9 @@ suspend fun <T : Any> providerBudget(seconds: Long, operation: suspend () -> T):
 object ProviderHttp {
     private val retryable = setOf(408, 429, 502, 503, 504)
     private val maximumWait = Duration.ofSeconds(2)
+    // Providers add response fields at any time, so unknown ones must not fail a call.
     private val mapper = jacksonObjectMapper().findAndRegisterModules()
+        .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
 
     // Invalid or excessive Retry-After means fail now, never retry earlier than requested.
     internal fun retryDelay(value: String?, now: Instant = Instant.now()): Duration? {
