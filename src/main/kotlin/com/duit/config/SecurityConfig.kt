@@ -178,6 +178,7 @@ class SecurityConfig(
                 "X-Request-ID",
                 "Idempotency-Key",
                 "X-Participant-Token",
+                "X-Member-Token",
                 RefreshCookieManager.CSRF_HEADER_NAME,
                 AuthController.REFRESH_REQUEST_ID_HEADER
             )

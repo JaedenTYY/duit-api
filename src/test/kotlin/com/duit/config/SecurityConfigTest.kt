@@ -54,6 +54,7 @@ class SecurityConfigTest {
         assertThat(cors.allowedHeaders).contains("X-Request-ID")
         assertThat(cors.allowedHeaders).contains("Idempotency-Key")
         assertThat(cors.allowedHeaders).contains("X-Participant-Token")
+        assertThat(cors.allowedHeaders).contains("X-Member-Token")
         assertThat(cors.allowedHeaders).doesNotContain("*")
         assertThat(cors.allowedHeaders).doesNotContain("X-Unapproved-Contract-Header")
         assertThat(cors.exposedHeaders).contains("X-Request-ID")

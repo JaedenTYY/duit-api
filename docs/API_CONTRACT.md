@@ -139,6 +139,8 @@ Clients must refetch and ask the user to review stale state; they must not auto-
 
 `X-Participant-Token` is an opaque guest bearer capability token. It is required for guest summary lookup, must be treated as sensitive, and must not be logged or used as a metric label.
 
+`X-Member-Token` is the group equivalent: an optional opaque capability token on `GET /guest/split-groups/{shareToken}` that identifies the guest's group membership. The same handling rules apply.
+
 Current server-generated participant tokens fit well under the public transport bound. The API documents the token as opaque and bounded, not as a public encoding algorithm.
 
 ## Multipart uploads
