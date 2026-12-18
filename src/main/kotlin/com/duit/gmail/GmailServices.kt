@@ -189,6 +189,13 @@ class GmailSyncService(
                                 .onErrorResume(GmailValidationException::class.java) {
                                     Mono.just(SyncOutcome.IGNORED)
                                 }
+                                // One email the AI cannot read as a receipt is skipped; outages still fail the sync.
+                                .onErrorResume({
+                                    it is com.duit.provider.ProviderFailure &&
+                                        it.reason == com.duit.provider.ProviderFailureReason.INVALID_RESPONSE
+                                }) {
+                                    Mono.just(SyncOutcome.IGNORED)
+                                }
                         }
                     }
             }

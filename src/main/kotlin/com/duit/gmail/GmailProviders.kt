@@ -159,10 +159,10 @@ abstract class JsonAiEmailReceiptParsingProvider(
         val payload = try {
             objectMapper.readerFor(AiEmailReceiptPayload::class.java)
                 .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                .readValue<AiEmailReceiptPayload>(rawJson)
+                .readValue<AiEmailReceiptPayload?>(rawJson)
         } catch (error: Exception) {
             throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
-        }
+        } ?: throw GmailValidationException("AI found no eReceipt") // the model answers `null` for non-receipts
         val merchant = payload.merchantName?.trim().orEmpty()
         if (merchant.isEmpty() || merchant.length > 255) {
             throw GmailValidationException("AI eReceipt merchant is invalid")

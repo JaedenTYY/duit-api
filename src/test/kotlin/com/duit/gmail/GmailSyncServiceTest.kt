@@ -123,6 +123,45 @@ class GmailSyncServiceTest {
         }
     }
 
+    @Test
+    fun `unreadable email is ignored but the rest of the sync continues`() {
+        val userId = UUID.randomUUID()
+        val connection = connection(userId)
+        val bad = GmailMessage("gmail-bad", "news@example.com", "Newsletter", Instant.now(), "not a receipt")
+        val ok = GmailMessage("gmail-ok", "receipt@example.com", "Receipt", Instant.now(), "receipt")
+        val parsed = ParsedEmailReceipt("Kedai", BigDecimal("5.0000"), "MYR", Instant.now())
+        every { repository.findConnection(userId) } returns Mono.just(connection)
+        every { providerService.messages(connection) } returns Flux.just(bad, ok)
+        every { repository.messageExists(userId, any()) } returns Mono.just(false)
+        every { parsingService.parse(bad) } returns
+            Mono.error(com.duit.provider.ProviderFailure(com.duit.provider.ProviderFailureReason.INVALID_RESPONSE))
+        every { parsingService.parse(ok) } returns Mono.just(parsed)
+        coEvery { categoryResolutionService.resolveByMerchantName(userId, "Kedai", any()) } returns CategorisationResult(
+            merchantId = UUID.randomUUID(), merchantName = "Kedai", categoryId = null,
+            source = CategorisationSource.NONE, personalised = false
+        )
+        every { persistenceService.persistIfConnected(userId, ok, parsed, null, null) } returns Mono.just(true)
+
+        StepVerifier.create(service.sync(userId))
+            .expectNext(GmailSyncResponse(2, 1, 0, 1))
+            .verifyComplete()
+    }
+
+    @Test
+    fun `provider outage still fails the sync`() {
+        val userId = UUID.randomUUID()
+        val connection = connection(userId)
+        val message = GmailMessage("gmail-down", "receipt@example.com", "Receipt", Instant.now(), "receipt")
+        every { repository.findConnection(userId) } returns Mono.just(connection)
+        every { providerService.messages(connection) } returns Flux.just(message)
+        every { repository.messageExists(userId, any()) } returns Mono.just(false)
+        every { parsingService.parse(message) } returns Mono.error(com.duit.provider.ProviderFailure())
+
+        StepVerifier.create(service.sync(userId))
+            .expectError(com.duit.provider.ProviderFailure::class.java)
+            .verify()
+    }
+
     private fun connection(userId: UUID) = GmailConnection(
         UUID.randomUUID(),
         userId,
