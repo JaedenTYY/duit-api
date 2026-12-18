@@ -160,8 +160,9 @@ class RateLimitWebFilter(
                 recordPermit = false
             )
         }
-        if (path.startsWith("/guest/bills/")) {
-            val shareToken = path.removePrefix("/guest/bills/").substringBefore('/')
+        val guestPrefix = GUEST_PREFIXES.firstOrNull { path.startsWith(it) }
+        if (guestPrefix != null) {
+            val shareToken = path.removePrefix(guestPrefix).substringBefore('/')
             val policies = if (method == HttpMethod.GET) {
                 RateLimitPolicyNames.GUEST_READ_IP to RateLimitPolicyNames.GUEST_READ_TOKEN_IP
             } else {
@@ -292,7 +293,7 @@ class RateLimitWebFilter(
     private fun normalizedPath(path: String): String {
         val segments = path.split('/').mapIndexed { index, segment ->
             when {
-                index == 3 && path.startsWith("/guest/bills/") -> "{shareToken}"
+                index == 3 && GUEST_PREFIXES.any { path.startsWith(it) } -> "{shareToken}"
                 UUID_PATTERN.matches(segment) -> "{id}"
                 else -> segment
             }
@@ -311,6 +312,7 @@ class RateLimitWebFilter(
     }
 
     companion object {
+        private val GUEST_PREFIXES = listOf("/guest/bills/", "/guest/split-groups/")
         private val UUID_PATTERN =
             Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
     }

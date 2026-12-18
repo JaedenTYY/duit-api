@@ -272,6 +272,8 @@ class BillSplitService(
         val bill = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId)
             ?: throw BillNotFoundException()
         ensureOwnerMutationAllowed(bill)
+        // shortcut: group repayments go through settle-up; recording them per payment arrives with A3.
+        if (bill.groupId != null) throw BillValidationException("Group bills are settled on the group")
         val participant = billParticipantRepository.findByIdAndBillId(request.participantId, billId)
             ?: throw ParticipantNotFoundException()
         if (participant.isPaid == request.isPaid) {
@@ -369,6 +371,8 @@ class BillSplitService(
         val bill = billRepository.lockByShareToken(shareToken)
             ?: throw GuestBillNotFoundException()
         ensureGuestMutationAllowed(bill)
+        // Group members join once through the group link; a stray guest here would break settle-up.
+        if (bill.groupId != null) throw BillValidationException("Join this bill through its group link")
         val billId = requireNotNull(bill.id)
         val displayName = request.displayName.trim()
         if (displayName.isBlank()) throw BillValidationException("Participant display name must not be blank")
@@ -473,6 +477,38 @@ class BillSplitService(
         val refreshedBill = billRepository.findById(billId) ?: throw GuestBillNotFoundException()
         val refreshedParticipant = billParticipantRepository.findById(participantId) ?: throw ParticipantNotFoundException()
         return guestSummary(refreshedBill, refreshedParticipant)
+    }
+
+    /**
+     * Adds a group member to a bill whose row the caller already holds locked.
+     * Returns the saved bill so a caller adding several members keeps the latest allocation version.
+     */
+    internal suspend fun addGroupMemberParticipant(bill: Bill, member: SplitGroupMember): Bill {
+        val billId = requireNotNull(bill.id)
+        val memberId = requireNotNull(member.id)
+        if (billParticipantRepository.findByBillIdAndGroupMemberId(billId, memberId) != null) return bill
+        val now = billIntegrityRepository.currentTimestamp()
+        val currentSnapshot = snapshot(bill)
+        prepareLegacyAllocationIfRequired(bill, currentSnapshot)
+        val participant = billParticipantRepository.save(
+            BillParticipant(
+                billId = billId,
+                displayName = member.displayName,
+                participantToken = tokenService.newParticipantToken(),
+                groupMemberId = memberId,
+                joinedAt = now,
+                updatedAt = now
+            )
+        )
+        val candidateParticipants = currentSnapshot.participants + participant
+        val candidate = calculateCandidate(currentSnapshot.copy(participants = candidateParticipants), currentSnapshot.claims)
+        persistAllocationRows(
+            participants = candidateParticipants,
+            candidateClaims = currentSnapshot.claims,
+            allocation = candidate,
+            now = now
+        )
+        return billRepository.save(bill.copy(allocationVersion = nextAllocationVersion(bill), updatedAt = now))
     }
 
     suspend fun getGuestSummary(shareToken: String, participantToken: String): GuestBillSummaryResponse {
@@ -674,7 +710,7 @@ class BillSplitService(
         )
     }
 
-    private fun hashJoinKey(rawKey: String): String {
+    internal fun hashJoinKey(rawKey: String): String {
         if (!JOIN_KEY_PATTERN.matches(rawKey)) throw InvalidIdempotencyKeyException()
         return sha256(rawKey)
     }
@@ -682,7 +718,7 @@ class BillSplitService(
     private fun hashJoinRequest(displayName: String): String =
         sha256("bill.join.v1|${displayName.toByteArray(Charsets.UTF_8).size}:$displayName")
 
-    private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
+    internal fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
         .digest(value.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 

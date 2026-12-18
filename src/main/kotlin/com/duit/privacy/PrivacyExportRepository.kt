@@ -154,6 +154,23 @@ data class ExportBillItemClaim(
     val selectedAt: Instant
 )
 
+data class ExportSplitGroup(
+    val id: UUID,
+    val name: String,
+    val status: String,
+    val currency: String,
+    val createdAt: Instant,
+    val updatedAt: Instant
+)
+
+data class ExportSplitGroupMember(
+    val id: UUID,
+    val groupId: UUID,
+    val displayName: String,
+    val owner: Boolean,
+    val joinedAt: Instant
+)
+
 data class ExportInsight(
     val periodStart: LocalDate,
     val periodEnd: LocalDate,
@@ -426,6 +443,33 @@ class PrivacyExportRepository(
         ExportBillItemClaim(
             uuid(row, "id"), uuid(row, "bill_id"), uuid(row, "participant_id"),
             uuid(row, "bill_item_id"), decimal(row, "allocated_amount"), instant(row, "selected_at")
+        )
+    }.all()
+
+    fun splitGroups(userId: UUID): Flux<ExportSplitGroup> = databaseClient.sql(
+        """
+        SELECT id, name, status, currency, created_at, updated_at FROM split_groups
+        WHERE owner_user_id = :userId ORDER BY created_at ASC, id ASC
+        """.trimIndent()
+    ).bind("userId", userId).fetchSized().map { row, _ ->
+        ExportSplitGroup(
+            uuid(row, "id"), text(row, "name"), text(row, "status"), text(row, "currency"),
+            instant(row, "created_at"), instant(row, "updated_at")
+        )
+    }.all()
+
+    fun splitGroupMembers(userId: UUID): Flux<ExportSplitGroupMember> = databaseClient.sql(
+        """
+        SELECT m.id, m.group_id, m.display_name,
+               COALESCE(m.linked_user_id = g.owner_user_id, FALSE) AS is_owner, m.joined_at
+        FROM split_group_members m JOIN split_groups g ON g.id = m.group_id
+        WHERE g.owner_user_id = :userId
+        ORDER BY g.created_at ASC, g.id ASC, m.joined_at ASC, m.id ASC
+        """.trimIndent()
+    ).bind("userId", userId).fetchSized().map { row, _ ->
+        ExportSplitGroupMember(
+            uuid(row, "id"), uuid(row, "group_id"), text(row, "display_name"),
+            bool(row, "is_owner"), instant(row, "joined_at")
         )
     }.all()
 

@@ -1,0 +1,142 @@
+package com.duit.bill
+
+import kotlinx.coroutines.reactor.awaitSingle
+import kotlinx.coroutines.runBlocking
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.test.context.ActiveProfiles
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.testcontainers.containers.PostgreSQLContainer
+import org.testcontainers.junit.jupiter.Container
+import org.testcontainers.junit.jupiter.Testcontainers
+import org.testcontainers.utility.DockerImageName
+import java.util.UUID
+
+@Tag("database-integration")
+@Testcontainers
+@ActiveProfiles("test")
+@SpringBootTest(properties = ["spring.flyway.enabled=true"])
+class SplitGroupDatabaseIntegrationTest {
+    @Autowired private lateinit var databaseClient: DatabaseClient
+    @Autowired private lateinit var groups: SplitGroupService
+    @Autowired private lateinit var bills: BillSplitService
+
+    @BeforeEach
+    fun seed() = runBlocking {
+        databaseClient.sql("TRUNCATE users CASCADE").fetch().rowsUpdated().awaitSingle()
+        databaseClient.sql(SEED_SQL).fetch().rowsUpdated().awaitSingle()
+        Unit
+    }
+
+    @Test
+    fun `two bills with different payers settle into one transfer`() = runBlocking {
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Day out"))
+        val owner = created.members.single()
+        assertThat(owner.isOwner).isTrue()
+        assertThat(owner.displayName).isEqualTo("Owner")
+
+        // Bill 1 is added before Alex joins, bill 2 after, so both participant paths run.
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
+        val joined = groups.joinGuest(created.shareToken, JoinBillRequest("Alex"), "join-alex-1")
+        val alex = joined.group.members.single { it.isViewer }
+        assertThat(groups.joinGuest(created.shareToken, JoinBillRequest("Alex"), "join-alex-1").memberToken)
+            .isEqualTo(joined.memberToken)
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_2, paidByMemberId = alex.id))
+
+        val ownerView = groups.get(OWNER, created.id)
+        val alexView = groups.getGuest(created.shareToken, joined.memberToken)
+        claim(ownerView, BILL_1, ITEM_A)
+        claim(alexView, BILL_1, ITEM_B)
+        claim(ownerView, BILL_2, ITEM_C)
+
+        val settled = groups.get(OWNER, created.id)
+        assertThat(settled.balances.associate { it.memberId to it.net })
+            .containsEntry(owner.id, "10.0000")
+            .containsEntry(alex.id, "-10.0000")
+        assertThat(settled.transfers).containsExactly(SplitGroupTransferResponse(alex.id, owner.id, "10.0000"))
+        assertThat(settled.unclaimedTotal).isEqualTo("0.0000")
+        Unit
+    }
+
+    @Test
+    fun `group rules protect the ledger`() = runBlocking {
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Rules", ownerDisplayName = "Jae"))
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
+        val shareToken = groups.get(OWNER, created.id).bills.single().shareToken
+
+        assertThrows<BillValidationException> {
+            groups.setPayer(OWNER, created.id, BILL_1, SetGroupBillPayerRequest(UUID.randomUUID()))
+        }
+        assertThrows<BillValidationException> { bills.joinGuestBill(shareToken, JoinBillRequest("Stray"), "stray-1") }
+
+        groups.setOpen(OWNER, created.id, open = false)
+        assertThrows<BillClosedException> { groups.joinGuest(created.shareToken, JoinBillRequest("Late"), "late-1") }
+        assertThrows<BillClosedException> { groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_2)) }
+        assertThat(groups.get(OWNER, created.id).bills.single().status).isEqualTo("closed")
+
+        assertThat(groups.setOpen(OWNER, created.id, open = true).bills.single().status).isEqualTo("active")
+        Unit
+    }
+
+    private suspend fun claim(view: SplitGroupResponse, billId: UUID, itemId: UUID) {
+        val bill = view.bills.single { it.billId == billId }
+        val version = bills.getGuestBill(bill.shareToken).allocationVersion
+        bills.selectGuestItems(
+            bill.shareToken,
+            SelectBillItemsRequest(requireNotNull(bill.viewerParticipantToken), listOf(itemId), version)
+        )
+    }
+
+    companion object {
+        private val OWNER = UUID.fromString("10000000-0000-0000-0000-000000000001")
+        private val BILL_1 = UUID.fromString("40000000-0000-0000-0000-000000000001")
+        private val BILL_2 = UUID.fromString("40000000-0000-0000-0000-000000000002")
+        private val ITEM_A = UUID.fromString("50000000-0000-0000-0000-00000000000a")
+        private val ITEM_B = UUID.fromString("50000000-0000-0000-0000-00000000000b")
+        private val ITEM_C = UUID.fromString("50000000-0000-0000-0000-00000000000c")
+
+        private const val SEED_SQL = """
+            INSERT INTO users(id,email,password_hash,full_name)
+            VALUES ('10000000-0000-0000-0000-000000000001','groups@test.invalid','hash','Group Owner');
+            INSERT INTO bills(id,owner_user_id,merchant_name,share_token,subtotal,total_amount,expires_at,allocation_version)
+            VALUES
+              ('40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','Lunch','share-bill-1',100.0000,100.0000,NOW() + INTERVAL '1 day',1),
+              ('40000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','Grab','share-bill-2',30.0000,30.0000,NOW() + INTERVAL '1 day',1);
+            INSERT INTO bill_items(id,bill_id,name,quantity,unit_price,line_total) VALUES
+              ('50000000-0000-0000-0000-00000000000a','40000000-0000-0000-0000-000000000001','Nasi lemak',1,60.0000,60.0000),
+              ('50000000-0000-0000-0000-00000000000b','40000000-0000-0000-0000-000000000001','Mee goreng',1,40.0000,40.0000),
+              ('50000000-0000-0000-0000-00000000000c','40000000-0000-0000-0000-000000000002','Ride',1,30.0000,30.0000);
+        """
+
+        @Container
+        @JvmStatic
+        val postgres = PostgreSQLContainer<Nothing>(
+            DockerImageName.parse("timescale/timescaledb-ha:pg16.13-ts2.26.4")
+                .asCompatibleSubstituteFor("postgres")
+        ).apply {
+            withDatabaseName("duit_split_group_test")
+            withUsername("duit")
+            withPassword(UUID.randomUUID().toString())
+        }
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun databaseProperties(registry: DynamicPropertyRegistry) {
+            registry.add("spring.r2dbc.url") {
+                "r2dbc:postgresql://${postgres.host}:${postgres.getMappedPort(5432)}/${postgres.databaseName}"
+            }
+            registry.add("spring.r2dbc.username", postgres::getUsername)
+            registry.add("spring.r2dbc.password", postgres::getPassword)
+            registry.add("spring.flyway.url", postgres::getJdbcUrl)
+            registry.add("spring.flyway.user", postgres::getUsername)
+            registry.add("spring.flyway.password", postgres::getPassword)
+        }
+    }
+}

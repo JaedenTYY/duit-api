@@ -493,6 +493,8 @@ class AccountDeletionDatabaseIntegrationTest {
             "bill-items.json",
             "bill-participants.json",
             "bill-item-claims.json",
+            "split-groups.json",
+            "split-group-members.json",
             "insights.json",
             "anomaly-data.json",
             "merchant-preferences.json",
@@ -521,6 +523,12 @@ class AccountDeletionDatabaseIntegrationTest {
             PersonalDataTable("bill_items", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-items.json"),
             PersonalDataTable("bill_participants", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-participants.json"),
             PersonalDataTable("bill_item_claims", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-item-claims.json"),
+            PersonalDataTable("split_groups", PersonalDataLifecycle.DIRECT_USER_OWNED, "owner_user_id", "split-groups.json"),
+            PersonalDataTable(
+                "split_group_members",
+                PersonalDataLifecycle.INDIRECT_CASCADE_OWNED,
+                exportEntry = "split-group-members.json"
+            ),
             PersonalDataTable(
                 "user_merchant_category_preferences",
                 PersonalDataLifecycle.DIRECT_USER_OWNED,

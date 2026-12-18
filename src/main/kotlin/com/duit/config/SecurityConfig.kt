@@ -72,6 +72,7 @@ class SecurityConfig(
                     .pathMatchers("/auth/**").permitAll()
                     .pathMatchers("/gmail/callback").permitAll()
                     .pathMatchers("/guest/bills/**").permitAll()
+                    .pathMatchers("/guest/split-groups/**").permitAll()
                     .pathMatchers(
                         "/swagger-ui.html",
                         "/swagger-ui/**",
