@@ -77,7 +77,8 @@ class SplitGroupService(
         val payer = request.paidByMemberId ?: ownerMemberId(groupMembers, ownerUserId)
         requireMember(groupMembers, payer)
 
-        var current = billRepository.save(bill.copy(groupId = groupId, paidByMemberId = payer))
+        // The owner's QR would tell guests to pay the owner; in a group, settle-up decides who pays whom.
+        var current = billRepository.save(bill.copy(groupId = groupId, paidByMemberId = payer, paymentQrProfileId = null))
         for (member in groupMembers) current = billSplitService.addGroupMemberParticipant(current, member)
         return view(group, viewerUserId = ownerUserId)
     }

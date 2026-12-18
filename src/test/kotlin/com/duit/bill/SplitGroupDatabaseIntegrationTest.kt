@@ -70,6 +70,7 @@ class SplitGroupDatabaseIntegrationTest {
         val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Rules", ownerDisplayName = "Jae"))
         groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
         val shareToken = groups.get(OWNER, created.id).bills.single().shareToken
+        assertThat(bills.getGuestBill(shareToken).paymentQrProfile).isNull()
 
         assertThrows<BillValidationException> {
             groups.setPayer(OWNER, created.id, BILL_1, SetGroupBillPayerRequest(UUID.randomUUID()))
@@ -105,10 +106,12 @@ class SplitGroupDatabaseIntegrationTest {
         private const val SEED_SQL = """
             INSERT INTO users(id,email,password_hash,full_name)
             VALUES ('10000000-0000-0000-0000-000000000001','groups@test.invalid','hash','Group Owner');
-            INSERT INTO bills(id,owner_user_id,merchant_name,share_token,subtotal,total_amount,expires_at,allocation_version)
+            INSERT INTO payment_qr_profiles(id,user_id,provider,display_name)
+            VALUES ('60000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','duitnow','Owner QR');
+            INSERT INTO bills(id,owner_user_id,merchant_name,share_token,subtotal,total_amount,expires_at,allocation_version,payment_qr_profile_id)
             VALUES
-              ('40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','Lunch','share-bill-1',100.0000,100.0000,NOW() + INTERVAL '1 day',1),
-              ('40000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','Grab','share-bill-2',30.0000,30.0000,NOW() + INTERVAL '1 day',1);
+              ('40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','Lunch','share-bill-1',100.0000,100.0000,NOW() + INTERVAL '1 day',1,'60000000-0000-0000-0000-000000000001'),
+              ('40000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','Grab','share-bill-2',30.0000,30.0000,NOW() + INTERVAL '1 day',1,NULL);
             INSERT INTO bill_items(id,bill_id,name,quantity,unit_price,line_total) VALUES
               ('50000000-0000-0000-0000-00000000000a','40000000-0000-0000-0000-000000000001','Nasi lemak',1,60.0000,60.0000),
               ('50000000-0000-0000-0000-00000000000b','40000000-0000-0000-0000-000000000001','Mee goreng',1,40.0000,40.0000),
