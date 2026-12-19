@@ -86,12 +86,34 @@ class SplitGroupDatabaseIntegrationTest {
         Unit
     }
 
-    private suspend fun claim(view: SplitGroupResponse, billId: UUID, itemId: UUID) {
+    @Test
+    fun `members can claim part of a line and never more than it has`() = runBlocking {
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Mamak"))
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_3))
+        val joined = groups.joinGuest(created.shareToken, JoinBillRequest("Alex"), "join-alex-3")
+
+        claim(groups.get(OWNER, created.id), BILL_3, ITEM_TEH, quantity = "2")
+        val alexView = groups.getGuest(created.shareToken, joined.memberToken)
+        assertThrows<BillItemOverClaimedException> { claim(alexView, BILL_3, ITEM_TEH, quantity = "2") }
+        val alex = claim(alexView, BILL_3, ITEM_TEH, quantity = "1")
+
+        assertThat(alex.totalOwed).isEqualTo("3.0000")
+        assertThat(alex.selectedItems.single().quantity).isEqualTo("1.0000")
+        val item = bills.getGuestBill(groups.get(OWNER, created.id).bills.single().shareToken).items.single()
+        assertThat(item.claimedQuantity).isEqualTo("3.0000")
+        Unit
+    }
+
+    private suspend fun claim(view: SplitGroupResponse, billId: UUID, itemId: UUID, quantity: String? = null): GuestBillSummaryResponse {
         val bill = view.bills.single { it.billId == billId }
         val version = bills.getGuestBill(bill.shareToken).allocationVersion
-        bills.selectGuestItems(
+        return bills.selectGuestItems(
             bill.shareToken,
-            SelectBillItemsRequest(requireNotNull(bill.viewerParticipantToken), listOf(itemId), version)
+            SelectBillItemsRequest(
+                requireNotNull(bill.viewerParticipantToken), listOf(itemId),
+                quantities = quantity?.let { mapOf(itemId to it) }.orEmpty(),
+                expectedAllocationVersion = version
+            )
         )
     }
 
@@ -102,6 +124,8 @@ class SplitGroupDatabaseIntegrationTest {
         private val ITEM_A = UUID.fromString("50000000-0000-0000-0000-00000000000a")
         private val ITEM_B = UUID.fromString("50000000-0000-0000-0000-00000000000b")
         private val ITEM_C = UUID.fromString("50000000-0000-0000-0000-00000000000c")
+        private val BILL_3 = UUID.fromString("40000000-0000-0000-0000-000000000003")
+        private val ITEM_TEH = UUID.fromString("50000000-0000-0000-0000-00000000000d")
 
         private const val SEED_SQL = """
             INSERT INTO users(id,email,password_hash,full_name)
@@ -111,11 +135,13 @@ class SplitGroupDatabaseIntegrationTest {
             INSERT INTO bills(id,owner_user_id,merchant_name,share_token,subtotal,total_amount,expires_at,allocation_version,payment_qr_profile_id)
             VALUES
               ('40000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','Lunch','share-bill-1',100.0000,100.0000,NOW() + INTERVAL '1 day',1,'60000000-0000-0000-0000-000000000001'),
-              ('40000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','Grab','share-bill-2',30.0000,30.0000,NOW() + INTERVAL '1 day',1,NULL);
+              ('40000000-0000-0000-0000-000000000002','10000000-0000-0000-0000-000000000001','Grab','share-bill-2',30.0000,30.0000,NOW() + INTERVAL '1 day',1,NULL),
+              ('40000000-0000-0000-0000-000000000003','10000000-0000-0000-0000-000000000001','Mamak','share-bill-3',9.0000,9.0000,NOW() + INTERVAL '1 day',1,NULL);
             INSERT INTO bill_items(id,bill_id,name,quantity,unit_price,line_total) VALUES
               ('50000000-0000-0000-0000-00000000000a','40000000-0000-0000-0000-000000000001','Nasi lemak',1,60.0000,60.0000),
               ('50000000-0000-0000-0000-00000000000b','40000000-0000-0000-0000-000000000001','Mee goreng',1,40.0000,40.0000),
-              ('50000000-0000-0000-0000-00000000000c','40000000-0000-0000-0000-000000000002','Ride',1,30.0000,30.0000);
+              ('50000000-0000-0000-0000-00000000000c','40000000-0000-0000-0000-000000000002','Ride',1,30.0000,30.0000),
+              ('50000000-0000-0000-0000-00000000000d','40000000-0000-0000-0000-000000000003','Teh tarik',3,3.0000,9.0000);
         """
 
         @Container

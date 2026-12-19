@@ -22,7 +22,8 @@ data class BillAllocationInput(
 
 data class BillAllocationItem(
     val id: UUID,
-    val lineTotal: BigDecimal
+    val lineTotal: BigDecimal,
+    val quantity: BigDecimal = BigDecimal.ONE
 )
 
 data class BillAllocationParticipant(
@@ -32,7 +33,9 @@ data class BillAllocationParticipant(
 
 data class BillAllocationClaim(
     val participantId: UUID,
-    val itemId: UUID
+    val itemId: UUID,
+    // null: share the line equally with the other sharers. A number: take that many units of the line.
+    val quantity: BigDecimal? = null
 )
 
 data class BillAllocationResult(
@@ -44,7 +47,9 @@ data class BillAllocationResult(
     val unallocatedSubtotal: BigDecimal,
     val unallocatedTax: BigDecimal,
     val unallocatedServiceCharge: BigDecimal,
-    val unallocatedTotal: BigDecimal
+    val unallocatedTotal: BigDecimal,
+    // Units taken by quantity claims, per item ("2 of 3 claimed").
+    val itemClaimedQuantities: Map<UUID, BigDecimal> = emptyMap()
 )
 
 data class BillAllocationClaimKey(
@@ -95,24 +100,48 @@ class BillAllocationCalculator {
 
         val rawItemUnitsByParticipant = participantIds.associateWith { 0L }.toMutableMap()
         var unallocatedItemUnits = 0L
+        val unallocatedByItem = mutableMapOf<UUID, Long>()
         val claimAllocations = mutableMapOf<BillAllocationClaimKey, Long>()
         val claimantCounts = itemUnits.keys.associateWith { claimsByItem[it].orEmpty().size }
+        val itemQuantities = input.items.associate { it.id to it.quantity }
+        val claimedQuantities = mutableMapOf<UUID, BigDecimal>()
 
         itemUnits.toSortedMap(compareBy(UUID::toString)).forEach { (itemId, units) ->
             val itemClaims = claimsByItem[itemId].orEmpty()
                 .sortedWith(compareBy<BillAllocationClaim> { participantOrder[it.participantId] ?: Int.MAX_VALUE }
                     .thenBy { it.participantId.toString() })
-            if (itemClaims.isEmpty()) {
-                unallocatedItemUnits += units
-            } else {
-                val quotient = units / itemClaims.size
-                val remainder = (units % itemClaims.size).toInt()
-                itemClaims.forEachIndexed { index, claim ->
-                    val allocated = quotient + if (index < remainder) 1L else 0L
-                    claimAllocations[BillAllocationClaimKey(claim.participantId, claim.itemId)] = allocated
-                    rawItemUnitsByParticipant[claim.participantId] =
-                        rawItemUnitsByParticipant.getValue(claim.participantId) + allocated
+            fun give(claim: BillAllocationClaim, allocated: Long) {
+                claimAllocations[BillAllocationClaimKey(claim.participantId, claim.itemId)] = allocated
+                rawItemUnitsByParticipant[claim.participantId] =
+                    rawItemUnitsByParticipant.getValue(claim.participantId) + allocated
+            }
+            val (counted, sharing) = itemClaims.partition { it.quantity != null }
+            var shareableUnits = units
+            if (counted.isNotEmpty()) {
+                val lineQuantity = itemQuantities.getValue(itemId)
+                val claimed = counted.fold(BigDecimal.ZERO) { sum, claim ->
+                    val quantity = requireNotNull(claim.quantity)
+                    if (quantity.signum() <= 0) throw BillValidationException("A claimed quantity must be more than zero")
+                    sum + quantity
                 }
+                if (claimed > lineQuantity) {
+                    throw BillItemOverClaimedException()
+                }
+                claimedQuantities[itemId] = claimed.setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
+                // Each counted claim takes quantity/lineQuantity of the line; the rest is left for sharers.
+                val weights = counted.associate { it.participantId to it.quantity!!.toQuantityUnits() } +
+                    (UNALLOCATED_BUCKET to (lineQuantity - claimed).toQuantityUnits())
+                val split = allocateByLargestRemainder(units, lineQuantity.toQuantityUnits(), weights, participantOrder)
+                counted.forEach { give(it, split.unitsFor(it.participantId)) }
+                shareableUnits = split.unitsFor(UNALLOCATED_BUCKET)
+            }
+            if (sharing.isEmpty()) {
+                unallocatedItemUnits += shareableUnits
+                unallocatedByItem[itemId] = shareableUnits
+            } else {
+                val quotient = shareableUnits / sharing.size
+                val remainder = (shareableUnits % sharing.size).toInt()
+                sharing.forEachIndexed { index, claim -> give(claim, quotient + if (index < remainder) 1L else 0L) }
             }
         }
 
@@ -167,8 +196,9 @@ class BillAllocationCalculator {
             unallocatedSubtotal = subtotalAllocation.unitsFor(UNALLOCATED_BUCKET).toAmount(scale),
             unallocatedTax = taxAllocation.unitsFor(UNALLOCATED_BUCKET).toAmount(scale),
             unallocatedServiceCharge = serviceAllocation.unitsFor(UNALLOCATED_BUCKET).toAmount(scale),
-            unallocatedTotal = totalAllocation.unitsFor(UNALLOCATED_BUCKET).toAmount(scale)
-        ).also { it.assertConservation(input, scale) }
+            unallocatedTotal = totalAllocation.unitsFor(UNALLOCATED_BUCKET).toAmount(scale),
+            itemClaimedQuantities = claimedQuantities
+        ).also { it.assertConservation(input, scale, unallocatedByItem.mapValues { (_, units) -> units.toAmount(scale) }) }
     }
 
     private fun allocateByLargestRemainder(
@@ -222,14 +252,16 @@ class BillAllocationCalculator {
     private fun Long.toSignedAmount(scale: Int): BigDecimal =
         BigDecimal.valueOf(this).movePointLeft(scale).setScale(FinancialDecimalPolicy.AMOUNT_SCALE, RoundingMode.UNNECESSARY)
 
-    private fun BillAllocationResult.assertConservation(input: BillAllocationInput, scale: Int) {
+    private fun BigDecimal.toQuantityUnits(): Long =
+        setScale(FinancialDecimalPolicy.AMOUNT_SCALE, RoundingMode.UNNECESSARY).unscaledValue().longValueExact()
+
+    private fun BillAllocationResult.assertConservation(input: BillAllocationInput, scale: Int, unallocatedByItem: Map<UUID, BigDecimal>) {
         val claimByItem = claimAllocations.entries.groupBy { it.key.itemId }
         input.items.forEach { item ->
             val claimed = claimByItem[item.id].orEmpty().fold(BigDecimal.ZERO.setScale(FinancialDecimalPolicy.AMOUNT_SCALE)) {
                 sum, entry -> sum + entry.value
             }.setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
-            val unallocated = if (itemClaimantCounts[item.id] == 0) item.lineTotal.setScale(scale, FinancialDecimalPolicy.ROUNDING_MODE)
-                .setScale(FinancialDecimalPolicy.AMOUNT_SCALE) else BigDecimal.ZERO.setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
+            val unallocated = unallocatedByItem[item.id] ?: BigDecimal.ZERO.setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
             val expected = item.lineTotal.setScale(scale, FinancialDecimalPolicy.ROUNDING_MODE)
                 .setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
             if (claimed + unallocated != expected) {

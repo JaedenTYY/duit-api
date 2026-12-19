@@ -436,17 +436,30 @@ class BillSplitService(
         if (!currentSnapshot.itemsById.keys.containsAll(requestedItemIds)) {
             throw BillValidationException("Selected items must belong to this bill")
         }
+        if (!requestedItemIds.containsAll(request.quantities.keys)) {
+            throw BillValidationException("A quantity can only be given for a selected item")
+        }
+        val requestedQuantities = request.quantities.mapValues { (itemId, raw) ->
+            try {
+                FinancialDecimalPolicy.validateQuantity(raw.trim().toBigDecimal(), "quantities[$itemId]")
+            } catch (_: NumberFormatException) {
+                throw BillValidationException("Quantity must be a number")
+            } catch (error: FinancialValidationException) {
+                throw BillValidationException("Quantity is invalid: ${error.reason}")
+            }
+        }
+        val requestedSelection = requestedItemIds.map { it to requestedQuantities[it] }.toSet()
         val currentSelected = currentSnapshot.claims
             .filter { it.participantId == participantId }
-            .map { it.billItemId }
+            .map { it.billItemId to it.quantity?.setScale(FinancialDecimalPolicy.AMOUNT_SCALE) }
             .toSet()
         if (bill.allocationVersion != request.expectedAllocationVersion) {
-            if (currentSelected == requestedItemIds) {
+            if (currentSelected == requestedSelection) {
                 return guestSummary(bill, participant)
             }
             throw StaleBillException()
         }
-        if (participant.isPaid && currentSelected != requestedItemIds) {
+        if (participant.isPaid && currentSelected != requestedSelection) {
             throw BillPaidAllocationConflictException()
         }
         val legacyPreparation = prepareLegacyAllocationIfRequired(bill, currentSnapshot)
@@ -457,12 +470,13 @@ class BillSplitService(
                 BillItemClaim(
                     participantId = participantId,
                     billItemId = itemId,
-                    billId = billId
+                    billId = billId,
+                    quantity = requestedQuantities[itemId]
                 )
             }
         val candidate = calculateCandidate(currentSnapshot, candidateClaims)
         validatePaidFreeze(currentSnapshot, candidate, candidateClaims)
-        if (currentSelected == requestedItemIds && !legacyPreparation.required) {
+        if (currentSelected == requestedSelection && !legacyPreparation.required) {
             return guestSummary(bill, participant)
         }
 
@@ -619,9 +633,9 @@ class BillSplitService(
                 taxAmount = snapshot.bill.taxAmount,
                 serviceCharge = snapshot.bill.serviceCharge,
                 totalAmount = snapshot.bill.totalAmount,
-                items = snapshot.items.map { BillAllocationItem(requireNotNull(it.id), it.lineTotal) },
+                items = snapshot.items.map { BillAllocationItem(requireNotNull(it.id), it.lineTotal, it.quantity) },
                 participants = snapshot.participants.map { BillAllocationParticipant(requireNotNull(it.id), it.joinedAt) },
-                claims = candidateClaims.map { BillAllocationClaim(it.participantId, it.billItemId) }
+                claims = candidateClaims.map { BillAllocationClaim(it.participantId, it.billItemId, it.quantity) }
             )
         )
 
@@ -837,7 +851,8 @@ private fun BillItem.toResponse(allocation: BillAllocationResult) = BillItemResp
     quantity = quantity.toPlainString(),
     unitPrice = unitPrice.toPlainString(),
     lineTotal = lineTotal.toPlainString(),
-    claimantCount = allocation.itemClaimantCounts[requireNotNull(id)] ?: 0
+    claimantCount = allocation.itemClaimantCounts[requireNotNull(id)] ?: 0,
+    claimedQuantity = (allocation.itemClaimedQuantities[requireNotNull(id)] ?: zeroAmount()).toPlainString()
 )
 
 private fun BillParticipant.toResponse(snapshot: BillSnapshot): BillParticipantResponse {
@@ -883,7 +898,8 @@ private fun BillParticipant.toResponse(snapshot: BillSnapshot): BillParticipantR
             BillParticipantItemResponse(
                 itemId = requireNotNull(item.id),
                 itemName = item.name,
-                allocatedAmount = claimAmount(claim).toPlainString()
+                allocatedAmount = claimAmount(claim).toPlainString(),
+                quantity = claim.quantity?.toPlainString()
             )
         }
     )

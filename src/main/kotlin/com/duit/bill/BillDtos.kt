@@ -42,7 +42,9 @@ data class BillItemResponse(
     val quantity: String,
     val unitPrice: String,
     val lineTotal: String,
-    val claimantCount: Int = 0
+    val claimantCount: Int = 0,
+    @field:Schema(description = "Units of this line taken by claims that name a quantity. Shared claims are not counted here.")
+    val claimedQuantity: String = "0.0000"
 )
 
 data class BillParticipantResponse(
@@ -67,7 +69,9 @@ data class BillParticipantResponse(
 data class BillParticipantItemResponse(
     val itemId: UUID,
     val itemName: String,
-    val allocatedAmount: String
+    val allocatedAmount: String,
+    @field:Schema(description = "How many units this person claimed, or null when they share the line equally.")
+    val quantity: String? = null
 )
 
 data class GuestBillResponse(
@@ -110,6 +114,8 @@ data class SelectBillItemsRequest(
     @field:NoDuplicateUuids
     @field:Schema(description = "Complete replacement set of selected item IDs. Empty array is valid and means the participant claims no items.")
     val itemIds: List<UUID> = emptyList(),
+    @field:Schema(description = "Optional units per selected item, as decimal strings. An item left out is shared equally with the other sharers.")
+    val quantities: Map<UUID, String> = emptyMap(),
     val expectedAllocationVersion: Long
 )
 

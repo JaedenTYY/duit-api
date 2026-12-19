@@ -89,7 +89,7 @@ class MerchantCategoryPreferenceIntegrationTest {
             .collectList()
             .awaitSingle()
 
-        assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13", "14", "15", "16", "17"), versions)
+        assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13", "14", "15", "16", "17", "18"), versions)
         assertTrue(constraints.any { it.contains("pkey") })
         assertTrue(constraints.any { it.contains("user_id_fkey") })
         assertTrue(constraints.any { it.contains("merchant_id_fkey") })

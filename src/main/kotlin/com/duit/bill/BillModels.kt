@@ -70,7 +70,9 @@ data class BillItemClaim(
     @Column("bill_item_id") val billItemId: UUID,
     @Column("bill_id") val billId: UUID,
     @Column("allocated_amount") val allocatedAmount: BigDecimal = BigDecimal("0.0000"),
-    @Column("selected_at") val selectedAt: Instant = Instant.now()
+    @Column("selected_at") val selectedAt: Instant = Instant.now(),
+    // null: shares the line equally with other sharers; a number: takes that many units of it.
+    @Column("quantity") val quantity: BigDecimal? = null
 )
 
 @Table("payment_qr_profiles")
