@@ -110,7 +110,9 @@ class GmailController(
     ): Mono<ApiResponse<GmailSyncResponse>> =
         rateLimitCoordinator.protect(
             RateLimitPolicyNames.GMAIL_SYNC,
-            RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString())
+            RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString()),
+            // Google or the receipt reader failing should not cost the user their next check.
+            refundWhen = { it is com.duit.provider.ProviderFailure }
         ) {
             syncService.sync(userId)
         }.map { it.toApiResponse(exchange) }

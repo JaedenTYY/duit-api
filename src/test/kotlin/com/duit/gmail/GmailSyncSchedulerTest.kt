@@ -36,8 +36,8 @@ class GmailSyncSchedulerTest {
         every { values.setIfAbsent("duit:gmail:schedule:$leased", "1", interval) } returns Mono.just(false)
         every { service.sync(candidate) } returns Mono.just(GmailSyncResponse(1, 1, 0, 0))
         every {
-            rateLimits.protect<GmailSyncResponse>(RateLimitPolicyNames.GMAIL_SYNC, subject, any())
-        } answers { thirdArg<() -> Mono<GmailSyncResponse>>()() }
+            rateLimits.protect<GmailSyncResponse>(RateLimitPolicyNames.GMAIL_SYNC, subject, any(), any())
+        } answers { arg<() -> Mono<GmailSyncResponse>>(3)() }
 
         val scheduler = GmailSyncScheduler(repository, service, rateLimits, provider, redis, interval)
         StepVerifier.create(scheduler.syncDueAccounts()).verifyComplete()

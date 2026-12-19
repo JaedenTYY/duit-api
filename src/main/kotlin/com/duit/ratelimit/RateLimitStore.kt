@@ -29,6 +29,9 @@ interface RateLimitStore {
     ): Mono<ConcurrencyDecision>
 
     fun releaseLease(key: String, ownerToken: String): Mono<Boolean>
+
+    /** Puts back one token taken by [consumeToken], never above capacity. */
+    fun refundToken(key: String, policy: RateLimitPolicyProperties): Mono<Void> = Mono.empty()
 }
 
 data class StoreRateDecision(
@@ -71,6 +74,12 @@ class RedisRateLimitStore(
                 .single()
                 .map(::parseRateDecision)
         }
+
+    override fun refundToken(key: String, policy: RateLimitPolicyProperties): Mono<Void> =
+        timed("token_refund") {
+            redisTemplate.execute(REFUND_SCRIPT, listOf("$KEY_PREFIX$key:bucket"), listOf(policy.capacity.toString()))
+                .then(Mono.just(true))
+        }.then()
 
     override fun dailyQuota(
         key: String,
@@ -210,6 +219,17 @@ class RedisRateLimitStore(
             return table.concat({allowed, math.floor(tokens), retry, reset}, ',')
             """.trimIndent(),
             String::class.java
+        )
+
+        private val REFUND_SCRIPT = DefaultRedisScript(
+            """
+            local tokens = tonumber(redis.call('HGET', KEYS[1], 'tokens'))
+            if tokens ~= nil then
+                redis.call('HSET', KEYS[1], 'tokens', math.min(tonumber(ARGV[1]), tokens + 1))
+            end
+            return 1
+            """.trimIndent(),
+            Long::class.java
         )
 
         private val QUOTA_SCRIPT = DefaultRedisScript(
