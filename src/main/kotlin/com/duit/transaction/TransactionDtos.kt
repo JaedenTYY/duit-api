@@ -110,7 +110,10 @@ data class TransactionPageResponse(
 )
 
 data class MonthlySummaryResponse(
+    // Your own spending: friends' shares of bills you paid are left out.
     val totalSpend: String,
+    // Everything you paid, friends' shares included.
+    val paidOut: String = totalSpend,
     val currency: String = "MYR",
     val transactionCount: Int,
     val byCategory: List<CategorySummary>
