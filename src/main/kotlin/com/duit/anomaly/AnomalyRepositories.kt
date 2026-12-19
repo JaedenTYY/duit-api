@@ -83,6 +83,13 @@ class AnomalyAlertRepository(
     private val databaseClient: DatabaseClient,
     private val objectMapper: ObjectMapper
 ) {
+    fun isTransfer(categoryId: UUID?): Mono<Boolean> =
+        if (categoryId == null) Mono.just(false)
+        else databaseClient.sql("SELECT EXISTS (SELECT 1 FROM categories WHERE id = :categoryId AND name = 'Transfer' AND is_system) AS transfer")
+            .bind("categoryId", categoryId)
+            .map { row, _ -> row.get("transfer", java.lang.Boolean::class.java) == true }
+            .one()
+
     fun transactionContext(merchantId: UUID?, categoryId: UUID?): Mono<TransactionContext> {
         var spec = databaseClient.sql(
             """

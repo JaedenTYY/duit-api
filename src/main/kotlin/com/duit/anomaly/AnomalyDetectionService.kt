@@ -172,9 +172,12 @@ internal fun applyDismissalFeedback(
 
 @Service
 class AnomalyTransactionPostWriteProcessor(
-    private val anomalyDetectionService: AnomalyDetectionService
+    private val anomalyDetectionService: AnomalyDetectionService,
+    private val alertRepository: AnomalyAlertRepository
 ) : TransactionPostWriteProcessor {
     override suspend fun process(transaction: Transaction) {
+        // Money moved between your own accounts is not spending: it is neither scored nor learned from.
+        if (alertRepository.isTransfer(transaction.categoryId).awaitSingle()) return
         anomalyDetectionService.processTransaction(transaction)
     }
 }

@@ -25,7 +25,7 @@ class AnomalyController(
         @AuthenticationPrincipal userId: UUID,
         exchange: ServerWebExchange
     ): ApiResponse<List<AnomalyAlertResponse>> =
-        evidence.withEvidence(userId, anomalyDetectionService.list(userId)).toApiResponse(exchange)
+        evidence.current(userId, anomalyDetectionService.list(userId)).toApiResponse(exchange)
 
     @GetMapping("/latest")
     suspend fun latest(

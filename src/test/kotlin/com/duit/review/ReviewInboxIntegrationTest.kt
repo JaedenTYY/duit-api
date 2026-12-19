@@ -4,8 +4,11 @@ import com.duit.anomaly.AnomalyAlertResponse
 import com.duit.anomaly.AnomalyEvidenceService
 import com.duit.anomaly.AnomalyFeatureVector
 import com.duit.anomaly.AnomalyStatus
+import com.duit.anomaly.AnomalyTransactionPostWriteProcessor
+import com.duit.transaction.Transaction
 import com.duit.transaction.TransactionSummaryRepository
 import kotlinx.coroutines.reactor.awaitSingle
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
@@ -34,6 +37,7 @@ class ReviewInboxIntegrationTest {
     @Autowired private lateinit var review: ReviewService
     @Autowired private lateinit var summaries: TransactionSummaryRepository
     @Autowired private lateinit var evidence: AnomalyEvidenceService
+    @Autowired private lateinit var anomalyProcessor: AnomalyTransactionPostWriteProcessor
 
     @BeforeEach
     fun seed() = runBlocking {
@@ -66,13 +70,7 @@ class ReviewInboxIntegrationTest {
 
     @Test
     fun `alerts carry the usual range and biggest recent purchase in plain numbers`() = runBlocking {
-        val alert = AnomalyAlertResponse(
-            id = UUID.randomUUID(), transactionId = BIG_DINNER, title = "", amount = "250.00", currency = "MYR",
-            merchantName = "", categoryName = "Food & Dining", reason = "", explanation = "",
-            anomalyScore = BigDecimal.ONE, threshold = BigDecimal.ONE, features = AnomalyFeatureVector(),
-            status = AnomalyStatus.pending, createdAt = NOW
-        )
-        val found = requireNotNull(evidence.withEvidence(USER, listOf(alert)).single().evidence)
+        val found = requireNotNull(evidence.withEvidence(USER, listOf(alert(BIG_DINNER))).single().evidence)
         assertThat(found.usualLow).isEqualTo("17.50")
         assertThat(found.usualHigh).isEqualTo("32.50")
         assertThat(found.basedOn).isEqualTo(4)
@@ -80,6 +78,50 @@ class ReviewInboxIntegrationTest {
         assertThat(found.forFriends).isNull()
         Unit
     }
+
+    @Test
+    fun `transfers are not scored, and an alert steps back once friends share the bill or it becomes a transfer`() = runBlocking {
+        anomalyProcessor.process(saved(IBG, "500", "2026-12-11T10:00:00Z", sql("SELECT id FROM categories WHERE name = 'Transfer' AND is_system")))
+        anomalyProcessor.process(saved(DUITNOW, "100", "2026-12-11T09:00:00Z", null))
+        assertThat(sql("SELECT COUNT(*)::text FROM anomaly_transaction_scores WHERE transaction_id = '$IBG'")).isEqualTo("0")
+        assertThat(sql("SELECT COUNT(*)::text FROM anomaly_transaction_scores WHERE transaction_id = '$DUITNOW'")).isEqualTo("1")
+
+        val alerts = listOf(alert(BIG_DINNER), alert(DUITNOW))
+        assertThat(evidence.current(USER, alerts).map { it.transactionId }).containsExactly(BIG_DINNER, DUITNOW)
+
+        // Friends take 235 of the 250 dinner, leaving 15, inside the usual 17.50 to 32.50; the DuitNow line becomes a transfer.
+        databaseClient.sql(
+            """
+            INSERT INTO bills(id,owner_user_id,share_token,currency,subtotal,total_amount,expires_at,source_transaction_id,source_transaction_occurred_at)
+            VALUES ('52000000-0000-0000-0000-000000000001','$USER','review-bill','MYR',250,250,'2027-01-01T00:00:00Z','$BIG_DINNER','2026-12-12T20:00:00Z');
+            INSERT INTO bill_participants(bill_id,display_name,participant_token,total_owed) VALUES
+              ('52000000-0000-0000-0000-000000000001','Mei','review-p1',120),
+              ('52000000-0000-0000-0000-000000000001','Arjun','review-p2',115);
+            UPDATE transactions SET category_id = (SELECT id FROM categories WHERE name = 'Transfer' AND is_system) WHERE id = '$DUITNOW';
+            """.trimIndent()
+        ).fetch().rowsUpdated().awaitSingle()
+
+        assertThat(evidence.current(USER, alerts)).isEmpty()
+        // Alerts already answered stay in the history.
+        assertThat(evidence.current(USER, alerts.map { it.copy(status = AnomalyStatus.dismissed) })).hasSize(2)
+        Unit
+    }
+
+    private suspend fun sql(query: String): String? =
+        databaseClient.sql(query).map { row, _ -> row.get(0).toString() }.one().awaitSingleOrNull()
+
+    private fun saved(id: UUID, amount: String, at: String, categoryId: String?) = Transaction(
+        id = id, userId = USER, amount = BigDecimal(amount), currency = "MYR", amountMyr = BigDecimal(amount),
+        fxRate = BigDecimal.ONE, merchantId = null, categoryId = categoryId?.let(UUID::fromString),
+        description = null, source = "statement", occurredAt = Instant.parse(at)
+    )
+
+    private fun alert(transactionId: UUID) = AnomalyAlertResponse(
+        id = UUID.randomUUID(), transactionId = transactionId, title = "", amount = "250.00", currency = "MYR",
+        merchantName = "", categoryName = "Food & Dining", reason = "", explanation = "",
+        anomalyScore = BigDecimal.ONE, threshold = BigDecimal.ONE, features = AnomalyFeatureVector(),
+        status = AnomalyStatus.pending, createdAt = NOW
+    )
 
     companion object {
         private val NOW: Instant = Instant.parse("2026-12-15T00:00:00Z")
