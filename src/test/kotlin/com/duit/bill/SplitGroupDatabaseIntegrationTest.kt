@@ -1,5 +1,8 @@
 package com.duit.bill
 
+import com.duit.privacy.DeletionMarkerStore
+import com.ninjasquad.springmockk.MockkBean
+import io.mockk.every
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
@@ -17,6 +20,7 @@ import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
+import reactor.core.publisher.Mono
 import java.util.UUID
 
 @Tag("database-integration")
@@ -27,9 +31,11 @@ class SplitGroupDatabaseIntegrationTest {
     @Autowired private lateinit var databaseClient: DatabaseClient
     @Autowired private lateinit var groups: SplitGroupService
     @Autowired private lateinit var bills: BillSplitService
+    @MockkBean private lateinit var deletionMarkerStore: DeletionMarkerStore
 
     @BeforeEach
     fun seed() = runBlocking {
+        every { deletionMarkerStore.isMarked(any()) } returns Mono.just(false)
         databaseClient.sql("TRUNCATE users CASCADE").fetch().rowsUpdated().awaitSingle()
         databaseClient.sql(SEED_SQL).fetch().rowsUpdated().awaitSingle()
         Unit

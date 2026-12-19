@@ -132,6 +132,7 @@ case "${migration_versions}" in
     "${DUIT_FLYWAY_LEGACY_VERSIONS}") flyway_level=11.2 ;;
     "${DUIT_FLYWAY_V13_VERSIONS}") flyway_level=13 ;;
     "${DUIT_FLYWAY_V14_VERSIONS}") flyway_level=14 ;;
+    "${DUIT_FLYWAY_V15_VERSIONS}") flyway_level=15 ;;
     "${DUIT_FLYWAY_CURRENT_VERSIONS}") flyway_level="${DUIT_FLYWAY_CURRENT_LEVEL}" ;;
     *) recovery_fail "${DUIT_STAGE_PREFLIGHT}" compatibility "${DUIT_EXIT_COMPATIBILITY}" ;;
 esac
