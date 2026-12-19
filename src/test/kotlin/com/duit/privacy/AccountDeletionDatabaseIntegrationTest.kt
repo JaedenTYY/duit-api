@@ -338,11 +338,13 @@ class AccountDeletionDatabaseIntegrationTest {
 
     private suspend fun directOwnershipColumns(): Map<String, String> = databaseClient.sql(
         """
-        SELECT table_name, column_name
-        FROM information_schema.columns
-        WHERE table_schema = 'public'
-          AND column_name IN ('user_id', 'owner_user_id')
-        ORDER BY table_name, column_name
+        SELECT c.table_name, c.column_name
+        FROM information_schema.columns c
+        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE c.table_schema = 'public'
+          AND t.table_type = 'BASE TABLE' -- views such as transaction_spending store nothing
+          AND c.column_name IN ('user_id', 'owner_user_id')
+        ORDER BY c.table_name, c.column_name
         """.trimIndent()
     )
         .map { row, _ ->
