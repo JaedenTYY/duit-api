@@ -6,7 +6,10 @@ import com.duit.anomaly.AnomalyFeatureVector
 import com.duit.anomaly.AnomalyStatus
 import com.duit.anomaly.AnomalyTransactionPostWriteProcessor
 import com.duit.transaction.Transaction
+import com.duit.privacy.DeletionMarkerStore
 import com.duit.transaction.TransactionSummaryRepository
+import com.ninjasquad.springmockk.MockkBean
+import io.mockk.every
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import kotlinx.coroutines.runBlocking
@@ -24,6 +27,7 @@ import org.testcontainers.containers.PostgreSQLContainer
 import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
+import reactor.core.publisher.Mono
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -38,9 +42,11 @@ class ReviewInboxIntegrationTest {
     @Autowired private lateinit var summaries: TransactionSummaryRepository
     @Autowired private lateinit var evidence: AnomalyEvidenceService
     @Autowired private lateinit var anomalyProcessor: AnomalyTransactionPostWriteProcessor
+    @MockkBean private lateinit var deletionMarkerStore: DeletionMarkerStore
 
     @BeforeEach
     fun seed() = runBlocking {
+        every { deletionMarkerStore.isMarked(any()) } returns Mono.just(false)
         databaseClient.sql("TRUNCATE users CASCADE").fetch().rowsUpdated().awaitSingle()
         databaseClient.sql(SEED_SQL).fetch().rowsUpdated().awaitSingle()
         Unit
