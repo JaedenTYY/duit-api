@@ -520,6 +520,8 @@ class AccountDeletionDatabaseIntegrationTest {
             PersonalDataTable("anomaly_alerts", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "anomaly-data.json"),
             PersonalDataTable("anomaly_transaction_scores", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "anomaly-data.json"),
             PersonalDataTable("anomaly_models", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
+            // Only ids of the user's own transactions ("not a duplicate"), all already in transactions.csv.
+            PersonalDataTable("review_dismissals", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
             PersonalDataTable("payment_qr_profiles", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "payment-qr-profiles.json"),
             PersonalDataTable("bills", PersonalDataLifecycle.DIRECT_USER_OWNED, "owner_user_id", "bills.json"),
             PersonalDataTable("bill_items", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-items.json"),
