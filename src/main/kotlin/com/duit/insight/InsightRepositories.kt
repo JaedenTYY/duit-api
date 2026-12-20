@@ -17,9 +17,9 @@ class TransactionInsightAggregationRepository(
     fun total(userId: UUID, from: Instant, to: Instant): Mono<PeriodTotal> =
         databaseClient.sql(
             """
-            SELECT COALESCE(SUM(amount_myr), 0) AS total,
+            SELECT COALESCE(SUM(personal_amount_myr), 0) AS total,
                    COUNT(*) AS transaction_count
-            FROM transactions
+            FROM transaction_spending
             WHERE user_id = :userId
               AND occurred_at >= :from
               AND occurred_at < :to
@@ -40,8 +40,8 @@ class TransactionInsightAggregationRepository(
         databaseClient.sql(
             """
             SELECT COALESCE(c.name, 'Other') AS category_name,
-                   SUM(t.amount_myr) AS amount
-            FROM transactions t
+                   SUM(t.personal_amount_myr) AS amount
+            FROM transaction_spending t
             LEFT JOIN categories c ON c.id = t.category_id
             WHERE t.user_id = :userId
               AND t.occurred_at >= :from
@@ -65,8 +65,8 @@ class TransactionInsightAggregationRepository(
         databaseClient.sql(
             """
             SELECT COALESCE(m.name, 'Unknown merchant') AS merchant_name,
-                   SUM(t.amount_myr) AS amount
-            FROM transactions t
+                   SUM(t.personal_amount_myr) AS amount
+            FROM transaction_spending t
             LEFT JOIN merchants m ON m.id = t.merchant_id
             WHERE t.user_id = :userId
               AND t.occurred_at >= :from
@@ -92,15 +92,15 @@ class TransactionInsightAggregationRepository(
             """
             SELECT COALESCE(m.name, 'Unknown merchant') AS merchant_name,
                    COALESCE(c.name, 'Other') AS category_name,
-                   t.amount_myr,
+                   t.personal_amount_myr AS amount_myr,
                    t.occurred_at
-            FROM transactions t
+            FROM transaction_spending t
             LEFT JOIN merchants m ON m.id = t.merchant_id
             LEFT JOIN categories c ON c.id = t.category_id
             WHERE t.user_id = :userId
               AND t.occurred_at >= :from
               AND t.occurred_at < :to
-            ORDER BY t.amount_myr DESC, t.occurred_at DESC, t.id DESC
+            ORDER BY t.personal_amount_myr DESC, t.occurred_at DESC, t.id DESC
             LIMIT 5
             """.trimIndent()
         )

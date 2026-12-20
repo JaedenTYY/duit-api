@@ -448,6 +448,9 @@ class AuthAndRequestCorrelationIntegrationTest {
 
         correlatedSuccess(requestId)
 
+        // The line is written in doFinally, which can run just after the client has the response.
+        val deadline = System.nanoTime() + 5_000_000_000
+        while ("request completed requestId=$requestId" !in output.out && System.nanoTime() < deadline) Thread.sleep(20)
         assertTrue(output.out.contains("request completed requestId=$requestId"))
         assertTrue(output.out.contains("route=/auth/test-support/success"))
     }

@@ -91,6 +91,7 @@ enum class ErrorCode {
     ERR_BILL_006,
     ERR_BILL_STALE_409,
     ERR_BILL_PAID_ALLOCATION_CONFLICT_409,
+    ERR_BILL_ITEM_TAKEN_409,
     ERR_BILL_JOIN_IDEMPOTENCY_CONFLICT_409,
     ERR_BILL_RECONCILIATION_REQUIRED_409,
     ERR_BILL_EXPIRED_410,
@@ -417,6 +418,13 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.StaleBillException,
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_BILL_STALE_409, "Bill changed; refresh and review the latest split")
+
+    @ExceptionHandler(com.duit.bill.BillItemOverClaimedException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleBillItemOverClaimed(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.bill.BillItemOverClaimedException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_BILL_ITEM_TAKEN_409, "Someone already claimed some of this item")
 
     @ExceptionHandler(com.duit.bill.BillPaidAllocationConflictException::class)
     @ResponseStatus(HttpStatus.CONFLICT)

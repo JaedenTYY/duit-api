@@ -72,6 +72,7 @@ class SecurityConfig(
                     .pathMatchers("/auth/**").permitAll()
                     .pathMatchers("/gmail/callback").permitAll()
                     .pathMatchers("/guest/bills/**").permitAll()
+                    .pathMatchers("/guest/split-groups/**").permitAll()
                     .pathMatchers(
                         "/swagger-ui.html",
                         "/swagger-ui/**",
@@ -177,6 +178,7 @@ class SecurityConfig(
                 "X-Request-ID",
                 "Idempotency-Key",
                 "X-Participant-Token",
+                "X-Member-Token",
                 RefreshCookieManager.CSRF_HEADER_NAME,
                 AuthController.REFRESH_REQUEST_ID_HEADER
             )

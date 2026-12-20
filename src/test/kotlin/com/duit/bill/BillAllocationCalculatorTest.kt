@@ -20,6 +20,55 @@ class BillAllocationCalculatorTest {
     }
 
     @Test
+    fun `quantity claims take their units and sharers split what is left`() {
+        val alice = UUID(0L, 1L)
+        val bob = UUID(0L, 2L)
+        val cara = UUID(0L, 3L)
+        val tehTarik = UUID(1L, 1L)
+        fun split(vararg claims: BillAllocationClaim) = calculator.calculate(
+            BillAllocationInput(
+                currency = SupportedCurrency.MYR,
+                subtotal = BigDecimal("9.0000"), taxAmount = BigDecimal.ZERO, serviceCharge = BigDecimal.ZERO,
+                totalAmount = BigDecimal("9.0000"),
+                items = listOf(BillAllocationItem(tehTarik, BigDecimal("9.0000"), BigDecimal("3.0000"))),
+                participants = listOf(alice, bob, cara).mapIndexed { i, id -> BillAllocationParticipant(id, Instant.EPOCH.plusSeconds(i.toLong())) },
+                claims = claims.toList()
+            )
+        )
+
+        // Alice had 2 of 3; Bob had the third.
+        val counted = split(
+            BillAllocationClaim(alice, tehTarik, BigDecimal("2")),
+            BillAllocationClaim(bob, tehTarik, BigDecimal("1"))
+        )
+        assertEquals(BigDecimal("6.0000"), counted.participants.getValue(alice).totalOwed)
+        assertEquals(BigDecimal("3.0000"), counted.participants.getValue(bob).totalOwed)
+        assertEquals(BigDecimal("3.0000"), counted.itemClaimedQuantities.getValue(tehTarik))
+
+        // Alice had 2; nobody claimed the third yet, so it stays unclaimed.
+        val partial = split(BillAllocationClaim(alice, tehTarik, BigDecimal("2")))
+        assertEquals(BigDecimal("6.0000"), partial.participants.getValue(alice).totalOwed)
+        assertEquals(BigDecimal("3.0000"), partial.unallocatedTotal)
+
+        // Alice had 1; Bob and Cara shared the other 2.
+        val mixed = split(
+            BillAllocationClaim(alice, tehTarik, BigDecimal("1")),
+            BillAllocationClaim(bob, tehTarik),
+            BillAllocationClaim(cara, tehTarik)
+        )
+        assertEquals(BigDecimal("3.0000"), mixed.participants.getValue(alice).totalOwed)
+        assertEquals(BigDecimal("3.0000"), mixed.participants.getValue(bob).totalOwed)
+        assertEquals(BigDecimal("3.0000"), mixed.participants.getValue(cara).totalOwed)
+        assertEquals(BigDecimal("0.0000"), mixed.unallocatedTotal)
+
+        // Claiming more than the line has is refused.
+        val over = runCatching {
+            split(BillAllocationClaim(alice, tehTarik, BigDecimal("2")), BillAllocationClaim(bob, tehTarik, BigDecimal("2")))
+        }.exceptionOrNull()
+        assertTrue(over is BillItemOverClaimedException)
+    }
+
+    @Test
     fun `fully allocated subtotal and tax conserve grand total`() {
         val result = calculate(
             subtotal = "100.0000",

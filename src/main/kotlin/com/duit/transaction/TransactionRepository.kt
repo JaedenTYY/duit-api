@@ -220,7 +220,9 @@ class TransactionMutationRepository(private val databaseClient: DatabaseClient) 
 
 data class MonthlyTotalAggregate(
     val total: BigDecimal,
-    val transactionCount: Long
+    val transactionCount: Long,
+    // What left your account, including friends' shares of bills you paid.
+    val paidOut: BigDecimal = total
 )
 
 data class MonthlyCategoryAggregate(
@@ -237,9 +239,10 @@ class TransactionSummaryRepository(private val databaseClient: DatabaseClient) {
     fun total(userId: UUID, from: Instant, to: Instant): Mono<MonthlyTotalAggregate> =
         databaseClient.sql(
             """
-            SELECT COALESCE(SUM(amount_myr), 0) AS total,
+            SELECT COALESCE(SUM(personal_amount_myr), 0) AS total,
+                   COALESCE(SUM(amount_myr), 0) AS paid_out,
                    COUNT(*) AS transaction_count
-            FROM transactions
+            FROM transaction_spending
             WHERE user_id = :userId
               AND occurred_at >= :from
               AND occurred_at < :to
@@ -251,7 +254,8 @@ class TransactionSummaryRepository(private val databaseClient: DatabaseClient) {
             .map { row, _ ->
                 MonthlyTotalAggregate(
                     total = row.get("total", BigDecimal::class.java) ?: BigDecimal.ZERO,
-                    transactionCount = row.get("transaction_count", java.lang.Long::class.java)?.toLong() ?: 0L
+                    transactionCount = row.get("transaction_count", java.lang.Long::class.java)?.toLong() ?: 0L,
+                    paidOut = row.get("paid_out", BigDecimal::class.java) ?: BigDecimal.ZERO
                 )
             }
             .one()
@@ -263,9 +267,9 @@ class TransactionSummaryRepository(private val databaseClient: DatabaseClient) {
                    COALESCE(c.name, 'Other') AS category_name,
                    c.icon AS category_icon,
                    c.color AS category_color,
-                   SUM(t.amount_myr) AS total,
+                   SUM(t.personal_amount_myr) AS total,
                    COUNT(*) AS transaction_count
-            FROM transactions t
+            FROM transaction_spending t
             LEFT JOIN categories c ON c.id = t.category_id
             WHERE t.user_id = :userId
               AND t.occurred_at >= :from

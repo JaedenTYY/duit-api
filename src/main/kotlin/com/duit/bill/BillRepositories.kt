@@ -31,6 +31,7 @@ interface BillParticipantRepository : CoroutineCrudRepository<BillParticipant, U
     suspend fun findByParticipantToken(participantToken: String): BillParticipant?
     suspend fun findByIdAndBillId(id: UUID, billId: UUID): BillParticipant?
     suspend fun findByBillIdAndJoinKeyHash(billId: UUID, joinKeyHash: String): BillParticipant?
+    suspend fun findByBillIdAndGroupMemberId(billId: UUID, groupMemberId: UUID): BillParticipant?
 }
 
 interface BillItemClaimRepository : CoroutineCrudRepository<BillItemClaim, UUID> {

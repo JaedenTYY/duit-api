@@ -20,6 +20,7 @@ class PaymentQrProfileService(
     suspend fun createProfile(userId: UUID, request: CreatePaymentQrProfileRequest): PaymentQrProfileResponse {
         deletionGuard.ensureActiveSuspend(userId)
         integrityRepository.lockUser(userId)
+        validateQrImage(request.qrImageUrl)
         validateQrContent(request.qrImageUrl, request.qrPayload)
         if (request.isDefault) {
             paymentQrProfileRepository.clearDefaultForUser(userId)
@@ -48,6 +49,7 @@ class PaymentQrProfileService(
         val existing = paymentQrProfileRepository.findByIdAndUserId(profileId, userId)
             ?: throw PaymentQrProfileNotFoundException()
 
+        validateQrImage(request.qrImageUrl)
         val nextQrImageUrl = request.qrImageUrl?.trim() ?: existing.qrImageUrl
         val nextQrPayload = request.qrPayload?.trim() ?: existing.qrPayload
         validateQrContent(nextQrImageUrl, nextQrPayload)
@@ -84,6 +86,16 @@ class PaymentQrProfileService(
         return paymentQrProfileRepository.findFirstByUserIdAndIsDefaultTrue(userId)
     }
 
+    // Owners upload their own bank QR as a small data URL; Duit only stores and shows it.
+    // shortcut: the image lives in payment_qr_profiles.qr_image_url (TEXT), move to blob storage if images grow.
+    internal fun validateQrImage(qrImageUrl: String?) {
+        val value = qrImageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        if (value.length > MAX_QR_IMAGE_LENGTH) throw BillValidationException("The QR image is too large")
+        if (!value.startsWith("https://") && !QR_DATA_URL.matches(value)) {
+            throw BillValidationException("The QR image must be a PNG, JPEG or WebP picture")
+        }
+    }
+
     private fun validateQrContent(qrImageUrl: String?, qrPayload: String?) {
         if (qrImageUrl.isNullOrBlank() && qrPayload.isNullOrBlank()) {
             throw BillValidationException("Either qrImageUrl or qrPayload is required")
@@ -107,3 +119,6 @@ fun PaymentQrProfile.toGuestResponse() = GuestPaymentQrProfileResponse(
     qrImageUrl = qrImageUrl,
     qrPayload = qrPayload
 )
+
+private const val MAX_QR_IMAGE_LENGTH = 200_000
+private val QR_DATA_URL = Regex("^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$")

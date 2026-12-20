@@ -104,6 +104,29 @@ Owner paid/unpaid and QR assignment remain allowed after expiry for settlement
 cleanup. `status = closed` blocks mutations. Item 3 does not add automatic bill
 closure.
 
+## Group tabs (V16)
+
+A split group collects several bills, and each bill records which member paid it
+(`bills.paid_by_member_id`). Each bill keeps its own items, claims and
+`allocation_version`; the group adds no allocation state of its own.
+
+- Every group member gets one `bill_participants` row per group bill
+  (`group_member_id`). Members join once through the group link; the plain
+  bill join route refuses group bills.
+- The payer must belong to the same group. A composite foreign key
+  `(paid_by_member_id, group_id) -> split_group_members(id, group_id)` enforces it.
+- Settle-up is computed on read, never stored: a member's net is what others
+  claimed on bills they paid minus what they claimed themselves. Unclaimed value
+  is credited to nobody, so nets always sum to exactly zero and the unclaimed
+  total is reported separately.
+- Transfers come from greedy matching (largest debtor pays largest creditor),
+  which needs at most `members - 1` transfers.
+- Lock order is group row, then bill row, in every group mutation.
+- Closing a group moves its active bills to `closed`, which freezes claims
+  through the existing bill status checks; reopening moves them back.
+- Owner mark-paid is refused on group bills until repayments are recorded on
+  the group.
+
 ## Read-only preflight before production migration
 
 Run these checks against the target before applying V11.2. Do not mutate data.
