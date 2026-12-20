@@ -60,9 +60,15 @@ class RateLimitCoordinator(
             .map(::combineDecisions)
     }
 
+    /**
+     * [refundWhen] gives the rate token back when the operation fails for a reason that is not the
+     * caller's doing, such as an outside provider being down. The daily quota stays spent, so a
+     * failing provider still cannot be retried without limit.
+     */
     fun <T : Any> protect(
         policyName: String,
         subject: RateLimitSubject,
+        refundWhen: (Throwable) -> Boolean = { false },
         operation: () -> Mono<T>
     ): Mono<T> {
         if (!properties.enabled) return boundProviderOperation(policyName, Mono.defer(operation))
@@ -73,6 +79,9 @@ class RateLimitCoordinator(
             .flatMap { rate ->
                 if (!rate.allowed) Mono.error(denied(LimitDenialKind.RATE, rate))
                 else protectAfterRate(policyName, policy, key, operation)
+                    .onErrorResume({ refundWhen(it) }) { error ->
+                        store.refundToken(key, policy).onErrorResume { Mono.empty() }.then(Mono.error(error))
+                    }
             }
     }
 

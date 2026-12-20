@@ -338,11 +338,13 @@ class AccountDeletionDatabaseIntegrationTest {
 
     private suspend fun directOwnershipColumns(): Map<String, String> = databaseClient.sql(
         """
-        SELECT table_name, column_name
-        FROM information_schema.columns
-        WHERE table_schema = 'public'
-          AND column_name IN ('user_id', 'owner_user_id')
-        ORDER BY table_name, column_name
+        SELECT c.table_name, c.column_name
+        FROM information_schema.columns c
+        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE c.table_schema = 'public'
+          AND t.table_type = 'BASE TABLE' -- views such as transaction_spending store nothing
+          AND c.column_name IN ('user_id', 'owner_user_id')
+        ORDER BY c.table_name, c.column_name
         """.trimIndent()
     )
         .map { row, _ ->
@@ -493,6 +495,8 @@ class AccountDeletionDatabaseIntegrationTest {
             "bill-items.json",
             "bill-participants.json",
             "bill-item-claims.json",
+            "split-groups.json",
+            "split-group-members.json",
             "insights.json",
             "anomaly-data.json",
             "merchant-preferences.json",
@@ -516,11 +520,19 @@ class AccountDeletionDatabaseIntegrationTest {
             PersonalDataTable("anomaly_alerts", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "anomaly-data.json"),
             PersonalDataTable("anomaly_transaction_scores", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "anomaly-data.json"),
             PersonalDataTable("anomaly_models", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
+            // Only ids of the user's own transactions ("not a duplicate"), all already in transactions.csv.
+            PersonalDataTable("review_dismissals", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
             PersonalDataTable("payment_qr_profiles", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "payment-qr-profiles.json"),
             PersonalDataTable("bills", PersonalDataLifecycle.DIRECT_USER_OWNED, "owner_user_id", "bills.json"),
             PersonalDataTable("bill_items", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-items.json"),
             PersonalDataTable("bill_participants", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-participants.json"),
             PersonalDataTable("bill_item_claims", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-item-claims.json"),
+            PersonalDataTable("split_groups", PersonalDataLifecycle.DIRECT_USER_OWNED, "owner_user_id", "split-groups.json"),
+            PersonalDataTable(
+                "split_group_members",
+                PersonalDataLifecycle.INDIRECT_CASCADE_OWNED,
+                exportEntry = "split-group-members.json"
+            ),
             PersonalDataTable(
                 "user_merchant_category_preferences",
                 PersonalDataLifecycle.DIRECT_USER_OWNED,

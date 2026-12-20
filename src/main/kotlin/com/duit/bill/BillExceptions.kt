@@ -6,6 +6,8 @@ class BillExpiredException(message: String = "Bill split has expired") : Runtime
 class BillClosedException(message: String = "Bill split is closed") : RuntimeException(message)
 class BillValidationException(message: String) : RuntimeException(message)
 class StaleBillException(message: String = "Bill changed; refresh and review the latest split") : RuntimeException(message)
+// Claims on a line would add up to more than it has, usually because someone else just took some.
+class BillItemOverClaimedException(message: String = "More of this item is claimed than the receipt has") : RuntimeException(message)
 class BillPaidAllocationConflictException(
     message: String = "A settled participant would be changed; mark them unpaid before changing the split"
 ) : RuntimeException(message)

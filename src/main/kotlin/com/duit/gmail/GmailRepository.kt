@@ -182,9 +182,30 @@ class GmailRepository(
                    ee.received_at, ee.merchant_name, ee.amount, ee.currency,
                    ee.occurred_at, ee.suggested_category_id,
                    c.name AS suggested_category_name, ee.categorisation_confidence,
-                   ee.status, ee.transaction_id, ee.transaction_occurred_at, ee.created_at
+                   ee.status, ee.transaction_id, ee.transaction_occurred_at, ee.created_at,
+                   dup.id AS dup_id, dup.merchant AS dup_merchant, dup.amount AS dup_amount,
+                   dup.currency AS dup_currency, dup.occurred_at AS dup_occurred_at, dup.source AS dup_source
             FROM email_extractions ee
             LEFT JOIN categories c ON c.id = ee.suggested_category_id
+            -- Same purchase already recorded from another source (a receipt photo, a statement row, another
+            -- email for the same order)? Exact amount and currency within two days either side; the closest wins.
+            -- Bounding occurred_at keeps the lookup on the matching hypertable chunks.
+            -- shortcut: exact amount in the same currency only, so a foreign purchase billed in MYR on a statement
+            -- is not matched; add merchant similarity and FX tolerance with the Phase B cross-source matcher.
+            LEFT JOIN LATERAL (
+                SELECT t.id, COALESCE(m.name, t.description) AS merchant, t.amount, t.currency,
+                       t.occurred_at, t.source
+                FROM transactions t
+                LEFT JOIN merchants m ON m.id = t.merchant_id
+                WHERE ee.status = 'pending'
+                  AND t.user_id = ee.user_id
+                  AND t.currency = ee.currency
+                  AND t.amount = ee.amount
+                  AND t.occurred_at BETWEEN ee.occurred_at - INTERVAL '2 days'
+                                        AND ee.occurred_at + INTERVAL '2 days'
+                ORDER BY ABS(EXTRACT(EPOCH FROM t.occurred_at - ee.occurred_at)), t.id
+                LIMIT 1
+            ) dup ON TRUE
             WHERE ee.user_id = :userId AND ee.status = :status
             ORDER BY ee.received_at DESC
             LIMIT 100
@@ -192,7 +213,7 @@ class GmailRepository(
         )
             .bind("userId", userId)
             .bind("status", status.name)
-            .map { row, _ -> mapExtraction(row) }
+            .map { row, _ -> mapExtraction(row).copy(possibleDuplicate = mapPossibleDuplicate(row)) }
             .all()
 
     fun findExtractionForUpdate(userId: UUID, extractionId: UUID): Mono<EmailExtraction> =
@@ -300,4 +321,15 @@ class GmailRepository(
         transactionOccurredAt = row.get("transaction_occurred_at", Instant::class.java),
         createdAt = requireNotNull(row.get("created_at", Instant::class.java))
     )
+
+    private fun mapPossibleDuplicate(row: Row) = row.get("dup_id", UUID::class.java)?.let { id ->
+        PossibleDuplicate(
+            transactionId = id,
+            merchantName = row.get("dup_merchant", String::class.java),
+            amount = requireNotNull(row.get("dup_amount", BigDecimal::class.java)),
+            currency = requireNotNull(row.get("dup_currency", String::class.java)),
+            occurredAt = requireNotNull(row.get("dup_occurred_at", Instant::class.java)),
+            source = requireNotNull(row.get("dup_source", String::class.java))
+        )
+    }
 }

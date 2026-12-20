@@ -162,6 +162,27 @@ class GmailSyncServiceTest {
             .verify()
     }
 
+    @Test
+    fun `an email the reader cannot make sense of is skipped, but a provider outage stops the check`() {
+        val userId = UUID.randomUUID()
+        val connection = connection(userId)
+        val unreadable = GmailMessage("gmail-message-3", "a@example.com", "Odd", Instant.now(), "body")
+        val next = GmailMessage("gmail-message-4", "b@example.com", "Receipt", Instant.now(), "body")
+        every { repository.findConnection(userId) } returns Mono.just(connection)
+        every { providerService.messages(connection) } returns Flux.just(unreadable, next)
+        every { repository.messageExists(userId, any()) } returns Mono.just(false)
+        every { parsingService.parse(unreadable) } returns
+            Mono.error(com.duit.provider.ProviderFailure(com.duit.provider.ProviderFailureReason.INVALID_RESPONSE))
+        every { parsingService.parse(next) } returns
+            Mono.error(com.duit.provider.ProviderFailure(com.duit.provider.ProviderFailureReason.UNAVAILABLE, 429))
+
+        StepVerifier.create(service.sync(userId))
+            .expectErrorMatches { it is com.duit.provider.ProviderFailure && it.status == 429 }
+            .verify()
+        // The unreadable one did not stop the check: the next email was still tried.
+        verify(exactly = 1) { parsingService.parse(next) }
+    }
+
     private fun connection(userId: UUID) = GmailConnection(
         UUID.randomUUID(),
         userId,

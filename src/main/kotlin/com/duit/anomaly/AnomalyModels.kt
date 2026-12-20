@@ -114,8 +114,33 @@ data class AnomalyAlertResponse(
     val threshold: BigDecimal,
     val features: AnomalyFeatureVector,
     val status: AnomalyStatus,
-    val createdAt: Instant
+    val createdAt: Instant,
+    @field:io.swagger.v3.oas.annotations.media.Schema(description = "Why this was flagged, in everyday words.")
+    val plainReasons: List<String> = emptyList(),
+    val evidence: AnomalyEvidenceResponse? = null
 )
+
+/** Facts from the user's own history, shown next to an alert. Amounts are MYR; null when there is too little history. */
+data class AnomalyEvidenceResponse(
+    val usualLow: String?,
+    val usualHigh: String?,
+    val basedOn: Int,
+    val biggestRecent: String?,
+    val forFriends: String?
+)
+
+/** Everyday wording for each signal; the stored explanation keeps the model's own terms. */
+fun AnomalyFeatureVector.plainReasons(): List<String> = reasonCodes.distinct().map { code ->
+    when (code) {
+        TransactionFeatureExtractor.AMOUNT_REASON -> "Much more than you usually spend on $categoryName"
+        TransactionFeatureExtractor.MERCHANT_REASON -> "You don't often buy from $merchantName"
+        TransactionFeatureExtractor.CATEGORY_REASON -> "You rarely spend on $categoryName"
+        TransactionFeatureExtractor.TIME_REASON -> "At a time of day you don't usually spend"
+        TransactionFeatureExtractor.VELOCITY_REASON -> "You've spent a lot in a short time"
+        TransactionFeatureExtractor.DRIFT_REASON -> "Your purchases have been creeping up lately"
+        else -> "Different from how you usually spend"
+    }
+}.ifEmpty { listOf("Different from how you usually spend") }
 
 fun AnomalyAlert.toResponse() = AnomalyAlertResponse(
     id = id,
@@ -131,7 +156,8 @@ fun AnomalyAlert.toResponse() = AnomalyAlertResponse(
     threshold = threshold,
     features = features,
     status = status,
-    createdAt = createdAt
+    createdAt = createdAt,
+    plainReasons = features.plainReasons()
 )
 
 data class AnomalyProcessingResult(

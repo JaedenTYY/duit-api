@@ -17,21 +17,22 @@ import java.util.UUID
 @RestController
 @RequestMapping("/anomalies")
 class AnomalyController(
-    private val anomalyDetectionService: AnomalyDetectionService
+    private val anomalyDetectionService: AnomalyDetectionService,
+    private val evidence: AnomalyEvidenceService
 ) {
     @GetMapping
     suspend fun list(
         @AuthenticationPrincipal userId: UUID,
         exchange: ServerWebExchange
     ): ApiResponse<List<AnomalyAlertResponse>> =
-        anomalyDetectionService.list(userId).toApiResponse(exchange)
+        evidence.current(userId, anomalyDetectionService.list(userId)).toApiResponse(exchange)
 
     @GetMapping("/latest")
     suspend fun latest(
         @AuthenticationPrincipal userId: UUID,
         exchange: ServerWebExchange
     ): ApiResponse<AnomalyAlertResponse> =
-        anomalyDetectionService.latest(userId).toApiResponse(exchange)
+        evidence.withEvidence(userId, listOf(anomalyDetectionService.latest(userId))).single().toApiResponse(exchange)
 
     @PostMapping("/{id}/resolve")
     suspend fun resolve(

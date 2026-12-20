@@ -72,6 +72,8 @@ allowlist is:
 | `bill-items.json` | Item/bill relationship IDs, name, exact quantity/prices and created time |
 | `bill-participants.json` | Participant/bill relationship IDs, display name, exact allocations, paid state and timestamps; never participant tokens |
 | `bill-item-claims.json` | Claim, bill, participant and item relationship IDs, exact allocated amount and selection time |
+| `split-groups.json` | Group ID, name, status, currency and timestamps; never the group share token |
+| `split-group-members.json` | Member/group relationship IDs, display name, owner flag and join time; never member tokens |
 | `insights.json` | Persisted content and period metadata |
 | `anomaly-data.json` | User-facing score results with threshold, decision, cold-start, algorithm/version, title, explanation, processing and linked alert state; plus allowlisted legacy alert score/threshold/status/timestamp records |
 | `merchant-preferences.json` | Merchant/category display values, source and timestamps |

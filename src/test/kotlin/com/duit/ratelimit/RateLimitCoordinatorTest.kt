@@ -51,6 +51,28 @@ class RateLimitCoordinatorTest {
     }
 
     @Test
+    fun `the rate token is given back only for failures the caller chose, and the daily quota stays spent`() {
+        allowRate()
+        every { store.dailyQuota(any(), 3, any(), any(), any()) } returns Mono.just(
+            StoreQuotaDecision(true, 2, Duration.ZERO, now.plusSeconds(100))
+        )
+        every { store.acquireLease(any(), 1, any(), any()) } returns Mono.just(ConcurrencyDecision(true, 1, Duration.ZERO))
+        every { store.releaseLease(any(), any()) } returns Mono.just(true)
+        every { store.refundToken(any(), any()) } returns Mono.empty()
+        val refundOutage: (Throwable) -> Boolean = { it is IllegalStateException }
+
+        StepVerifier.create(coordinator.protect("expensive", subject, refundOutage) { Mono.error<String>(IllegalStateException("down")) })
+            .expectError(IllegalStateException::class.java)
+            .verify()
+        StepVerifier.create(coordinator.protect("expensive", subject, refundOutage) { Mono.error<String>(IllegalArgumentException("bad")) })
+            .expectError(IllegalArgumentException::class.java)
+            .verify()
+
+        verify(exactly = 1) { store.refundToken(any(), any()) }
+        verify(exactly = 2) { store.dailyQuota(any(), 3, any(), any(), true) }
+    }
+
+    @Test
     fun `quota is consumed only after lease acquisition and provider start`() {
         allowRate()
         every { store.dailyQuota(any(), 3, any(), any(), false) } returns Mono.just(

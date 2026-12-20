@@ -25,6 +25,8 @@ data class Bill(
     @Column("source_receipt_id") val sourceReceiptId: UUID? = null,
     @Column("source_transaction_id") val sourceTransactionId: UUID? = null,
     @Column("source_transaction_occurred_at") val sourceTransactionOccurredAt: Instant? = null,
+    @Column("group_id") val groupId: UUID? = null,
+    @Column("paid_by_member_id") val paidByMemberId: UUID? = null,
     @Column("created_at") val createdAt: Instant = Instant.now(),
     @Column("updated_at") val updatedAt: Instant = Instant.now()
 )
@@ -56,6 +58,7 @@ data class BillParticipant(
     @Column("paid_allocation_version") val paidAllocationVersion: Long? = null,
     @Column("join_key_hash") val joinKeyHash: String? = null,
     @Column("join_request_hash") val joinRequestHash: String? = null,
+    @Column("group_member_id") val groupMemberId: UUID? = null,
     @Column("joined_at") val joinedAt: Instant = Instant.now(),
     @Column("updated_at") val updatedAt: Instant = Instant.now()
 )
@@ -67,7 +70,9 @@ data class BillItemClaim(
     @Column("bill_item_id") val billItemId: UUID,
     @Column("bill_id") val billId: UUID,
     @Column("allocated_amount") val allocatedAmount: BigDecimal = BigDecimal("0.0000"),
-    @Column("selected_at") val selectedAt: Instant = Instant.now()
+    @Column("selected_at") val selectedAt: Instant = Instant.now(),
+    // null: shares the line equally with other sharers; a number: takes that many units of it.
+    @Column("quantity") val quantity: BigDecimal? = null
 )
 
 @Table("payment_qr_profiles")

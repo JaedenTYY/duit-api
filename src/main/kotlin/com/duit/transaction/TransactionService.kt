@@ -373,6 +373,7 @@ class TransactionService(
         if (total.transactionCount == 0L) {
             return MonthlySummaryResponse(
                 totalSpend = "0.0000",
+                paidOut = "0.0000",
                 transactionCount = 0,
                 byCategory = emptyList()
             )
@@ -399,6 +400,7 @@ class TransactionService(
 
         return MonthlySummaryResponse(
             totalSpend = totalSpend.toPlainString(),
+            paidOut = total.paidOut.setScale(FinancialDecimalPolicy.AMOUNT_SCALE, FinancialDecimalPolicy.ROUNDING_MODE).toPlainString(),
             transactionCount = total.transactionCount.toInt(),
             byCategory = byCategory
         )

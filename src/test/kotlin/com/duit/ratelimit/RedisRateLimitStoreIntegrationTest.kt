@@ -32,6 +32,18 @@ class RedisRateLimitStoreIntegrationTest {
     }
 
     @Test
+    fun `a refunded token can be used again, but never beyond capacity`() {
+        val policy = policy(capacity = 1, refillTokens = 1, refillPeriod = Duration.ofHours(1))
+        store.refundToken("refund", policy).block()
+        assertThat(store.consumeToken("refund", policy).block()!!.allowed).isTrue()
+        assertThat(store.consumeToken("refund", policy).block()!!.allowed).isFalse()
+        store.refundToken("refund", policy).block()
+        store.refundToken("refund", policy).block()
+        assertThat(store.consumeToken("refund", policy).block()!!.allowed).isTrue()
+        assertThat(store.consumeToken("refund", policy).block()!!.allowed).isFalse()
+    }
+
+    @Test
     fun `bucket refills and expired counter state recovers`() {
         val policy = policy(capacity = 1, refillTokens = 1, refillPeriod = Duration.ofMillis(150))
         assertThat(store.consumeToken("refill", policy).block()!!.allowed).isTrue()

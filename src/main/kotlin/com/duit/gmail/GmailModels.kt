@@ -68,7 +68,27 @@ data class EmailExtraction(
     val status: EmailExtractionStatus,
     val transactionId: UUID?,
     val createdAt: Instant,
-    val transactionOccurredAt: Instant? = null
+    val transactionOccurredAt: Instant? = null,
+    val possibleDuplicate: PossibleDuplicate? = null
+)
+
+/** An existing expense that may be this same purchase from another source. Only a hint: the user decides. */
+data class PossibleDuplicate(
+    val transactionId: UUID,
+    val merchantName: String?,
+    val amount: BigDecimal,
+    val currency: String,
+    val occurredAt: Instant,
+    val source: String
+)
+
+data class PossibleDuplicateResponse(
+    val transactionId: UUID,
+    val merchantName: String?,
+    val amount: String,
+    val currency: String,
+    val occurredAt: Instant,
+    val source: String
 )
 
 data class EmailExtractionResponse(
@@ -85,7 +105,8 @@ data class EmailExtractionResponse(
     val categorisationConfidence: String?,
     val status: EmailExtractionStatus,
     val transactionId: UUID?,
-    val createdAt: Instant
+    val createdAt: Instant,
+    val possibleDuplicate: PossibleDuplicateResponse? = null
 )
 
 data class GmailSyncResponse(
@@ -125,7 +146,17 @@ fun EmailExtraction.toResponse() = EmailExtractionResponse(
     categorisationConfidence = categorisationConfidence,
     status = status,
     transactionId = transactionId,
-    createdAt = createdAt
+    createdAt = createdAt,
+    possibleDuplicate = possibleDuplicate?.let {
+        PossibleDuplicateResponse(
+            transactionId = it.transactionId,
+            merchantName = it.merchantName,
+            amount = it.amount.toPlainString(),
+            currency = it.currency,
+            occurredAt = it.occurredAt,
+            source = it.source
+        )
+    }
 )
 
 class GmailConnectionException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
