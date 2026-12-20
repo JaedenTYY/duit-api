@@ -7,13 +7,13 @@ import subprocess
 import tempfile
 from urllib.parse import quote, urlsplit
 
-from release import require
+from release import PINS, require
 
 
 def verify(origin, manifest, ip, ca):
     parsed = urlsplit(origin)
     require(parsed.scheme == 'https' and parsed.hostname == 'app.duit-now.my' and not any((parsed.username, parsed.password, parsed.path, parsed.query, parsed.fragment)), 'Use the trusted app HTTPS origin only')
-    require(len(manifest) == 46 and 'staticwebapp.config.json' not in manifest, 'Unexpected public manifest')
+    require(len(manifest) == PINS['publicFiles'] and 'staticwebapp.config.json' not in manifest, 'Unexpected public manifest')
     args = ['curl', '--silent', '--show-error', '--compressed', '--max-time', '15']
     if ip:
         args += ['--resolve', f'{parsed.hostname}:{parsed.port or 443}:{ip}']
