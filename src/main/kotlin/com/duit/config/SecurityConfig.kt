@@ -175,6 +175,8 @@ class SecurityConfig(
                 "Accept",
                 "Origin",
                 "X-Requested-With",
+                // iOS Safari lists User-Agent in preflights when it alters the UA; refusing it blocked every iPhone.
+                "User-Agent",
                 "X-Request-ID",
                 "Idempotency-Key",
                 "X-Participant-Token",

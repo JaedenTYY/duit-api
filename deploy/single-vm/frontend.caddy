@@ -35,7 +35,7 @@ app.duit-now.my {
 		}
 		@spa {
 			method GET HEAD
-			path / /dashboard /login /register /welcome /transactions /statements /inbox /gmail /insights /anomalies /tax /goals /split-bill /split-bill/* /settings /settings/avatar /settings/privacy /guest/bills/*
+			path / /dashboard /login /register /welcome /transactions /statements /inbox /gmail /insights /anomalies /tax /goals /split-bill /split-bill/* /settings /settings/avatar /settings/privacy /guest/bills/* /friends /friends/new /review /split-groups /split-groups/* /guest/groups/*
 		}
 		handle @spa {
 			rewrite * /index.html
