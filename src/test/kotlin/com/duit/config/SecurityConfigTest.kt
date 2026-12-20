@@ -55,6 +55,8 @@ class SecurityConfigTest {
         assertThat(cors.allowedHeaders).contains("Idempotency-Key")
         assertThat(cors.allowedHeaders).contains("X-Participant-Token")
         assertThat(cors.allowedHeaders).contains("X-Member-Token")
+        // The exact preflight iOS Safari sent to staging on 20 Dec 2026.
+        assertThat(cors.checkHeaders(listOf("user-agent"))).isNotNull()
         assertThat(cors.allowedHeaders).doesNotContain("*")
         assertThat(cors.allowedHeaders).doesNotContain("X-Unapproved-Contract-Header")
         assertThat(cors.exposedHeaders).contains("X-Request-ID")
