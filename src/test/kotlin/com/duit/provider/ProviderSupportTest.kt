@@ -101,8 +101,28 @@ class ProviderSupportTest {
     }
 
     @Test
+    fun `a field the provider added later does not fail the call`() {
+        // Google added reply fields that broke Gmail connect on staging; this keeps that fixed.
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            val bytes = """{"known":"kept","addedLater":{"nested":true}}""".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val reply = ProviderHttp.client("http://127.0.0.1:${server.address.port}").get().retrieve()
+                .bodyToMono(KnownReply::class.java).providerCall().block()
+            assertEquals(KnownReply("kept"), reply)
+        } finally { server.stop(0) }
+    }
+
+    @Test
     fun `registry normalizes and rejects duplicate names`() {
         assertEquals(" Gemini ", providerRegistry(listOf(" Gemini ")) { it }["gemini"])
         assertThrows(IllegalArgumentException::class.java) { providerRegistry(listOf("qwen", " QWEN ")) { it } }
     }
 }
+
+data class KnownReply(val known: String)
