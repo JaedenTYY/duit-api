@@ -36,6 +36,20 @@ data class BillResponse(
     val sourceTransactionId: UUID? = null
 )
 
+/** One row of the owner's split history (GET /bills). Mirrored by BillSummaryResponse in duit-web. */
+data class BillSummaryResponse(
+    val id: UUID,
+    val merchantName: String?,
+    val status: String,
+    val currency: String,
+    val totalAmount: String,
+    @get:Schema(description = "People who joined the bill link.")
+    val participantCount: Int,
+    @get:Schema(description = "Joined people marked as paid.")
+    val paidCount: Int,
+    val createdAt: Instant
+)
+
 data class BillItemResponse(
     val id: UUID,
     val name: String,
