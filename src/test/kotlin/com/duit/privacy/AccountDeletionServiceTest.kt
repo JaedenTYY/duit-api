@@ -66,6 +66,22 @@ class AccountDeletionServiceTest {
     }
 
     @Test
+    fun `deletion also revokes Duit's Google Drive access`() = runBlocking {
+        val userId = UUID.randomUUID()
+        prepare(userId)
+        every { repository.references(userId) } returns Mono.just(AccountDeletionReferences("encrypted", "drive-encrypted"))
+        every { repository.deleteGraph(userId) } returns Mono.just(COUNTS)
+        every { transaction.transactional(any<Mono<AccountDeletionCounts>>()) } answers { firstArg() }
+        every { refreshStore.revokeAccount(userId, any()) } returns Mono.just(3)
+        every { credentialCleaner.revokeGmailCredential(any()) } returns Mono.empty()
+
+        service.delete(userId, "password", ACCOUNT_DELETION_CONFIRMATION)
+
+        io.mockk.verify(exactly = 1) { credentialCleaner.revokeGmailCredential("encrypted") }
+        io.mockk.verify(exactly = 1) { credentialCleaner.revokeGmailCredential("drive-encrypted") }
+    }
+
+    @Test
     fun `database failure removes only the owned marker and keeps sessions intact`() {
         val userId = UUID.randomUUID()
         prepare(userId)

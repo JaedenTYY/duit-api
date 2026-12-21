@@ -3,10 +3,12 @@ package com.duit.privacy
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.stereotype.Repository
 import reactor.core.publisher.Mono
+import java.util.Optional
 import java.util.UUID
 
 data class AccountDeletionReferences(
-    val encryptedGmailRefreshToken: String?
+    val encryptedGmailRefreshToken: String?,
+    val encryptedDriveRefreshToken: String? = null
 )
 
 @Repository
@@ -14,22 +16,17 @@ class AccountDeletionRepository(
     private val databaseClient: DatabaseClient
 ) {
     fun references(userId: UUID): Mono<AccountDeletionReferences> =
-        databaseClient.sql(
-            """
-            SELECT encrypted_refresh_token
-            FROM gmail_connections
-            WHERE user_id = :userId
-            """.trimIndent()
-        )
+        refreshToken("gmail_connections", userId).zipWith(refreshToken("drive_connections", userId))
+            .map { AccountDeletionReferences(it.t1.orElse(null), it.t2.orElse(null)) }
+
+    private fun refreshToken(table: String, userId: UUID): Mono<Optional<String>> {
+        require(table in setOf("gmail_connections", "drive_connections"))
+        return databaseClient.sql("SELECT encrypted_refresh_token FROM $table WHERE user_id = :userId")
             .bind("userId", userId)
-            .map { row, _ ->
-                AccountDeletionReferences(
-                    encryptedGmailRefreshToken =
-                        row.get("encrypted_refresh_token", String::class.java)
-                )
-            }
+            .map { row, _ -> Optional.ofNullable(row.get("encrypted_refresh_token", String::class.java)) }
             .one()
-            .defaultIfEmpty(AccountDeletionReferences(null))
+            .defaultIfEmpty(Optional.empty())
+    }
 
     fun deleteGraph(userId: UUID): Mono<AccountDeletionCounts> =
         lockUser(userId).then(deleteOwned("receipt_extractions", userId))
