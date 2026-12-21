@@ -67,6 +67,7 @@ class OpenApiContractIntegrationTest {
             "/auth/refresh" to "post",
             "/auth/logout" to "post",
             "/gmail/callback" to "get",
+            "/drive/callback" to "get",
             "/guest/bills/{shareToken}" to "get",
             "/guest/bills/{shareToken}/join" to "post",
             "/guest/bills/{shareToken}/items" to "post",
