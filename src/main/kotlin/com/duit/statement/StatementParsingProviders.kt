@@ -28,10 +28,10 @@ abstract class JsonAiStatementParsingProvider(
         val payload = try {
             objectMapper.readerFor(StatementAiPayload::class.java)
                 .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-                .readValue<StatementAiPayload>(rawJson)
+                .readValue<StatementAiPayload?>(rawJson)
         } catch (error: Exception) {
             throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
-        }
+        } ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         if (payload.rows.size > 500) throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         if (payload.rows.isEmpty()) {
             throw StatementValidationException("No transaction rows were found in the statement")

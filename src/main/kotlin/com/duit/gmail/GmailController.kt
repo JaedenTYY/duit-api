@@ -2,6 +2,8 @@ package com.duit.gmail
 
 import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
+import com.duit.provider.ProviderFailure
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.HttpStatus
 import org.springframework.http.server.reactive.ServerHttpResponse
@@ -41,6 +43,8 @@ class GmailController(
     private val rateLimitCoordinator: RateLimitCoordinator,
     @Value("\${gmail.frontend-url}") private val frontendUrl: String
 ) {
+    private val logger = LoggerFactory.getLogger(javaClass)
+
     @GetMapping("/status")
     fun status(
         @AuthenticationPrincipal userId: UUID,
@@ -91,7 +95,10 @@ class GmailController(
         }
         return completion
             .then(Mono.defer { redirect(response, "$frontendUrl?connected=true") })
-            .onErrorResume { redirect(response, "$frontendUrl?connected=false") }
+            .onErrorResume { failure ->
+                logger.warn("Gmail connection failed: {}", (failure as? ProviderFailure)?.reason ?: failure.javaClass.simpleName)
+                redirect(response, "$frontendUrl?connected=false")
+            }
     }
 
     @DeleteMapping("/disconnect")

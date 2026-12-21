@@ -129,6 +129,7 @@ class GeminiExtractionAdaptersTest {
             envelope("not-json $UPSTREAM_TEXT"),
             envelope("$validJson {}"),
             envelope(" "),
+            envelope("null"),
             envelope(validJson, finishReason = "MAX_TOKENS"),
             envelope(validJson, finishReason = "SAFETY"),
             envelope(validJson, blocked = true),
