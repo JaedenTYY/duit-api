@@ -226,6 +226,9 @@ class BillSplitService(
         )
     }
 
+    suspend fun listOwnerBills(ownerUserId: UUID): List<BillSummaryResponse> =
+        billIntegrityRepository.ownerHistory(ownerUserId).toList()
+
     suspend fun getOwnerBill(ownerUserId: UUID, billId: UUID): BillResponse {
         val bill = billRepository.findByIdAndOwnerUserId(billId, ownerUserId)
             ?: throw BillNotFoundException()

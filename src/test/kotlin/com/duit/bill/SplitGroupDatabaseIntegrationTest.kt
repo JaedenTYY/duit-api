@@ -42,6 +42,32 @@ class SplitGroupDatabaseIntegrationTest {
     }
 
     @Test
+    fun `split history lists your own bills outside groups with who has paid`() = runBlocking {
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Day out"))
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
+        databaseClient.sql(
+            """
+            INSERT INTO bill_participants(bill_id,display_name,participant_token,total_owed,is_paid,paid_at,paid_amount,paid_allocation_version)
+            VALUES
+              ('40000000-0000-0000-0000-000000000002','Alex','history-token-alex',15.0000,true,NOW(),15.0000,1),
+              ('40000000-0000-0000-0000-000000000002','Mei','history-token-mei',15.0000,false,NULL,NULL,NULL)
+            """
+        ).fetch().rowsUpdated().awaitSingle()
+
+        val history = bills.listOwnerBills(OWNER)
+
+        // The group's bill shows under the group, not here; ties on created_at fall back to id.
+        assertThat(history.map { it.id }).containsExactly(BILL_3, BILL_2)
+        val grab = history.single { it.id == BILL_2 }
+        assertThat(grab.merchantName).isEqualTo("Grab")
+        assertThat(grab.totalAmount).isEqualTo("30.0000")
+        assertThat(grab.participantCount).isEqualTo(2)
+        assertThat(grab.paidCount).isEqualTo(1)
+        assertThat(history.single { it.id == BILL_3 }.participantCount).isZero()
+        assertThat(bills.listOwnerBills(UUID.randomUUID())).isEmpty()
+    }
+
+    @Test
     fun `two bills with different payers settle into one transfer`() = runBlocking {
         val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Day out"))
         val owner = created.members.single()
