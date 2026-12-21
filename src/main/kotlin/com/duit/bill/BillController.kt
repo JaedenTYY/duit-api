@@ -102,6 +102,14 @@ class BillController(
     ): Mono<ApiResponse<BillResponse>> =
         mono { billSplitService.createFromReviewedReceipt(userId, request).toApiResponse(exchange) }
 
+    @GetMapping
+    @Operation(summary = "List your split bills outside groups, newest first (at most 50)")
+    suspend fun listBills(
+        @AuthenticationPrincipal userId: UUID,
+        exchange: ServerWebExchange
+    ): ApiResponse<List<BillSummaryResponse>> =
+        billSplitService.listOwnerBills(userId).toApiResponse(exchange)
+
     @GetMapping("/{id}")
     suspend fun getBill(
         @AuthenticationPrincipal userId: UUID,
