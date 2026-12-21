@@ -510,10 +510,11 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
 
     @ExceptionHandler(com.duit.statement.StatementValidationException::class)
     @ResponseStatus(HttpStatus.UNPROCESSABLE_ENTITY)
+    // Every StatementValidationException message is fixed text written for the user (row numbers at most).
     fun handleStatementValidation(
-        @Suppress("UNUSED_PARAMETER") ex: com.duit.statement.StatementValidationException,
+        ex: com.duit.statement.StatementValidationException,
         exchange: ServerWebExchange
-    ) = apiError(exchange, ErrorCode.ERR_STMT_002, "Invalid bank statement")
+    ) = apiError(exchange, ErrorCode.ERR_STMT_002, ex.message ?: "Invalid bank statement")
 
     @ExceptionHandler(com.duit.statement.StatementConflictException::class)
     @ResponseStatus(HttpStatus.CONFLICT)

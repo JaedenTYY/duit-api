@@ -44,6 +44,17 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    fun `statement validation tells the user what was wrong with the file`() {
+        val response = handler.handleStatementValidation(
+            com.duit.statement.StatementValidationException("This file isn't a PDF."),
+            exchange()
+        )
+
+        assertEquals(ErrorCode.ERR_STMT_002, response.error.code)
+        assertEquals("This file isn't a PDF.", response.error.message)
+    }
+
+    @Test
     fun `illegal argument maps to bad request code`() {
         val exchange = exchange()
         val response = handler.handleIllegalArgument(

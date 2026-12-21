@@ -47,7 +47,7 @@ class StatementService(
                         .flatMap { text ->
                             when {
                                 text.isBlank() -> Mono.error(
-                                    StatementValidationException("PDF contains no extractable text")
+                                    StatementValidationException("This PDF has no text Duit can read, so it looks like a scan or photo. Download the statement PDF from your online banking instead.")
                                 )
                                 text.length > MAX_STATEMENT_TEXT_LENGTH -> Mono.error(
                                     StatementValidationException("Extracted statement text is too large")
