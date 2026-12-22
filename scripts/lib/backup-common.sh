@@ -44,8 +44,9 @@ readonly DUIT_FLYWAY_LEGACY_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2'
 readonly DUIT_FLYWAY_V13_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13'
 readonly DUIT_FLYWAY_V14_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14'
 readonly DUIT_FLYWAY_V15_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15'
-readonly DUIT_FLYWAY_CURRENT_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15,16,17,18,19'
-readonly DUIT_FLYWAY_CURRENT_LEVEL=19
+readonly DUIT_FLYWAY_V19_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15,16,17,18,19'
+readonly DUIT_FLYWAY_CURRENT_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15,16,17,18,19,20'
+readonly DUIT_FLYWAY_CURRENT_LEVEL=20
 
 DUIT_RECOVERY_LOCK_OWNED=0
 DUIT_RECOVERY_LOCK_FILE=
@@ -530,6 +531,7 @@ verify_artifact_set() {
         --arg v13_versions "${DUIT_FLYWAY_V13_VERSIONS}" \
         --arg v14_versions "${DUIT_FLYWAY_V14_VERSIONS}" \
         --arg v15_versions "${DUIT_FLYWAY_V15_VERSIONS}" \
+        --arg v19_versions "${DUIT_FLYWAY_V19_VERSIONS}" \
         --arg current_versions "${DUIT_FLYWAY_CURRENT_VERSIONS}" \
         --argjson current_level "${DUIT_FLYWAY_CURRENT_LEVEL}" \
         --arg jq_binary_sha256 "${JQ_BINARY_SHA256}" '
@@ -554,6 +556,7 @@ verify_artifact_set() {
        ($versions == ($v13_versions | split(",")) and .database.flyway_required_level == 13) or
        ($versions == ($v14_versions | split(",")) and .database.flyway_required_level == 14) or
        ($versions == ($v15_versions | split(",")) and .database.flyway_required_level == 15) or
+       ($versions == ($v19_versions | split(",")) and .database.flyway_required_level == 19) or
        ($versions == ($current_versions | split(",")) and .database.flyway_required_level == $current_level)) and
       all(.database.flyway_history[]; .success == true) and
       (.database.required_extensions | has("pgcrypto") and has("timescaledb") and has("vector")) and
