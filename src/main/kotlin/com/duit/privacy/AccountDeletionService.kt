@@ -69,6 +69,10 @@ class AccountDeletionService(
                 credentialCleaner.revokeGmailCredential(
                     references.encryptedGmailRefreshToken
                 ).awaitSingleOrNull()
+                // Drive uses the same Google OAuth client and revoke endpoint as Gmail.
+                references.encryptedDriveRefreshToken?.let {
+                    credentialCleaner.revokeGmailCredential(it).awaitSingleOrNull()
+                }
             } catch (error: Throwable) {
                 throw PrivacyPostCommitException(error)
             }

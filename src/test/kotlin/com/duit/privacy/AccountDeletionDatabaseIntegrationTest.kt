@@ -279,6 +279,7 @@ class AccountDeletionDatabaseIntegrationTest {
         "statement_uploads" to scalar("SELECT COUNT(*) FROM statement_uploads WHERE user_id = '$userId'"),
         "statement_rows" to scalar("SELECT COUNT(*) FROM statement_rows r JOIN statement_uploads u ON u.id=r.upload_id WHERE u.user_id = '$userId'"),
         "gmail_connections" to scalar("SELECT COUNT(*) FROM gmail_connections WHERE user_id = '$userId'"),
+        "drive_connections" to scalar("SELECT COUNT(*) FROM drive_connections WHERE user_id = '$userId'"),
         "email_extractions" to scalar("SELECT COUNT(*) FROM email_extractions WHERE user_id = '$userId'"),
         "user_merchant_category_preferences" to scalar("SELECT COUNT(*) FROM user_merchant_category_preferences WHERE user_id = '$userId'")
     )
@@ -303,6 +304,7 @@ class AccountDeletionDatabaseIntegrationTest {
         "statement_uploads" to fingerprints("SELECT * FROM statement_uploads WHERE user_id = '$userId'"),
         "statement_rows" to fingerprints("SELECT r.* FROM statement_rows r JOIN statement_uploads u ON u.id=r.upload_id WHERE u.user_id = '$userId'"),
         "gmail_connections" to fingerprints("SELECT * FROM gmail_connections WHERE user_id = '$userId'"),
+        "drive_connections" to fingerprints("SELECT * FROM drive_connections WHERE user_id = '$userId'"),
         "email_extractions" to fingerprints("SELECT * FROM email_extractions WHERE user_id = '$userId'"),
         "user_merchant_category_preferences" to fingerprints("SELECT * FROM user_merchant_category_preferences WHERE user_id = '$userId'")
     )
@@ -450,6 +452,8 @@ class AccountDeletionDatabaseIntegrationTest {
               INSERT INTO gmail_connections(id,user_id,provider_email,encrypted_refresh_token,scopes) VALUES
                 ('83000000-0000-0000-0000-000000000023','$USER_A','a@gmail.test','encrypted-a','gmail.readonly'),
                 ('84000000-0000-0000-0000-000000000024','$USER_B','b@gmail.test','encrypted-b','gmail.readonly');
+              INSERT INTO drive_connections(user_id,encrypted_refresh_token) VALUES
+                ('$USER_A','encrypted-drive-a'),('$USER_B','encrypted-drive-b');
               INSERT INTO email_extractions(id,user_id,gmail_message_id,sender,subject,received_at,merchant_name,amount,currency,occurred_at,suggested_category_id,status,transaction_id,transaction_occurred_at) VALUES
                 ('85000000-0000-0000-0000-000000000025','$USER_A','message-a','sender-a','subject-a','2026-01-01','Shared merchant',10,'MYR','2026-01-01',food,'confirmed','$TX_A','2026-01-01T00:00:00Z'),
                 ('86000000-0000-0000-0000-000000000026','$USER_B','message-b','sender-b','subject-b','2026-01-02','Shared merchant',20,'MYR','2026-01-02',food,'confirmed','$TX_B','2026-01-02T00:00:00Z');
@@ -512,6 +516,8 @@ class AccountDeletionDatabaseIntegrationTest {
             PersonalDataTable("statement_uploads", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "statement-imports.json"),
             PersonalDataTable("statement_rows", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "statement-rows.json"),
             PersonalDataTable("gmail_connections", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "gmail.json"),
+            // Holds only the encrypted token, which an export must never contain.
+            PersonalDataTable("drive_connections", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
             PersonalDataTable("email_extractions", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "gmail.json"),
             PersonalDataTable("gmail_source_tombstones", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
             PersonalDataTable("financial_idempotency_records", PersonalDataLifecycle.DELETION_ONLY_INFRASTRUCTURE, "user_id"),
