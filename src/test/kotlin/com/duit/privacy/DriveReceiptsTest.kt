@@ -1,6 +1,8 @@
 package com.duit.privacy
 
 import com.duit.gmail.GmailTokenEncryptionService
+import com.duit.provider.ProviderFailure
+import com.duit.provider.ProviderFailureReason
 import com.duit.receipt.ReceiptProcessingException
 import com.duit.receipt.ReceiptService
 import com.duit.transaction.TransactionResponse
@@ -84,13 +86,29 @@ class DriveReceiptsTest {
     @Test
     fun `revoked or expired access asks the user to reconnect and forgets the token`() {
         every { connections.receipt(receiptId, user) } returns Mono.just(source())
-        every { connections.encryptedToken(user) } returns Mono.just(encryption.encrypt("refresh"))
+        val stored = encryption.encrypt("refresh")
+        every { connections.encryptedToken(user) } returns Mono.just(stored)
         every { drive.refresh("refresh") } returns Mono.error(DriveReconnectException())
-        every { connections.delete(user) } returns Mono.just(1L)
+        every { connections.delete(user, stored) } returns Mono.just(1L)
 
         assertEquals(DriveReceiptResponse("reconnect"), save())
-        verify { connections.delete(user) }
+        verify { connections.delete(user, stored) }
         verify(exactly = 0) { drive.folderPath(any(), any()) }
+    }
+
+    @Test
+    fun `a server mistake never costs the user their connection`() {
+        every { connections.receipt(receiptId, user) } returns Mono.just(source())
+        every { connections.encryptedToken(user) } returns Mono.just(encryption.encrypt("refresh"))
+        every { drive.refresh("refresh") } returns Mono.error(ProviderFailure(ProviderFailureReason.REAUTH_REQUIRED, 401))
+        assertThrows<ProviderFailure> { save() }
+
+        // Encrypted with another key, as after a bad deploy.
+        val otherKey = GmailTokenEncryptionService(Base64.getEncoder().encodeToString(ByteArray(32) { 9 }))
+        every { connections.encryptedToken(user) } returns Mono.just(otherKey.encrypt("refresh"))
+        assertThrows<ProviderFailure> { save() }
+
+        verify(exactly = 0) { connections.delete(any(), any()) }
     }
 
     @Test
@@ -150,7 +168,8 @@ class DriveReceiptsTest {
             uploaded = exchange.requestBody.readAllBytes()
             reply(exchange, 200, """{"id":"photo-file-1"}""")
         }
-        server.createContext("/token") { exchange -> reply(exchange, 400, """{"error":"invalid_grant"}""") }
+        var tokenStatus = 400
+        server.createContext("/token") { exchange -> reply(exchange, tokenStatus, """{"error":"refused"}""") }
         server.start()
         try {
             val base = "http://127.0.0.1:${server.address.port}"
@@ -170,6 +189,8 @@ class DriveReceiptsTest {
             assertTrue("\"parents\":[\"receipts-folder-1\"]" in text)
 
             StepVerifier.create(client.refresh("revoked")).expectError(DriveReconnectException::class.java).verify()
+            tokenStatus = 401 // invalid_client: Duit's secret, not the user's access
+            StepVerifier.create(client.refresh("fine")).expectError(ProviderFailure::class.java).verify()
         } finally { server.stop(0) }
     }
 }

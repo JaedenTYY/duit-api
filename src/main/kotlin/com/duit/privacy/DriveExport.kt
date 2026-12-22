@@ -203,7 +203,8 @@ class GoogleDriveClient(
             .map { it.accessToken.takeIf(String::isNotBlank) ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
             .onErrorMap { error ->
                 // invalid_grant (400): revoked, or expired after 7 days while the Google app is in Testing.
-                if (error is ProviderFailure && (error.status == 400 || error.reason == ProviderFailureReason.REAUTH_REQUIRED)) DriveReconnectException()
+                // 401 is invalid_client: Duit's own secret is wrong, which says nothing about the user's access.
+                if (error is ProviderFailure && error.status == 400) DriveReconnectException()
                 else error
             }
     }
