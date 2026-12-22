@@ -1,7 +1,7 @@
 package com.duit.auth
 
 import com.duit.email.AzureEmailClient
-import com.duit.email.EmailMessage
+import com.duit.email.duitEmail
 import com.duit.provider.ProviderFailure
 import com.duit.provider.ProviderFailureReason
 import com.duit.user.UserRepository
@@ -85,22 +85,21 @@ class PasswordResetService(
         mono { work() }.subscribe({}, { log.warn("Could not send {}: {}", what, it.javaClass.simpleName) })
     }
 
-    private fun linkEmail(to: String, link: String) = EmailMessage(
+    private fun linkEmail(to: String, link: String) = duitEmail(
         to = to,
-        subject = "Reset your Duit password",
-        plainText = "Someone asked to reset the password for your Duit account.\n\n" +
-            "Choose a new password: $link\n\nThe link works once and expires in 30 minutes. " +
-            "If this wasn't you, ignore this email and your password stays the same.",
-        html = "<p>Someone asked to reset the password for your Duit account.</p>" +
-            "<p><a href=\"$link\">Choose a new password</a></p><p>The link works once and expires in 30 minutes. " +
-            "If this wasn't you, ignore this email and your password stays the same.</p>"
+        title = "Reset your Duit password",
+        intro = "We got a request to reset the password for your Duit account. Use the button to choose a new one.",
+        button = "Choose a new password" to link,
+        note = "The link works once and expires in 30 minutes. If this wasn't you, ignore this email and your password stays the same."
     )
 
-    private fun changedEmail(to: String): EmailMessage {
-        val text = "Your Duit password was changed, and Duit signed you out on every device. " +
-            "If this wasn't you, use \"Forgot password?\" on the sign-in page to choose a new one now."
-        return EmailMessage(to, "Your Duit password was changed", text, "<p>$text</p>")
-    }
+    private fun changedEmail(to: String) = duitEmail(
+        to = to,
+        title = "Your Duit password was changed",
+        intro = "Your password was changed and you were signed out on every device. Sign in again with the new password.",
+        button = null,
+        note = "If this wasn't you, use \"Forgot password?\" on the sign-in page to choose a new one now."
+    )
 
     companion object {
         val LINK_TTL: Duration = Duration.ofMinutes(30)
