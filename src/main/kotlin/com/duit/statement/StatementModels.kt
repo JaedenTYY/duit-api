@@ -124,6 +124,9 @@ fun StatementRow.toResponse() = StatementRowResponse(
     transactionOccurredAt = transactionOccurredAt
 )
 
-class StatementValidationException(message: String) : RuntimeException(message)
+open class StatementValidationException(message: String) : RuntimeException(message)
+
+/** The statement itself is the problem, so the user is told why; other bad rows are the AI's mistake. */
+class StatementContentException(message: String) : StatementValidationException(message)
 class StatementNotFoundException(message: String) : RuntimeException(message)
 class StatementConflictException(message: String) : RuntimeException(message)

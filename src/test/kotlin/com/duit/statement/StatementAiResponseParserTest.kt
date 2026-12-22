@@ -93,6 +93,25 @@ class StatementAiResponseParserTest {
             .expectErrorMessage("AI statement row 1 has an unsupported currency")
             .verify()
     }
+
+    @Test
+    fun `a row dated after today is refused because its year was read wrong`() {
+        val today = java.time.LocalDate.parse("2026-12-22")
+        fun row(date: String) = """{"rows":[{"date":"$date","description":"GRAB","merchantName":"Grab","amount":22.40,"currency":"MYR","direction":"debit"}]}"""
+
+        assertEquals(1, provider.parseOn(row("2026-12-22"), today).size)
+        val error = org.junit.jupiter.api.assertThrows<StatementValidationException> { provider.parseOn(row("2027-01-01"), today) }
+        assertEquals("Statement row 1 is dated after today. Check the statement period and try again.", error.message)
+    }
+
+    @Test
+    fun `the prompt gives today's date and asks for the transaction date`() {
+        val prompt = provider.promptOn("statement text", java.time.LocalDate.parse("2026-12-22"))
+
+        org.junit.jupiter.api.Assertions.assertTrue("Today is 2026-12-22." in prompt)
+        org.junit.jupiter.api.Assertions.assertTrue("use the transaction date" in prompt)
+        org.junit.jupiter.api.Assertions.assertTrue("take the year from the statement period" in prompt)
+    }
 }
 
 private class TestJsonStatementProvider :
@@ -100,4 +119,6 @@ private class TestJsonStatementProvider :
     override val name = "test"
     override fun parse(rawText: String): Mono<List<StatementDraftRow>> =
         Mono.fromCallable { parsePayload(rawText) }
+    fun parseOn(rawJson: String, today: java.time.LocalDate) = parsePayload(rawJson, today)
+    fun promptOn(rawText: String, today: java.time.LocalDate) = prompt(rawText, today)
 }
