@@ -63,7 +63,8 @@ val PROVIDER_OPERATION_BUDGET_SECONDS = mapOf(
     "statement-processing" to 250L,
     "gmail-sync" to 250L,
     "insight-generation" to 90L,
-    "merchant-semantic" to 20L
+    "merchant-semantic" to 20L,
+    "drive-receipt" to 110L
 )
 
 internal suspend fun currentProviderDeadlineNanos(): Long? =
