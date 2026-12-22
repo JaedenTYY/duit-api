@@ -96,6 +96,7 @@ object RateLimitPolicyNames {
     const val INSIGHT_GENERATION = "insight-generation"
     const val GMAIL_SYNC = "gmail-sync"
     const val MERCHANT_SEMANTIC = "merchant-semantic"
+    const val DRIVE_RECEIPT = "drive-receipt"
     const val GUEST_READ_IP = "guest-read-ip"
     const val GUEST_READ_TOKEN_IP = "guest-read-token-ip"
     const val GUEST_WRITE_IP = "guest-write-ip"
@@ -118,6 +119,7 @@ object RateLimitPolicyNames {
         INSIGHT_GENERATION,
         GMAIL_SYNC,
         MERCHANT_SEMANTIC,
+        DRIVE_RECEIPT,
         GUEST_READ_IP,
         GUEST_READ_TOKEN_IP,
         GUEST_WRITE_IP,

@@ -220,6 +220,15 @@ app:
         concurrency-lease-duration: ${RATE_LIMIT_MERCHANT_LEASE:30s}
         failure-mode: FAIL_CLOSED
         identity-strategy: USER
+      drive-receipt:
+        capacity: ${RATE_LIMIT_DRIVE_RECEIPT_CAPACITY:20}
+        refill-tokens: ${RATE_LIMIT_DRIVE_RECEIPT_REFILL_TOKENS:20}
+        refill-period: ${RATE_LIMIT_DRIVE_RECEIPT_REFILL_PERIOD:1h}
+        concurrency-limit: ${RATE_LIMIT_DRIVE_RECEIPT_USER_CONCURRENCY:1}
+        global-concurrency-limit: ${RATE_LIMIT_DRIVE_RECEIPT_GLOBAL_CONCURRENCY:4}
+        concurrency-lease-duration: ${RATE_LIMIT_DRIVE_RECEIPT_LEASE:2m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: USER
       guest-read-ip:
         capacity: ${RATE_LIMIT_GUEST_READ_IP_CAPACITY:120}
         refill-tokens: ${RATE_LIMIT_GUEST_READ_IP_REFILL_TOKENS:120}

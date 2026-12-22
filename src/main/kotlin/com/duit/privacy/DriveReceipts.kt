@@ -4,6 +4,12 @@ import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
 import com.duit.gmail.GmailConnectionException
 import com.duit.gmail.GmailTokenEncryptionService
+import com.duit.provider.ProviderFailure
+import com.duit.provider.ProviderFailureReason
+import com.duit.ratelimit.RateLimitCoordinator
+import com.duit.ratelimit.RateLimitPolicyNames
+import com.duit.ratelimit.RateLimitSubject
+import com.duit.ratelimit.RateLimitSubjectTypes
 import com.duit.receipt.ExtractedReceiptData
 import com.duit.receipt.ReceiptProcessingException
 import com.duit.receipt.ReceiptService
@@ -65,8 +71,10 @@ class DriveConnectionRepository(private val db: DatabaseClient) {
             """.trimIndent()
         ).bind("userId", userId).bind("token", encryptedToken).fetch().rowsUpdated().then()
 
-    fun delete(userId: UUID): Mono<Long> =
-        db.sql("DELETE FROM drive_connections WHERE user_id = :userId").bind("userId", userId).fetch().rowsUpdated()
+    /** Only while it still holds [encryptedToken], so a connection the user has just renewed is kept. */
+    fun delete(userId: UUID, encryptedToken: String): Mono<Long> =
+        db.sql("DELETE FROM drive_connections WHERE user_id = :userId AND encrypted_refresh_token = :token")
+            .bind("userId", userId).bind("token", encryptedToken).fetch().rowsUpdated()
 
     fun receipt(extractionId: UUID, userId: UUID): Mono<DriveReceiptSource> =
         db.sql(
@@ -127,7 +135,7 @@ class DriveReceiptService(
     /** Forgets the token first, so Drive is off even if Google's revoke call fails. */
     fun disconnect(userId: UUID): Mono<Void> =
         connections.encryptedToken(userId).flatMap { encrypted ->
-            connections.delete(userId).then(
+            connections.delete(userId, encrypted).then(
                 Mono.fromCallable { encryption.decrypt(encrypted) }.flatMap(drive::revoke)
                     .onErrorResume { failure -> logger.warn("Drive revoke did not complete: {}", failure.javaClass.simpleName); Mono.empty() }
             )
@@ -147,20 +155,17 @@ class DriveReceiptService(
         val accessToken = try {
             drive.refresh(encryption.decrypt(encrypted)).awaitSingle()
         } catch (_: DriveReconnectException) {
-            return reconnect(userId)
+            connections.delete(userId, encrypted).awaitSingle()
+            return DriveReceiptResponse("reconnect")
         } catch (_: GmailConnectionException) {
-            return reconnect(userId) // the stored token no longer decrypts
+            // Usually a wrong encryption key on the server, so the connection is kept for when it is fixed.
+            throw ProviderFailure(ProviderFailureReason.CONFIGURATION)
         }
 
         val (day, name) = describe(userId, receipt)
         val folder = drive.folderPath(accessToken, listOf(DriveExportService.DUIT_FOLDER, "Receipts", "${day.year}", "%02d".format(day.monthValue))).awaitSingle()
         val fileId = drive.uploadFile(accessToken, "$name.${extension(contentType)}", contentType.substringBefore(';').trim(), bytes, folder).awaitSingle()
         return DriveReceiptResponse("saved", connections.markSaved(extractionId, userId, fileId).awaitSingle())
-    }
-
-    private suspend fun reconnect(userId: UUID): DriveReceiptResponse {
-        connections.delete(userId).awaitSingle()
-        return DriveReceiptResponse("reconnect")
     }
 
     /** The day it was paid, and a file name like "2026-12-18 · Ikan Bakar Pak Din · RM84.10". Prefers what the user confirmed. */
@@ -206,7 +211,8 @@ class DriveReceiptService(
 class DriveReceiptController(
     private val exports: DriveExportService,
     private val service: DriveReceiptService,
-    private val uploadReader: ReceiptUploadReader
+    private val uploadReader: ReceiptUploadReader,
+    private val rateLimits: RateLimitCoordinator
 ) {
     @GetMapping("/status")
     @Operation(operationId = "driveStatus", summary = "Whether receipt photos are saved to Google Drive")
@@ -223,7 +229,6 @@ class DriveReceiptController(
     fun disconnect(@AuthenticationPrincipal userId: UUID, exchange: ServerWebExchange): Mono<ApiResponse<DriveStatusResponse>> =
         service.disconnect(userId).thenReturn(DriveStatusResponse(false).toApiResponse(exchange))
 
-    // shortcut: rides the general per-user limit; give it its own upload policy if photo re-sends are abused.
     @PostMapping("/receipts/{extractionId}", consumes = [MediaType.MULTIPART_FORM_DATA_VALUE])
     @Operation(
         operationId = "saveReceiptToDrive",
@@ -239,8 +244,10 @@ class DriveReceiptController(
         @PathVariable extractionId: UUID,
         @RequestPart("file") file: FilePart,
         exchange: ServerWebExchange
-    ): ApiResponse<DriveReceiptResponse> {
-        val upload = uploadReader.read(file)
-        return service.save(userId, extractionId, upload.bytes, upload.contentType).toApiResponse(exchange)
-    }
+    ): ApiResponse<DriveReceiptResponse> =
+        // A photo is held in memory twice while it uploads, so only a few may run at once.
+        rateLimits.protectSuspend(RateLimitPolicyNames.DRIVE_RECEIPT, RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString())) {
+            val upload = uploadReader.read(file)
+            service.save(userId, extractionId, upload.bytes, upload.contentType)
+        }.toApiResponse(exchange)
 }

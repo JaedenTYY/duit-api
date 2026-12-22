@@ -21,6 +21,7 @@ API instances.
 | `POST /auth/logout` | Cookie + CSRF | family revocation | IP | `auth-logout-ip` |
 | `POST /receipt/upload`, `POST /bills/from-receipt` | User | Multipart body + OCR + extraction AI | User | early `receipt-processing` bucket, then quota + user/global lease |
 | `POST /statements/upload` | User | Multipart body + PDF + categorisation | User | early `statement-processing` bucket, then quota + user/global lease |
+| `POST /drive/receipts/{id}` | User | Multipart body + Google Drive upload | User | `drive-receipt` + user/global lease |
 | `POST /insights/generate` | User | aggregation + AI | User | `insight-generation` + quota + user/global lease |
 | `POST /gmail/sync` | User | provider + parsing | User | `gmail-sync` + quota + user/global lease |
 | `POST /privacy/export` | User + password + CSRF | BCrypt, database scan, ZIP and disk | User | `privacy-export-user` + daily quota + user/global lease |
