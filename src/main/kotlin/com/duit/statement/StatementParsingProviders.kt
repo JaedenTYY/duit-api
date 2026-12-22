@@ -24,7 +24,7 @@ interface StatementParsingProvider {
 abstract class JsonAiStatementParsingProvider(
     private val objectMapper: ObjectMapper
 ) : StatementParsingProvider {
-    protected fun parsePayload(rawJson: String): List<StatementDraftRow> {
+    protected fun parsePayload(rawJson: String, today: LocalDate = LocalDate.now(STATEMENT_ZONE)): List<StatementDraftRow> {
         val payload = try {
             objectMapper.readerFor(StatementAiPayload::class.java)
                 .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
@@ -34,13 +34,17 @@ abstract class JsonAiStatementParsingProvider(
         } ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         if (payload.rows.size > 500) throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         if (payload.rows.isEmpty()) {
-            throw StatementValidationException("No transaction rows were found in the statement")
+            throw StatementContentException("No transaction rows were found in the statement")
         }
         return payload.rows.mapIndexed { index, row ->
             val date = try {
                 LocalDate.parse(row.date)
             } catch (error: Exception) {
                 throw StatementValidationException("AI statement row ${index + 1} has an invalid date")
+            }
+            // A statement cannot hold tomorrow's spending; a later date means the year was read wrong.
+            if (date.isAfter(today)) {
+                throw StatementContentException("Statement row ${index + 1} is dated after today. Check the statement period and try again.")
             }
             val amount = row.amount ?: throw StatementValidationException(
                 "AI statement row ${index + 1} has an invalid amount"
@@ -73,6 +77,8 @@ abstract class JsonAiStatementParsingProvider(
         }
     }
 
+    protected fun isAiMistake(error: Throwable) = error is StatementValidationException && error !is StatementContentException
+
     private fun required(value: String?, field: String, index: Int, maxLength: Int): String {
         val normalized = value?.trim().orEmpty()
         if (normalized.isEmpty() || normalized.length > maxLength) {
@@ -81,8 +87,8 @@ abstract class JsonAiStatementParsingProvider(
         return normalized
     }
 
-    protected fun prompt(rawText: String) = """
-        Extract bank statement transaction rows from the text below.
+    protected fun prompt(rawText: String, today: LocalDate = LocalDate.now(STATEMENT_ZONE)) = """
+        Extract bank statement transaction rows from the text below. Today is $today.
         Return only valid JSON in this exact shape:
         {
           "rows": [{
@@ -95,6 +101,8 @@ abstract class JsonAiStatementParsingProvider(
           }]
         }
         Amount must always be positive. Use direction to distinguish money out from money in.
+        When a row shows both a transaction date and a posting date, use the transaction date.
+        When a date has no year, take the year from the statement period; no row is after today.
         Do not invent missing rows or account details.
 
         Statement text:
@@ -141,7 +149,7 @@ class QwenStatementParsingProvider(
                     ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
             .map(::parsePayload)
-            .onErrorMap(StatementValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+            .onErrorMap(::isAiMistake) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
     }
 }
 
@@ -179,7 +187,7 @@ class ClaudeStatementParsingProvider(
                     ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
             .map(::parsePayload)
-            .onErrorMap(StatementValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+            .onErrorMap(::isAiMistake) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
     }
 }
 
@@ -193,7 +201,7 @@ class GeminiStatementParsingProvider(
     override fun parse(rawText: String): Mono<List<StatementDraftRow>> =
         transport.generate("$SYSTEM_PROMPT Include every transaction row.", prompt(rawText), 32_768)
             .map(::parsePayload)
-            .onErrorMap(StatementValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+            .onErrorMap(::isAiMistake) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
 }
 
 @Service
