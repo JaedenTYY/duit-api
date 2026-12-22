@@ -208,8 +208,10 @@ account deletion.
 | Qwen | Receipt, statement and Gmail JSON providers; extracted OCR/statement/eReceipt text | HTTPS WebClient with provider API key; no explicit per-request timeout is currently configured | Parsed business fields persist; provider bodies/errors are not logged |
 | Gemini | `GeminiAiExtractionProvider`; extracted receipt OCR text | HTTPS WebClient; receipt request timeout defaults to 30 seconds | Parsed receipt data persists; response/error bodies are not logged |
 | Claude | Receipt, statement and Gmail JSON providers; extracted source text | HTTPS WebClient with `x-api-key`; no explicit per-request timeout is currently configured | Parsed business fields persist; provider bodies/errors are not logged |
+| Azure Communication Services | `AzureEmailClient.send`; account email address and the password reset or password changed message | HTTPS WebClient signed with the resource key; 20 seconds, never retried | Nothing is stored by Duit. Failures are logged without the address, the link or the provider response |
 
-Provider requests do not add user UUIDs, Duit account email, JWTs, refresh
+Apart from Azure Communication Services, which needs the address to deliver to,
+provider requests do not add user UUIDs, Duit account email, JWTs, refresh
 tokens, browser cookies, request correlation IDs, Redis identities, or unrelated
 Authorization metadata. The only Authorization/API-key header is the provider
 credential required for that provider. Tests inspect receipt, statement, and
@@ -241,6 +243,7 @@ legacy V1–V11 values remain personal data and are included in export/deletion.
 | Export ZIP | Download lifetime; failed/cancelled/completed stream cleanup; matching stale files after 24 hours by default |
 | Refresh family and consumed set | Configured absolute family timeout, 30 days by default |
 | Duplicate refresh retry value | 30 seconds by default, encrypted |
+| Password reset link (HMAC, user ID and password fingerprint) | 30 minutes |
 | Gmail OAuth state | 10 minutes and one-time consumption |
 | Deletion marker | Maximum of refresh absolute timeout and access-token lifetime plus skew |
 | Expired guest bill access | Guest access is denied according to `bills.expires_at`; expiry does not physically delete the bill, items, participants or claims |

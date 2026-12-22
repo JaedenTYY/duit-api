@@ -113,6 +113,9 @@ enum class RateLimitIdentityStrategy {
     EMAIL_AND_IP {
         override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.EMAIL_AND_IP)
     },
+    EMAIL {
+        override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.EMAIL)
+    },
     USER {
         override val permittedSubjectTypes = setOf(RateLimitSubjectTypes.USER)
     },

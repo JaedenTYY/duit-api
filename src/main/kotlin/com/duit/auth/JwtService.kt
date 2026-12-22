@@ -3,6 +3,7 @@ package com.duit.auth
 import io.jsonwebtoken.Jwts
 import io.jsonwebtoken.MalformedJwtException
 import io.jsonwebtoken.security.Keys
+import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 import org.springframework.stereotype.Service
@@ -102,8 +103,29 @@ class JwtService(
             .awaitSingleOrNull()
     }
 
-    suspend fun isTokenBlocked(jti: String): Boolean =
-        redisTemplate.hasKey("blocklist:$jti").awaitSingleOrNull() ?: false
+    /**
+     * For a password reset: ends every access token the user already holds. Tokens carry whole seconds, so one
+     * issued later in this same second ends too; the browser refreshes it like any expired token.
+     */
+    suspend fun blockTokensIssuedUntilNow(userId: UUID) {
+        redisTemplate.opsForValue()
+            .set(
+                cutoffKey(userId),
+                clock.instant().epochSecond.toString(),
+                Duration.ofSeconds(properties.expirySeconds + properties.allowedClockSkewSeconds + 1)
+            )
+            .awaitSingleOrNull()
+    }
+
+    suspend fun isTokenBlocked(token: ValidatedAccessToken): Boolean {
+        // Redis answers null for each key that is not set.
+        val (blocked, cutoff) = redisTemplate.opsForValue()
+            .multiGet(listOf("blocklist:${token.jti}", cutoffKey(token.userId)))
+            .awaitSingle() as List<String?>
+        return blocked != null || (cutoff != null && token.issuedAt.epochSecond <= cutoff.toLong())
+    }
+
+    private fun cutoffKey(userId: UUID) = "tokens-valid-after:$userId"
 
     companion object {
         const val TOKEN_TYPE_CLAIM = "token_type"

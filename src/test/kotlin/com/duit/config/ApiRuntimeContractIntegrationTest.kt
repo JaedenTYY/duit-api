@@ -48,7 +48,7 @@ class ApiRuntimeContractIntegrationTest {
             expiresAt = Instant.parse("2026-07-28T00:00:00Z"),
             acceptedUntil = Instant.parse("2026-07-28T00:00:30Z")
         )
-        coEvery { jwtService.isTokenBlocked("api-contract-jti") } returns false
+        coEvery { jwtService.isTokenBlocked(match { it.jti == "api-contract-jti" }) } returns false
         every { deletionMarkerStore.isMarked(any()) } returns reactor.core.publisher.Mono.just(false)
     }
 

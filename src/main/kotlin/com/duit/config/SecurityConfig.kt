@@ -138,7 +138,7 @@ class SecurityConfig(
                 try {
                     val validatedToken = jwtService.validateAccessToken(token)
 
-                    mono { jwtService.isTokenBlocked(validatedToken.jti) }
+                    mono { jwtService.isTokenBlocked(validatedToken) }
                         .onErrorReturn(true)
                         .flatMap { blocked ->
                             if (blocked) Mono.just(true)

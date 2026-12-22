@@ -54,6 +54,18 @@ class ProviderConfigurationTest {
     }
 
     @Test
+    fun `email needs an HTTPS reset page in production`() {
+        fun validate(resetUrl: String) = ProviderConfigurationValidator(
+            syntheticEnvironment().withProperty("email.azure.endpoint", "https://mail.example.test")
+                .withProperty("email.password-reset-url", resetUrl).apply { setActiveProfiles("prod") }
+        ).validate()
+        validate("https://app.example.test/reset-password")
+        for (invalid in listOf("", "http://app.example.test/reset-password", "https://localhost/reset-password")) {
+            assertThrows(IllegalArgumentException::class.java) { validate(invalid) }
+        }
+    }
+
+    @Test
     fun `selected Gemini requires valid credentials URL and limits without live calls`() {
         val env = syntheticEnvironment().withProperty("gemini.api-key", "")
             .withProperty("gemini.model", "gemini-test")

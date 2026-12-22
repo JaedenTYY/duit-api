@@ -47,7 +47,7 @@ class RateLimitSecurityChainIntegrationTest {
             Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2030-01-01T00:00:00Z"),
             Instant.parse("2030-01-01T00:00:30Z")
         )
-        coEvery { jwtService.isTokenBlocked("chain-test") } returns false
+        coEvery { jwtService.isTokenBlocked(match { it.jti == "chain-test" }) } returns false
         every { deletionMarkerStore.isMarked(any()) } returns Mono.just(false)
     }
 

@@ -157,6 +157,30 @@ Logout uses `auth-logout-ip`. Limiter identities are HMAC-derived; cookie
 values never appear in Redis keys, logs, metrics, or errors. These operations
 fail closed when Redis is unavailable.
 
+## Password reset
+
+`POST /auth/password-reset/request` gives the same `202` for every address and
+does the lookup and the email after replying, so neither the answer nor its
+timing shows whether an account exists. Failures are logged without the address
+or the link.
+
+- The link is `PASSWORD_RESET_URL#token=...`. The part after `#` never reaches a
+  server log or a `Referer` header, and only a `POST` uses the link, so an inbox
+  scanner that opens it cannot use it up.
+- Redis keeps an HMAC of the 256-bit code for 30 minutes, with the user ID and an
+  HMAC of the current password hash. Changing the password ends every link sent
+  before it, and the conditional `UPDATE` lets only one of two uses at once win.
+- A reset deletes every refresh family and writes `tokens-valid-after:<user>`,
+  which JWT authentication checks fail-closed, for one access-token lifetime plus
+  skew. This happens before the database commit: if Redis fails, the old password
+  and the link still work and the user can try again.
+- The user is not signed in by the link, and gets a second email saying the
+  password changed.
+
+Known limits: a sign-in with the old password that is already running when the
+reset commits can still finish, and an API restart in the seconds after a request
+can lose that email.
+
 ## Frontend storage and coordination
 
 The Vue auth store holds access token, user, and expiry only in memory.

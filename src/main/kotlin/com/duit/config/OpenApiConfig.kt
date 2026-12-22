@@ -241,6 +241,8 @@ class OpenApiConfig {
         listOf(
             "/auth/register" to "post",
             "/auth/login" to "post",
+            "/auth/password-reset/request" to "post",
+            "/auth/password-reset/confirm" to "post",
             "/transactions" to "post",
             "/receipt/upload" to "post",
             "/statements/upload" to "post",
