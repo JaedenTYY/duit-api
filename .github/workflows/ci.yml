@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+      - uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
       - name: Set up Java 21
         uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
         with:
@@ -53,7 +53,7 @@ jobs:
         run: test -f build/reports/hst/evaluation.txt
       - name: Upload unit-test report
         if: always() && hashFiles('build/reports/tests/test/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: duit-api-unit-tests-${{ github.sha }}
           path: build/reports/tests/test
@@ -61,7 +61,7 @@ jobs:
           retention-days: 14
       - name: Upload HST evaluation report
         if: always() && hashFiles('build/reports/hst/evaluation.txt') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: duit-api-hst-evaluation-${{ github.sha }}
           path: build/reports/hst/evaluation.txt
@@ -69,7 +69,7 @@ jobs:
           retention-days: 14
       - name: Upload dependency-verification report
         if: failure() && hashFiles('build/reports/dependency-verification/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: duit-api-unit-dependency-verification-${{ github.sha }}
           path: build/reports/dependency-verification
@@ -81,7 +81,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+      - uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
       - name: Set up Java 21
         uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
         with:
@@ -94,7 +94,7 @@ jobs:
         run: test -d build/reports/tests/redisIntegrationTest
       - name: Upload Redis integration-test report
         if: always() && hashFiles('build/reports/tests/redisIntegrationTest/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: duit-api-redis-integration-${{ github.sha }}
           path: build/reports/tests/redisIntegrationTest
@@ -102,7 +102,7 @@ jobs:
           retention-days: 14
       - name: Upload dependency-verification report
         if: failure() && hashFiles('build/reports/dependency-verification/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: duit-api-redis-dependency-verification-${{ github.sha }}
           path: build/reports/dependency-verification
@@ -114,7 +114,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: gradle/actions/wrapper-validation@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+      - uses: gradle/actions/wrapper-validation@3f5f9adaf7d9fecd50b5935e54106014257a94e6 # v6.4.0
       - name: Set up Java 21
         uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
         with:
@@ -127,7 +127,7 @@ jobs:
         run: test -d build/reports/tests/databaseIntegrationTest
       - name: Upload PostgreSQL integration-test report
         if: always() && hashFiles('build/reports/tests/databaseIntegrationTest/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: duit-api-postgres-integration-${{ github.sha }}
           path: build/reports/tests/databaseIntegrationTest
@@ -135,7 +135,7 @@ jobs:
           retention-days: 14
       - name: Upload dependency-verification report
         if: failure() && hashFiles('build/reports/dependency-verification/**') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: duit-api-postgres-dependency-verification-${{ github.sha }}
           path: build/reports/dependency-verification
@@ -166,7 +166,7 @@ jobs:
         run: test -f services/ocr/build/reports/pytest.xml
       - name: Upload OCR test report
         if: always() && hashFiles('services/ocr/build/reports/pytest.xml') != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: duit-ocr-pytest-${{ github.sha }}
           path: services/ocr/build/reports/pytest.xml
