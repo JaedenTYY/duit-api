@@ -1,0 +1,49 @@
+name: "Technical debt"
+description: "Document maintainability or reliability work with a concrete impact."
+labels: ["technical-debt", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic data and redact sensitive details. Follow the [private security reporting instructions](https://github.com/JaedenTYY/duit-api/security/policy) for suspected vulnerabilities."
+  - type: textarea
+    id: current
+    attributes:
+      label: "Current implementation"
+      description: "Link the relevant code or document."
+    validations:
+      required: true
+  - type: textarea
+    id: concern
+    attributes:
+      label: "Technical concern"
+      description: "Describe the concrete concern and current evidence."
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: "Impact"
+      description: "Explain the cost or risk of leaving it in place."
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: "Proposed improvement"
+      description: "Describe the smallest change worth trying."
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: "Regression risks"
+      description: "List behavior that must stay covered."
+    validations:
+      required: true
+  - type: textarea
+    id: validation
+    attributes:
+      label: "Validation requirements"
+      description: "Specify checks and evidence required for completion."
+    validations:
+      required: true

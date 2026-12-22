@@ -1,0 +1,70 @@
+name: "Research or AI experiment"
+description: "Define an evaluation that another contributor can reproduce."
+labels: ["research", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic data and redact sensitive details. Follow the [private security reporting instructions](https://github.com/JaedenTYY/duit-api/security/policy) for suspected vulnerabilities."
+  - type: textarea
+    id: question
+    attributes:
+      label: "Research question"
+      description: "Specify the decision or question this experiment addresses."
+    validations:
+      required: true
+  - type: textarea
+    id: hypothesis
+    attributes:
+      label: "Hypothesis"
+      description: "State a testable prediction."
+    validations:
+      required: true
+  - type: textarea
+    id: dataset
+    attributes:
+      label: "Dataset"
+      description: "Describe the source, provenance, splits and permitted use. Use synthetic or approved data."
+    validations:
+      required: true
+  - type: textarea
+    id: baseline
+    attributes:
+      label: "Baseline"
+      description: "Identify the comparison and its version."
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: "Proposed method"
+      description: "Describe model, version and configuration."
+    validations:
+      required: true
+  - type: textarea
+    id: metrics
+    attributes:
+      label: "Evaluation metrics"
+      description: "Specify success metrics and units."
+    validations:
+      required: true
+  - type: textarea
+    id: procedure
+    attributes:
+      label: "Experimental procedure"
+      description: "Describe sampling, runs and controls."
+    validations:
+      required: true
+  - type: textarea
+    id: deliverables
+    attributes:
+      label: "Expected deliverables"
+      description: "List the report, figures or reproducible artifacts."
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: "Reproducibility requirements"
+      description: "Capture commands, seeds, data versions and environment."
+    validations:
+      required: true
