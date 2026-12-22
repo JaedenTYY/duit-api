@@ -75,6 +75,11 @@ gmail:
   frontend-url: ${GMAIL_FRONTEND_URL:http://localhost:5173/gmail}
   token-encryption-key: ${GMAIL_TOKEN_ENCRYPTION_KEY:}
 
+drive:
+  redirect-uri: ${DRIVE_REDIRECT_URI:http://localhost:8080/drive/callback}
+  frontend-url: ${DRIVE_FRONTEND_URL:http://localhost:5173/settings/privacy}
+  upload-base-url: ${DRIVE_UPLOAD_BASE_URL:https://www.googleapis.com}
+
 qwen:
   embedding-model: ${QWEN_EMBEDDING_MODEL:text-embedding-v2}
   api-key: ${QWEN_API_KEY:}

@@ -71,6 +71,7 @@ class SecurityConfig(
                 exchanges
                     .pathMatchers("/auth/**").permitAll()
                     .pathMatchers("/gmail/callback").permitAll()
+                    .pathMatchers("/drive/callback").permitAll()
                     .pathMatchers("/guest/bills/**").permitAll()
                     .pathMatchers("/guest/split-groups/**").permitAll()
                     .pathMatchers(
