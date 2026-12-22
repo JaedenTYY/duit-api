@@ -348,6 +348,25 @@ class RateLimitCoordinatorTest {
         )
     }
 
+    @Test
+    fun `allowance reads both limits without using either`() {
+        every { store.peekToken(any(), any()) } returns Mono.just(
+            StoreRateDecision(false, 0, Duration.ofMinutes(9), now.plusSeconds(3600))
+        )
+        every { store.dailyQuota(any(), 3, any(), any(), false) } returns Mono.just(
+            StoreQuotaDecision(true, 2, Duration.ZERO, now.plusSeconds(100))
+        )
+
+        val left = coordinator.allowance("expensive", subject).block()!!
+
+        assertThat(left.dayLimit).isEqualTo(3)
+        assertThat(left.dayLeft).isEqualTo(2)
+        assertThat(left.dayResetsAt).isAfter(now).isBeforeOrEqualTo(now.plus(Duration.ofDays(1)))
+        assertThat(left.nextAt).isEqualTo(now.plus(Duration.ofMinutes(9)))
+        verify(exactly = 0) { store.consumeToken(any(), any()) }
+        verify(exactly = 0) { store.dailyQuota(any(), any(), any(), any(), true) }
+    }
+
     private fun awaitNoActiveLeases(store: TrackingRateLimitStore) {
         Flux.interval(Duration.ZERO, Duration.ofMillis(10))
             .filter { store.activeLeaseCount() == 0 }

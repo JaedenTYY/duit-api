@@ -13,6 +13,9 @@ import java.util.concurrent.TimeUnit
 interface RateLimitStore {
     fun consumeToken(key: String, policy: RateLimitPolicyProperties): Mono<StoreRateDecision>
 
+    /** What [consumeToken] would find now, without taking a token. */
+    fun peekToken(key: String, policy: RateLimitPolicyProperties): Mono<StoreRateDecision>
+
     fun dailyQuota(
         key: String,
         quota: Long,
@@ -60,15 +63,26 @@ class RedisRateLimitStore(
     override fun consumeToken(
         key: String,
         policy: RateLimitPolicyProperties
+    ): Mono<StoreRateDecision> = tokenBucket("token_bucket", key, policy, consume = true)
+
+    override fun peekToken(key: String, policy: RateLimitPolicyProperties): Mono<StoreRateDecision> =
+        tokenBucket("token_peek", key, policy, consume = false)
+
+    private fun tokenBucket(
+        operation: String,
+        key: String,
+        policy: RateLimitPolicyProperties,
+        consume: Boolean
     ): Mono<StoreRateDecision> =
-        timed("token_bucket") {
+        timed(operation) {
             redisTemplate.execute(
                 TOKEN_BUCKET_SCRIPT,
                 listOf("$KEY_PREFIX$key:bucket"),
                 listOf(
                     policy.capacity.toString(),
                     policy.refillTokens.toString(),
-                    policy.refillPeriod.toMillis().toString()
+                    policy.refillPeriod.toMillis().toString(),
+                    if (consume) "1" else "0"
                 )
             )
                 .single()
@@ -194,6 +208,7 @@ class RedisRateLimitStore(
             local capacity = tonumber(ARGV[1])
             local refillTokens = tonumber(ARGV[2])
             local refillPeriod = tonumber(ARGV[3])
+            local consume = ARGV[4] == '1'
             local values = redis.call('HMGET', KEYS[1], 'tokens', 'updated')
             local tokens = tonumber(values[1])
             local updated = tonumber(values[2])
@@ -206,16 +221,18 @@ class RedisRateLimitStore(
             local allowed = 0
             if tokens >= 1 then
                 allowed = 1
-                tokens = tokens - 1
+                if consume then tokens = tokens - 1 end
             end
             local retry = 0
             if allowed == 0 then
                 retry = math.ceil(((1 - tokens) * refillPeriod) / refillTokens)
             end
             local reset = now + math.ceil(((capacity - tokens) * refillPeriod) / refillTokens)
-            redis.call('HSET', KEYS[1], 'tokens', tokens, 'updated', now)
-            local retention = math.max(refillPeriod, math.ceil((capacity * refillPeriod / refillTokens) * 2))
-            redis.call('PEXPIRE', KEYS[1], retention)
+            if consume then
+                redis.call('HSET', KEYS[1], 'tokens', tokens, 'updated', now)
+                local retention = math.max(refillPeriod, math.ceil((capacity * refillPeriod / refillTokens) * 2))
+                redis.call('PEXPIRE', KEYS[1], retention)
+            end
             return table.concat({allowed, math.floor(tokens), retry, reset}, ',')
             """.trimIndent(),
             String::class.java

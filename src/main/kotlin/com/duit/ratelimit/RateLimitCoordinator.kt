@@ -52,6 +52,27 @@ class RateLimitCoordinator(
             }
     }
 
+    /** What [subject] has left under [policyName], without using any of it. Empty when there is no daily limit to show. */
+    fun allowance(policyName: String, subject: RateLimitSubject): Mono<RateLimitAllowance> {
+        if (!properties.enabled) return Mono.empty()
+        properties.validateSubject(policyName, subject)
+        val policy = properties.policy(policyName)
+        val quota = policy.dailyQuota ?: return Mono.empty()
+        val key = identityHasher.redisIdentity(policyName, subject)
+        val window = utcQuotaWindow()
+        return Mono.zip(
+            store.peekToken(key, policy),
+            store.dailyQuota(key, quota, window.ttl, window.resetAt, consume = false)
+        ) { bucket, day ->
+            RateLimitAllowance(
+                dayLimit = quota,
+                dayLeft = day.remaining,
+                dayResetsAt = window.resetAt,
+                nextAt = if (bucket.allowed) null else clock.instant().plus(bucket.retryAfter)
+            )
+        }.onErrorMap { RateLimitServiceUnavailableException(policyName, it) }
+    }
+
     fun checkAll(checks: List<RateLimitCheck>): Mono<RateLimitDecision> {
         require(checks.isNotEmpty()) { "At least one rate-limit check is required" }
         return Flux.fromIterable(checks)

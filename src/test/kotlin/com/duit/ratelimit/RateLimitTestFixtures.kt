@@ -21,6 +21,8 @@ internal class TrackingRateLimitStore(private val now: Instant) : RateLimitStore
         StoreRateDecision(true, policy.capacity - 1, Duration.ZERO, now.plus(policy.refillPeriod))
     )
 
+    override fun peekToken(key: String, policy: RateLimitPolicyProperties) = consumeToken(key, policy)
+
     override fun dailyQuota(
         key: String,
         quota: Long,

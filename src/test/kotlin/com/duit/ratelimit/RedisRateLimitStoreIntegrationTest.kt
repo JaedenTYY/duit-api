@@ -44,6 +44,18 @@ class RedisRateLimitStoreIntegrationTest {
     }
 
     @Test
+    fun `peeking reports what is left without using any`() {
+        val policy = policy(capacity = 2, refillTokens = 2, refillPeriod = Duration.ofHours(1))
+        repeat(5) { assertThat(store.peekToken("peek", policy).block()!!.remaining).isEqualTo(2) }
+        assertThat(store.consumeToken("peek", policy).block()!!.remaining).isEqualTo(1)
+        assertThat(store.peekToken("peek", policy).block()!!.remaining).isEqualTo(1)
+        store.consumeToken("peek", policy).block()
+        val empty = store.peekToken("peek", policy).block()!!
+        assertThat(empty.allowed).isFalse()
+        assertThat(empty.retryAfter).isBetween(Duration.ofMinutes(29), Duration.ofMinutes(30))
+    }
+
+    @Test
     fun `bucket refills and expired counter state recovers`() {
         val policy = policy(capacity = 1, refillTokens = 1, refillPeriod = Duration.ofMillis(150))
         assertThat(store.consumeToken("refill", policy).block()!!.allowed).isTrue()

@@ -53,6 +53,9 @@ private class InMemoryTokenBucketStore(
 ) : RateLimitStore {
     private val states = mutableMapOf<String, State>()
 
+    override fun peekToken(key: String, policy: RateLimitPolicyProperties): Mono<StoreRateDecision> =
+        Mono.error(UnsupportedOperationException())
+
     override fun consumeToken(
         key: String,
         policy: RateLimitPolicyProperties
