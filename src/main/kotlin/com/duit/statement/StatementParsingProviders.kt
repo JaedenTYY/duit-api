@@ -34,7 +34,7 @@ abstract class JsonAiStatementParsingProvider(
         } ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         if (payload.rows.size > 500) throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
         if (payload.rows.isEmpty()) {
-            throw StatementValidationException("No transaction rows were found in the statement")
+            throw StatementContentException("No transaction rows were found in the statement")
         }
         return payload.rows.mapIndexed { index, row ->
             val date = try {
@@ -44,7 +44,7 @@ abstract class JsonAiStatementParsingProvider(
             }
             // A statement cannot hold tomorrow's spending; a later date means the year was read wrong.
             if (date.isAfter(today)) {
-                throw StatementValidationException("Statement row ${index + 1} is dated after today. Check the statement period and try again.")
+                throw StatementContentException("Statement row ${index + 1} is dated after today. Check the statement period and try again.")
             }
             val amount = row.amount ?: throw StatementValidationException(
                 "AI statement row ${index + 1} has an invalid amount"
@@ -76,6 +76,8 @@ abstract class JsonAiStatementParsingProvider(
             )
         }
     }
+
+    protected fun isAiMistake(error: Throwable) = error is StatementValidationException && error !is StatementContentException
 
     private fun required(value: String?, field: String, index: Int, maxLength: Int): String {
         val normalized = value?.trim().orEmpty()
@@ -147,7 +149,7 @@ class QwenStatementParsingProvider(
                     ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
             .map(::parsePayload)
-            .onErrorMap(StatementValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+            .onErrorMap(::isAiMistake) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
     }
 }
 
@@ -185,7 +187,7 @@ class ClaudeStatementParsingProvider(
                     ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
             .map(::parsePayload)
-            .onErrorMap(StatementValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+            .onErrorMap(::isAiMistake) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
     }
 }
 
@@ -199,7 +201,7 @@ class GeminiStatementParsingProvider(
     override fun parse(rawText: String): Mono<List<StatementDraftRow>> =
         transport.generate("$SYSTEM_PROMPT Include every transaction row.", prompt(rawText), 32_768)
             .map(::parsePayload)
-            .onErrorMap(StatementValidationException::class.java) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
+            .onErrorMap(::isAiMistake) { ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
 }
 
 @Service
