@@ -14,6 +14,10 @@ GMAIL_FRONTEND_URL,gmail.frontend-url,GmailController,http://localhost:5173/gmai
 GMAIL_TOKEN_ENCRYPTION_KEY,gmail.token-encryption-key,GmailTokenEncryptionService,,base64 32 byte secret,base64 exactly32 bytes for google,AES-GCM key validation
 GMAIL_OAUTH_BASE_URL,gmail.oauth-base-url,GoogleGmailOAuthClient,https://oauth2.googleapis.com,https://oauth2.googleapis.com,HTTPS structural URL for google,no redirects
 GMAIL_API_BASE_URL,gmail.api-base-url,GoogleGmailOAuthClient / GoogleGmailMessageProvider,https://gmail.googleapis.com,https://gmail.googleapis.com,HTTPS structural URL for google,no redirects
+AZURE_EMAIL_ENDPOINT,email.azure.endpoint,AzureEmailClient,,https://NAME.asiapacific.communication.azure.com,all three Azure settings or none; HTTPS in production,503 for every address when blank
+AZURE_EMAIL_ACCESS_KEY,email.azure.access-key,AzureEmailClient,,secret,base64; all three Azure settings or none,HMAC request signing; never logged
+AZURE_EMAIL_SENDER,email.azure.sender,AzureEmailClient,,DoNotReply@example.com,all three Azure settings or none,sender must exist on a linked domain
+PASSWORD_RESET_URL,email.password-reset-url,PasswordResetService,,https://app.example/reset-password,required when email is on; HTTPS in production,never taken from the request Host
 EMBEDDING_PROVIDER,embedding.provider,EmbeddingService,disabled,huggingface,registry; qwen incompatible; prod mock forbidden,15s + vector validation
 EMBEDDING_CORPUS_MODEL,embedding.corpus-model,EmbeddingService,,fixed selected model after corpus verification,no assertion invented at startup,must equal fixed model before HF generation/write/query
 HF_EMBEDDING_API_KEY,embedding.huggingface.api-key,HuggingFaceEmbeddingProvider,,secret,required when selected,no real-to-mock fallback

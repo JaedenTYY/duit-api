@@ -59,6 +59,9 @@ class RefreshSessionWebFluxIntegrationTest {
     private lateinit var authService: AuthService
 
     @MockkBean
+    private lateinit var passwordResetService: PasswordResetService
+
+    @MockkBean
     private lateinit var jwtService: JwtService
 
     @MockkBean
@@ -96,7 +99,7 @@ class RefreshSessionWebFluxIntegrationTest {
             expiresAt = Instant.now().plusSeconds(900),
             acceptedUntil = Instant.now().plusSeconds(930)
         )
-        coEvery { jwtService.isTokenBlocked("privacy-access-jti") } returns false
+        coEvery { jwtService.isTokenBlocked(match { it.jti == "privacy-access-jti" }) } returns false
         every { deletionMarkerStore.isMarked(any()) } returns Mono.just(false)
         every { reauthenticationService.requirePasswordReactive(userId, any()) } returns Mono.just(
             User(
@@ -134,6 +137,26 @@ class RefreshSessionWebFluxIntegrationTest {
         assertThat(cookie.path).isEqualTo("/")
         assertThat(cookie.sameSite).isEqualTo("Lax")
         assertThat(body(result)).contains("access-token").doesNotContain("login-refresh")
+    }
+
+    @Test
+    fun `password reset works signed out and rejects a used link or short password`() {
+        every { passwordResetService.requestLink("person@example.test") } returns Unit
+        every { passwordResetService.notifyChanged("person@example.test") } returns Unit
+        coEvery { passwordResetService.reset("good", "new password") } returns "person@example.test"
+        coEvery { passwordResetService.reset("used", "new password") } throws InvalidResetLinkException()
+        fun post(path: String, body: Map<String, String>) =
+            client.post().uri("/auth/password-reset/$path").bodyValue(body).exchange()
+
+        post("request", mapOf("email" to " Person@Example.Test ")).expectStatus().isAccepted
+        post("request", mapOf("email" to "not an email")).expectStatus().isBadRequest
+        post("confirm", mapOf("token" to "good", "password" to "new password")).expectStatus().isOk
+            .expectHeader().doesNotExist("Set-Cookie")
+        post("confirm", mapOf("token" to "good", "password" to "short")).expectStatus().isBadRequest
+            .expectBody().jsonPath("$.error.code").isEqualTo("ERR_VALIDATION_001")
+        post("confirm", mapOf("token" to "used", "password" to "new password")).expectStatus().isBadRequest
+            .expectBody().jsonPath("$.error.code").isEqualTo("ERR_AUTH_RESET_LINK_400")
+        io.mockk.verify(exactly = 1) { passwordResetService.notifyChanged(any()) }
     }
 
     @Test

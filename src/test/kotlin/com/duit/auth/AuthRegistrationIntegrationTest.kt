@@ -50,6 +50,9 @@ class AuthRegistrationIntegrationTest {
     private lateinit var databaseClient: DatabaseClient
 
     @Autowired
+    private lateinit var userRepository: com.duit.user.UserRepository
+
+    @Autowired
     private lateinit var objectMapper: ObjectMapper
 
     @MockkBean
@@ -100,6 +103,17 @@ class AuthRegistrationIntegrationTest {
             assertControlledConflict(results.single { it.status.value() == 409 })
             assertEquals(1L, userCount("concurrent.person@example.test"))
         }
+
+    @Test
+    fun `a new password replaces only the one it was requested for`() = runBlocking {
+        register("reset.person@example.test")
+        val user = requireNotNull(userRepository.findByEmail("reset.person@example.test"))
+        val id = requireNotNull(user.id)
+
+        assertEquals(1L, userRepository.replacePassword(id, user.passwordHash, "new-hash"))
+        assertEquals(0L, userRepository.replacePassword(id, user.passwordHash, "other-hash"))
+        assertEquals("new-hash", userRepository.findById(id)?.passwordHash)
+    }
 
     @Test
     fun `unrelated database failure remains internal and does not leak database details`() =

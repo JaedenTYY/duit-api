@@ -76,7 +76,7 @@ class AuthAndRequestCorrelationIntegrationTest {
     fun setUp() {
         clearMocks(jwtService)
         every { jwtService.validateAccessToken("valid-token") } returns validatedToken()
-        coEvery { jwtService.isTokenBlocked("valid-jti") } returns false
+        coEvery { jwtService.isTokenBlocked(match { it.jti == "valid-jti" }) } returns false
         every { deletionMarkerStore.isMarked(any()) } returns reactor.core.publisher.Mono.just(false)
     }
 
@@ -294,7 +294,7 @@ class AuthAndRequestCorrelationIntegrationTest {
         every { jwtService.validateAccessToken("malformed-token") } throws JwtException("signature details")
         every { jwtService.validateAccessToken("expired-token") } throws JwtException("expired at internal timestamp")
         every { jwtService.validateAccessToken("blocked-token") } returns validatedToken()
-        coEvery { jwtService.isTokenBlocked("valid-jti") } returns true
+        coEvery { jwtService.isTokenBlocked(match { it.jti == "valid-jti" }) } returns true
 
         val results = listOf(
             protectedRequest(null),
@@ -327,7 +327,7 @@ class AuthAndRequestCorrelationIntegrationTest {
 
         clearMocks(jwtService)
         every { jwtService.validateAccessToken("valid-token") } returns validatedToken()
-        coEvery { jwtService.isTokenBlocked("valid-jti") } returns false
+        coEvery { jwtService.isTokenBlocked(match { it.jti == "valid-jti" }) } returns false
         val forbidden = webClient.get()
             .uri("/admin/test-support")
             .header(HttpHeaders.AUTHORIZATION, "Bearer valid-token")

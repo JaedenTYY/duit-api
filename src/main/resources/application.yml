@@ -80,6 +80,13 @@ drive:
   frontend-url: ${DRIVE_FRONTEND_URL:http://localhost:5173/settings/privacy}
   upload-base-url: ${DRIVE_UPLOAD_BASE_URL:https://www.googleapis.com}
 
+email:
+  password-reset-url: ${PASSWORD_RESET_URL:}
+  azure:
+    endpoint: ${AZURE_EMAIL_ENDPOINT:}
+    access-key: ${AZURE_EMAIL_ACCESS_KEY:}
+    sender: ${AZURE_EMAIL_SENDER:}
+
 qwen:
   embedding-model: ${QWEN_EMBEDDING_MODEL:text-embedding-v2}
   api-key: ${QWEN_API_KEY:}
@@ -152,6 +159,18 @@ app:
         refill-period: ${RATE_LIMIT_REGISTER_IDENTITY_REFILL_PERIOD:1h}
         failure-mode: FAIL_CLOSED
         identity-strategy: EMAIL_AND_IP
+      auth-password-reset-ip:
+        capacity: ${RATE_LIMIT_PASSWORD_RESET_IP_CAPACITY:10}
+        refill-tokens: ${RATE_LIMIT_PASSWORD_RESET_IP_REFILL_TOKENS:10}
+        refill-period: ${RATE_LIMIT_PASSWORD_RESET_IP_REFILL_PERIOD:15m}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: IP
+      auth-password-reset-email:
+        capacity: ${RATE_LIMIT_PASSWORD_RESET_EMAIL_CAPACITY:3}
+        refill-tokens: ${RATE_LIMIT_PASSWORD_RESET_EMAIL_REFILL_TOKENS:3}
+        refill-period: ${RATE_LIMIT_PASSWORD_RESET_EMAIL_REFILL_PERIOD:1h}
+        failure-mode: FAIL_CLOSED
+        identity-strategy: EMAIL
       auth-refresh-ip:
         capacity: ${RATE_LIMIT_REFRESH_IP_CAPACITY:60}
         refill-tokens: ${RATE_LIMIT_REFRESH_IP_REFILL_TOKENS:60}

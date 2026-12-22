@@ -44,6 +44,9 @@ class ProviderConfigurationValidator(private val env: Environment) {
                 catch (_: Exception) { throw IllegalArgumentException("Invalid Gmail token encryption key") }
             require(bytes.size == 32) { "Gmail token encryption key must decode to 32 bytes" }
         }
+        if (!env.getProperty("email.azure.endpoint").isNullOrBlank()) {
+            url("email.azure.endpoint", production); url("email.password-reset-url", production)
+        }
         // Budgets are intentionally fixed in Item 8; lease settings cannot silently undercut them.
         PROVIDER_OPERATION_BUDGET_SECONDS.forEach { (name, seconds) ->
             val key = "app.rate-limit.policies.$name.concurrency-lease-duration"

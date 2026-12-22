@@ -32,6 +32,9 @@ interface RefreshSessionStore {
     ): Mono<Boolean>
 
     fun revokeAccount(userId: UUID, operationId: UUID): Mono<Int>
+
+    /** Signs the user out everywhere; they can sign in again. */
+    fun revokeSessions(userId: UUID): Mono<Int>
 }
 
 @Component
@@ -138,6 +141,13 @@ class RedisRefreshSessionStore(
                     else -> RefreshSessionUnavailableException(error)
                 }
             }
+
+    override fun revokeSessions(userId: UUID): Mono<Int> =
+        redisTemplate.execute(REVOKE_SESSIONS_SCRIPT, listOf(tokenCodec.userFamilyIndexKey(userId)))
+            .single()
+            .timeout(properties.redisTimeout)
+            .map(Long::toInt)
+            .onErrorMap { RefreshSessionUnavailableException(it) }
 
     private fun execute(
         script: DefaultRedisScript<String>,
@@ -308,6 +318,18 @@ class RedisRefreshSessionStore(
             return 'UNKNOWN'
             """.trimIndent(),
             String::class.java
+        )
+
+        private val REVOKE_SESSIONS_SCRIPT = DefaultRedisScript(
+            """
+            local members = redis.call('ZRANGE', KEYS[1], 0, -1)
+            for _, family in ipairs(members) do
+              redis.call('DEL', family .. ':consumed', family)
+            end
+            redis.call('DEL', KEYS[1])
+            return #members
+            """.trimIndent(),
+            Long::class.java
         )
 
         private val REVOKE_ACCOUNT_SCRIPT = DefaultRedisScript(

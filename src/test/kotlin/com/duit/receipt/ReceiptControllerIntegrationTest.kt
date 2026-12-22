@@ -84,7 +84,7 @@ class ReceiptControllerIntegrationTest {
             expiresAt = Instant.parse("2026-07-28T00:00:00Z"),
             acceptedUntil = Instant.parse("2026-07-28T00:00:30Z")
         )
-        coEvery { jwtService.isTokenBlocked("receipt-integration-jti") } returns false
+        coEvery { jwtService.isTokenBlocked(match { it.jti == "receipt-integration-jti" }) } returns false
         every { deletionMarkerStore.isMarked(any()) } returns reactor.core.publisher.Mono.just(false)
 
         coEvery { receiptExtractionRepository.save(any()) } answers {

@@ -99,6 +99,16 @@ class RateLimitWebFilter(
                 )
             )
         }
+        if (method == HttpMethod.POST && path.startsWith("/auth/password-reset/")) {
+            return Mono.just(
+                listOf(
+                    PolicySelection(
+                        RateLimitPolicyNames.PASSWORD_RESET_IP,
+                        RateLimitSubject(RateLimitSubjectTypes.IP, ip)
+                    )
+                )
+            )
+        }
         if (method == HttpMethod.POST && path == "/auth/refresh") {
             val refreshToken = request.cookies
                 .getFirst(refreshSessionProperties.cookie.name)

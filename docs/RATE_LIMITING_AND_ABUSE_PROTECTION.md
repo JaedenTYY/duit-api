@@ -17,6 +17,8 @@ API instances.
 |---|---|---|---|---|
 | `POST /auth/login` | Public | BCrypt / credential stuffing | IP; normalized email + IP | `auth-login-ip`, `auth-login-identity` |
 | `POST /auth/register` | Public | BCrypt + write | IP; normalized email + IP | `auth-register-ip`, `auth-register-identity` |
+| `POST /auth/password-reset/request` | Public | outgoing email / inbox flooding | IP; normalized email from any IP | `auth-password-reset-ip`, `auth-password-reset-email` |
+| `POST /auth/password-reset/confirm` | Public | BCrypt / link guessing | IP | `auth-password-reset-ip` |
 | `POST /auth/refresh` | Cookie + CSRF | rotation / replay probing | IP; refresh-session token | `auth-refresh-ip`, `auth-refresh-session` |
 | `POST /auth/logout` | Cookie + CSRF | family revocation | IP | `auth-logout-ip` |
 | `POST /receipt/upload`, `POST /bills/from-receipt` | User | Multipart body + OCR + extraction AI | User | early `receipt-processing` bucket, then quota + user/global lease |

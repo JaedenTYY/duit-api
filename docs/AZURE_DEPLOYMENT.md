@@ -393,6 +393,21 @@ operations. Confirm one trusted credentialed preflight and one rejected
 untrusted origin after restarting the API. Caddy reaches the API on the
 private Compose network. PostgreSQL, Redis and optional OCR stay private.
 
+### Password reset email
+
+Create an Azure Communication Services resource with a verified, linked email
+domain, then add its endpoint, access key and sender. With all four blank, the
+request endpoint answers `503` and everything else works.
+
+```dotenv
+AZURE_EMAIL_ENDPOINT=https://NAME.asiapacific.communication.azure.com
+AZURE_EMAIL_ACCESS_KEY=ACCESS_KEY_FROM_THE_RESOURCE
+AZURE_EMAIL_SENDER=DoNotReply@example.com
+PASSWORD_RESET_URL=https://app.example.com/reset-password
+```
+
+See [Browser session security](SESSION_SECURITY.md#password-reset).
+
 ### Rate limiting and Caddy proxy trust
 
 Production enables Redis-backed abuse controls. Generate a distinct secret (do

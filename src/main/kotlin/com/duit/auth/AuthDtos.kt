@@ -36,6 +36,26 @@ data class LoginRequest(
     val password: String
 )
 
+data class PasswordResetLinkRequest(
+    @field:Email(message = "Must be a valid email address")
+    @field:NotBlank(message = "Email is required")
+    @field:JsonDeserialize(converter = EmailNormalizationConverter::class)
+    val email: String
+)
+
+data class PasswordResetRequest(
+    @field:NotBlank(message = "Reset link is required")
+    @field:Size(max = 100, message = "Reset link is not valid")
+    val token: String,
+
+    // BCrypt reads at most 72 bytes.
+    @field:NotBlank(message = "Password is required")
+    @field:Size(min = 8, max = 72, message = "Password must be between 8 and 72 characters")
+    val password: String
+) {
+    override fun toString() = "PasswordResetRequest(redacted)"
+}
+
 // ── Response DTOs ───────────────────────────────────────────────────────────
 
 data class AuthResponse(

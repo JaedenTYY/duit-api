@@ -67,6 +67,12 @@ class RefreshTokenCodec(
     fun deletedUserMarkerKey(userId: UUID): String =
         "duit:auth-session:deleted-user:${hmac("deleted-user-marker\u0000${userId.toString().lowercase()}")}"
 
+    fun newResetToken(): String = randomUrlSafe(TOKEN_SECRET_BYTES)
+
+    fun resetKey(token: String): String = "duit:password-reset:${hmac("password-reset\u0000$token")}"
+
+    fun passwordFingerprint(passwordHash: String): String = hmac("password-fingerprint\u0000$passwordHash")
+
     private fun randomUrlSafe(size: Int): String =
         ByteArray(size)
             .also(secureRandom::nextBytes)

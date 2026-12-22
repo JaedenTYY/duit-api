@@ -112,10 +112,12 @@ class RateLimitPropertiesTest {
     private fun strategyFor(policyName: String): RateLimitIdentityStrategy = when (policyName) {
         RateLimitPolicyNames.LOGIN_IP,
         RateLimitPolicyNames.REGISTER_IP,
+        RateLimitPolicyNames.PASSWORD_RESET_IP,
         RateLimitPolicyNames.GUEST_READ_IP,
         RateLimitPolicyNames.GUEST_WRITE_IP -> RateLimitIdentityStrategy.IP
         RateLimitPolicyNames.LOGIN_IDENTITY,
         RateLimitPolicyNames.REGISTER_IDENTITY -> RateLimitIdentityStrategy.EMAIL_AND_IP
+        RateLimitPolicyNames.PASSWORD_RESET_EMAIL -> RateLimitIdentityStrategy.EMAIL
         RateLimitPolicyNames.GUEST_READ_TOKEN_IP,
         RateLimitPolicyNames.GUEST_WRITE_TOKEN_IP -> RateLimitIdentityStrategy.GUEST_TOKEN_AND_IP
         else -> RateLimitIdentityStrategy.USER

@@ -25,7 +25,8 @@ class AuthController(
     private val authService: AuthService,
     private val rateLimitCoordinator: RateLimitCoordinator,
     private val clientIpResolver: ClientIpResolver,
-    private val refreshCookieManager: RefreshCookieManager
+    private val refreshCookieManager: RefreshCookieManager,
+    private val passwordResetService: PasswordResetService
 ) {
     @GetMapping("/csrf")
     @SecurityRequirements
@@ -127,6 +128,39 @@ class AuthController(
         }
     }
 
+    @PostMapping("/password-reset/request")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @SecurityRequirements
+    @Operation(
+        summary = "Email a password reset link",
+        description = "Gives the same answer whether or not the email has an account."
+    )
+    suspend fun requestPasswordReset(
+        @Valid @RequestBody request: PasswordResetLinkRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<PasswordResetResponse> =
+        rateLimitCoordinator.protectSuspend(
+            RateLimitPolicyNames.PASSWORD_RESET_EMAIL,
+            RateLimitSubject(RateLimitSubjectTypes.EMAIL, EmailAddress.normalize(request.email))
+        ) {
+            passwordResetService.requestLink(request.email)
+            PasswordResetResponse("If that email has a Duit account, a reset link is on its way")
+        }.toApiResponse(exchange)
+
+    @PostMapping("/password-reset/confirm")
+    @SecurityRequirements
+    @Operation(
+        summary = "Set a new password with a reset link",
+        description = "The link works once. Every existing session is signed out, and the user signs in again."
+    )
+    suspend fun resetPassword(
+        @Valid @RequestBody request: PasswordResetRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<PasswordResetResponse> {
+        passwordResetService.notifyChanged(passwordResetService.reset(request.token, request.password))
+        return PasswordResetResponse("Password changed. Sign in with the new password").toApiResponse(exchange)
+    }
+
     private fun authIdentity(email: String, exchange: ServerWebExchange) =
         RateLimitSubject(
             type = RateLimitSubjectTypes.EMAIL_AND_IP,
@@ -149,6 +183,7 @@ class AuthController(
 }
 
 data class LogoutResponse(val message: String)
+data class PasswordResetResponse(val message: String)
 data class CsrfBootstrapResponse(
     val headerName: String,
     val token: String

@@ -69,6 +69,7 @@ enum class ErrorCode {
     ERR_AUTH_CSRF_403,
     ERR_AUTH_ORIGIN_403,
     ERR_AUTH_SESSION_SERVICE_503,
+    ERR_AUTH_RESET_LINK_400,
     ERR_VALIDATION_001,
     ERR_BAD_REQUEST_001,
     ERR_NOT_FOUND_404,
@@ -253,6 +254,13 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         ErrorCode.ERR_AUTH_REFRESH_401,
         "Session unavailable. Please sign in again."
     )
+
+    @ExceptionHandler(com.duit.auth.InvalidResetLinkException::class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    fun handleInvalidResetLink(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.auth.InvalidResetLinkException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_AUTH_RESET_LINK_400, "This reset link has expired or was already used")
 
     @ExceptionHandler(RefreshSessionUnavailableException::class)
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
