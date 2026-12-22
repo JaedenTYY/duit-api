@@ -46,6 +46,14 @@ class AdapterContractTest {
                 val provider: StatementParsingProvider = if (claude) ClaudeStatementParsingProvider(mapper,"key",url,"test") else QwenStatementParsingProvider(mapper,"key",url,"test")
                 assertThrows(ProviderFailure::class.java) { provider.parse("Statement").block() }
             }
+            // The user can act on these two, so their message must survive the provider.
+            for ((body, message) in listOf("{\"rows\":[]}" to "No transaction rows", statement.replace("2026-08-01", "2999-01-01") to "dated after today")) {
+                server(envelope(body, claude)) { url ->
+                    val provider: StatementParsingProvider = if (claude) ClaudeStatementParsingProvider(mapper,"key",url,"test") else QwenStatementParsingProvider(mapper,"key",url,"test")
+                    val error = assertThrows(StatementContentException::class.java) { provider.parse("Statement").block() }
+                    assertTrue(message in error.message!!)
+                }
+            }
         }
     }
     @Test

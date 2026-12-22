@@ -25,7 +25,7 @@ class StatementPdfValidator {
         if (bytes.size < PDF_SIGNATURE.size ||
             !bytes.copyOfRange(0, PDF_SIGNATURE.size).contentEquals(PDF_SIGNATURE)
         ) {
-            throw StatementValidationException("Uploaded file is not a valid PDF")
+            throw StatementValidationException("This file isn't a PDF. Download the statement as a PDF from your online banking.")
         }
     }
 
@@ -44,7 +44,7 @@ class PdfStatementTextExtractor {
             }
         }.subscribeOn(Schedulers.boundedElastic())
             .onErrorMap {
-                StatementValidationException("Unable to extract text from PDF")
+                StatementValidationException("This PDF couldn't be opened. If it needs a password, download a copy without one from your online banking.")
             }
 }
 
