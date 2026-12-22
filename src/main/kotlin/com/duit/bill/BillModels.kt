@@ -18,7 +18,9 @@ data class Bill(
     val subtotal: BigDecimal,
     @Column("tax_amount") val taxAmount: BigDecimal = BigDecimal.ZERO,
     @Column("service_charge") val serviceCharge: BigDecimal = BigDecimal.ZERO,
+    // What was paid, after discountAmount.
     @Column("total_amount") val totalAmount: BigDecimal,
+    @Column("discount_amount") val discountAmount: BigDecimal = BigDecimal("0.0000"),
     @Column("expires_at") val expiresAt: Instant,
     @Column("payment_qr_profile_id") val paymentQrProfileId: UUID? = null,
     @Column("allocation_version") val allocationVersion: Long = 0,

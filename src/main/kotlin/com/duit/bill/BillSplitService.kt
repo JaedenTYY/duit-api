@@ -9,6 +9,7 @@ import com.duit.receipt.ReceiptService
 import com.duit.receipt.ReceiptUpload
 import com.duit.transaction.Transaction
 import com.duit.transaction.TransactionService
+import com.duit.transaction.UpdateTransactionRequest
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import kotlinx.coroutines.flow.toList
@@ -362,6 +363,46 @@ class BillSplitService(
         return saved.toOwnerResponse(snapshot.allocation, snapshot.items, qrProfile, participantResponses(snapshot))
     }
 
+    /** Takes [SetBillDiscountRequest.discountAmount] off the whole bill, so the total is what was really paid. */
+    @Transactional
+    suspend fun setDiscount(ownerUserId: UUID, billId: UUID, request: SetBillDiscountRequest): BillResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        val discount = FinancialDecimalPolicy.validateNonNegativeAmount(request.discountAmount.toBigDecimal(), "discountAmount")
+        val unlocked = billRepository.findByIdAndOwnerUserId(billId, ownerUserId) ?: throw BillNotFoundException()
+        // Same lock order as creating a split: receipt, expense, then bill.
+        val receiptExpenseId = unlocked.sourceReceiptId?.let {
+            receiptService.lockReceiptForSplit(ownerUserId, it).awaitSingleOrNull()?.transactionId
+        }
+        val expense = (unlocked.sourceTransactionId ?: receiptExpenseId)?.let {
+            transactions.lockForBillSplit(ownerUserId, it).awaitSingleOrNull()
+        }
+        val bill = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId) ?: throw BillNotFoundException()
+        ensureOwnerMutationAllowed(bill)
+        if (bill.discountAmount.compareTo(discount) == 0) return getOwnerBill(ownerUserId, billId)
+        ensureExpectedVersion(bill, request.expectedAllocationVersion)
+        if (discount.stripTrailingZeros().scale() > SupportedCurrency.parse(bill.currency).displayScale) {
+            throw BillValidationException("The discount has too many decimal places for ${bill.currency}")
+        }
+        val total = bill.totalAmount + bill.discountAmount - discount
+        if (total.signum() <= 0) throw BillValidationException("The discount must be less than the bill total")
+
+        val current = snapshot(bill)
+        prepareLegacyAllocationIfRequired(bill, current)
+        val discounted = bill.copy(totalAmount = total, discountAmount = discount)
+        val allocation = calculateCandidate(current.copy(bill = discounted), current.claims)
+        validatePaidFreeze(current, allocation, current.claims)
+        persistAllocations(discounted, current, current.claims, allocation, nextAllocationVersion(bill))
+        // The recorded expense is what you paid, so it follows the bill unless you already changed it yourself.
+        if (expense != null && expense.currency == bill.currency && expense.amount.compareTo(bill.totalAmount) == 0) {
+            transactions.updateTransaction(
+                ownerUserId,
+                requireNotNull(expense.id),
+                UpdateTransactionRequest(expectedVersion = expense.version, amount = total.toPlainString())
+            )
+        }
+        return getOwnerBill(ownerUserId, billId)
+    }
+
     suspend fun getGuestBill(shareToken: String): GuestBillResponse {
         val bill = activeGuestBill(shareToken)
         val snapshot = snapshot(bill)
@@ -638,7 +679,8 @@ class BillSplitService(
                 totalAmount = snapshot.bill.totalAmount,
                 items = snapshot.items.map { BillAllocationItem(requireNotNull(it.id), it.lineTotal, it.quantity) },
                 participants = snapshot.participants.map { BillAllocationParticipant(requireNotNull(it.id), it.joinedAt) },
-                claims = candidateClaims.map { BillAllocationClaim(it.participantId, it.billItemId, it.quantity) }
+                claims = candidateClaims.map { BillAllocationClaim(it.participantId, it.billItemId, it.quantity) },
+                discountAmount = snapshot.bill.discountAmount
             )
         )
 
@@ -809,6 +851,7 @@ private fun Bill.toOwnerResponse(
     taxAmount = taxAmount.toPlainString(),
     serviceCharge = serviceCharge.toPlainString(),
     totalAmount = totalAmount.toPlainString(),
+    discountAmount = discountAmount.toPlainString(),
     allocationVersion = allocationVersion,
     lineAdjustment = allocation.lineAdjustment.toPlainString(),
     totalAdjustment = allocation.totalAdjustment.toPlainString(),
@@ -836,6 +879,7 @@ private fun Bill.toGuestResponse(
     taxAmount = taxAmount.toPlainString(),
     serviceCharge = serviceCharge.toPlainString(),
     totalAmount = totalAmount.toPlainString(),
+    discountAmount = discountAmount.toPlainString(),
     allocationVersion = allocationVersion,
     lineAdjustment = allocation.lineAdjustment.toPlainString(),
     totalAdjustment = allocation.totalAdjustment.toPlainString(),
@@ -886,6 +930,7 @@ private fun BillParticipant.toResponse(snapshot: BillSnapshot): BillParticipantR
         subtotalShare = subtotalShareResponse.toPlainString(),
         taxShare = taxShareResponse.toPlainString(),
         serviceChargeShare = serviceChargeShareResponse.toPlainString(),
+        discountShare = (allocation?.discountShare ?: zeroAmount()).toPlainString(),
         totalOwed = totalOwedResponse.toPlainString(),
         lineAdjustmentShare = lineAdjustmentShare.toPlainString(),
         totalAdjustmentShare = totalAdjustmentShare.toPlainString(),
@@ -920,6 +965,7 @@ private fun BillParticipant.toGuestSummary(
         subtotalShare = response.subtotalShare,
         taxShare = response.taxShare,
         serviceChargeShare = response.serviceChargeShare,
+        discountShare = response.discountShare,
         totalOwed = response.totalOwed,
         lineAdjustmentShare = response.lineAdjustmentShare,
         totalAdjustmentShare = response.totalAdjustmentShare,

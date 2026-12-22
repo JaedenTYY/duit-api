@@ -170,6 +170,23 @@ class BillController(
         liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
         return bill.toApiResponse(exchange)
     }
+
+    @PatchMapping("/{id}/discount")
+    @Operation(
+        operationId = "setBillDiscount",
+        summary = "Take a discount off the whole bill, such as Grab Dine Out",
+        description = "Everyone's share drops in proportion. A recorded expense linked to the bill follows the new total."
+    )
+    suspend fun setDiscount(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: SetBillDiscountRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<BillResponse> {
+        val bill = billSplitService.setDiscount(userId, id, request)
+        liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
+        return bill.toApiResponse(exchange)
+    }
 }
 
 @RestController

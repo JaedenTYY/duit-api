@@ -116,6 +116,7 @@ data class ExportBill(
     val subtotal: BigDecimal,
     val taxAmount: BigDecimal,
     val serviceCharge: BigDecimal,
+    val discountAmount: BigDecimal,
     val totalAmount: BigDecimal,
     val expiresAt: Instant,
     val createdAt: Instant,
@@ -386,13 +387,14 @@ class PrivacyExportRepository(
     fun bills(userId: UUID): Flux<ExportBill> = databaseClient.sql(
         """
         SELECT b.id, b.merchant_name, b.status, b.currency, b.subtotal, b.tax_amount,
-               b.service_charge, b.total_amount, b.expires_at, b.created_at, b.updated_at
+               b.service_charge, b.discount_amount, b.total_amount, b.expires_at, b.created_at, b.updated_at
         FROM bills b WHERE b.owner_user_id = :userId ORDER BY b.created_at ASC, b.id ASC
         """.trimIndent()
     ).bind("userId", userId).fetchSized().map { row, _ ->
         ExportBill(
             uuid(row, "id"), nullableText(row, "merchant_name"), text(row, "status"), text(row, "currency"),
             decimal(row, "subtotal"), decimal(row, "tax_amount"), decimal(row, "service_charge"),
+            decimal(row, "discount_amount"),
             decimal(row, "total_amount"), instant(row, "expires_at"), instant(row, "created_at"),
             instant(row, "updated_at")
         )

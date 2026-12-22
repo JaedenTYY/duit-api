@@ -74,7 +74,7 @@ class PrivacyExportServiceTest {
         every { repository.bills(userId) } returns Flux.just(
             ExportBill(
                 billId, "Bill", "active", "MYR", BigDecimal("10.0000"),
-                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal("10.0000"), now.plusSeconds(3600),
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal("10.0000"), now.plusSeconds(3600),
                 now, now
             )
         )
@@ -327,7 +327,7 @@ class PrivacyExportServiceTest {
         every { repository.bills(userId) } returns Flux.just(
             ExportBill(
                 billId, "Large bill", "active", "MYR", BigDecimal("1.0000"),
-                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal("1.0000"), now.plusSeconds(3600), now, now
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal("1.0000"), now.plusSeconds(3600), now, now
             )
         )
         val itemIds = (0 until STRESS_RECORDS).map { UUID.randomUUID() }

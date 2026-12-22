@@ -101,6 +101,33 @@ class BillAllocationCalculatorTest {
     }
 
     @Test
+    fun `a discount on the whole bill is shared by what each person had`() {
+        val people = listOf(UUID(0L, 1L), UUID(0L, 2L))
+        val items = listOf(UUID(1L, 1L), UUID(1L, 2L), UUID(1L, 3L))
+        // 25% off RM 116.00, tax and service included, with a RM 10.00 item nobody has claimed.
+        val result = calculator.calculate(
+            BillAllocationInput(
+                currency = SupportedCurrency.MYR,
+                subtotal = BigDecimal("100.0000"), taxAmount = BigDecimal("6.0000"), serviceCharge = BigDecimal("10.0000"),
+                totalAmount = BigDecimal("87.0000"),
+                items = items.zip(listOf("60.0000", "30.0000", "10.0000")) { id, amount -> BillAllocationItem(id, BigDecimal(amount)) },
+                participants = people.map { BillAllocationParticipant(it, Instant.EPOCH) },
+                claims = listOf(BillAllocationClaim(people[0], items[0]), BillAllocationClaim(people[1], items[1])),
+                discountAmount = BigDecimal("29.0000")
+            )
+        )
+
+        val first = result.participants.getValue(people[0])
+        assertEquals("52.2000", first.totalOwed.toPlainString())
+        assertEquals("17.4000", first.discountShare.toPlainString())
+        assertEquals("0.0000", first.totalAdjustmentShare.toPlainString())
+        assertEquals("26.1000", result.participants.getValue(people[1]).totalOwed.toPlainString())
+        assertEquals("8.7000", result.unallocatedTotal.toPlainString())
+        // The discount is explained, so it is not also reported as a receipt mismatch.
+        assertEquals("0.0000", result.totalAdjustment.toPlainString())
+    }
+
+    @Test
     fun `partial bill keeps unallocated tax and total instead of charging active participants`() {
         val result = calculate(
             subtotal = "100.0000",

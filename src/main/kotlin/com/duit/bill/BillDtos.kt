@@ -20,7 +20,9 @@ data class BillResponse(
     val subtotal: String,
     val taxAmount: String,
     val serviceCharge: String,
+    @field:Schema(description = "What was paid, after discountAmount.")
     val totalAmount: String,
+    val discountAmount: String,
     val allocationVersion: Long,
     val lineAdjustment: String,
     val totalAdjustment: String,
@@ -67,6 +69,7 @@ data class BillParticipantResponse(
     val subtotalShare: String,
     val taxShare: String,
     val serviceChargeShare: String,
+    val discountShare: String,
     val totalOwed: String,
     val lineAdjustmentShare: String,
     val totalAdjustmentShare: String,
@@ -95,7 +98,9 @@ data class GuestBillResponse(
     val subtotal: String,
     val taxAmount: String,
     val serviceCharge: String,
+    @field:Schema(description = "What was paid, after discountAmount.")
     val totalAmount: String,
+    val discountAmount: String,
     val allocationVersion: Long,
     val lineAdjustment: String,
     val totalAdjustment: String,
@@ -139,6 +144,7 @@ data class GuestBillSummaryResponse(
     val subtotalShare: String,
     val taxShare: String,
     val serviceChargeShare: String,
+    val discountShare: String,
     val totalOwed: String,
     val lineAdjustmentShare: String,
     val totalAdjustmentShare: String,
@@ -213,6 +219,14 @@ data class GuestPaymentQrProfileResponse(
 )
 
 private const val BILL_DECIMAL = "^[0-9]{1,8}([.][0-9]{1,4})?$"
+
+data class SetBillDiscountRequest(
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @field:Schema(description = "Taken off the whole bill after tax and service. Replaces any earlier discount; 0 removes it.")
+    val discountAmount: String,
+    val expectedAllocationVersion: Long
+)
 
 data class ReviewedBillItem(
     @field:NotBlank @field:Size(max = 255) val name: String,

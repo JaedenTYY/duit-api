@@ -136,6 +136,69 @@ class SplitGroupDatabaseIntegrationTest {
         Unit
     }
 
+    @Test
+    fun `a discount lowers every share and the linked expense, and can be replaced or removed`() = runBlocking {
+        databaseClient.sql(
+            """
+            INSERT INTO transactions(id,user_id,amount,currency,amount_myr,fx_rate,source,occurred_at)
+            VALUES ('70000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',100.0000,'MYR',100.0000,1,'manual','2026-12-20T04:00:00Z');
+            UPDATE bills SET source_transaction_id='70000000-0000-0000-0000-000000000001',source_transaction_occurred_at='2026-12-20T04:00:00Z'
+            WHERE id='40000000-0000-0000-0000-000000000001'
+            """
+        ).fetch().rowsUpdated().awaitSingle()
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Dine out"))
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
+        val joined = groups.joinGuest(created.shareToken, JoinBillRequest("Alex"), "join-alex-4")
+        claim(groups.get(OWNER, created.id), BILL_1, ITEM_A)
+        claim(groups.getGuest(created.shareToken, joined.memberToken), BILL_1, ITEM_B)
+        suspend fun discount(amount: String, version: Long? = null) = bills.setDiscount(
+            OWNER, BILL_1, SetBillDiscountRequest(amount, version ?: bills.getOwnerBill(OWNER, BILL_1).allocationVersion)
+        )
+        suspend fun spending() = databaseClient.sql(
+            "SELECT amount_myr, personal_amount_myr FROM transaction_spending WHERE id='70000000-0000-0000-0000-000000000001'"
+        ).map { row, _ ->
+            row.get("amount_myr", java.math.BigDecimal::class.java)!!.toPlainString() to
+                row.get("personal_amount_myr", java.math.BigDecimal::class.java)!!.toPlainString()
+        }.one().awaitSingle()
+
+        val bill = discount("25.00")
+        assertThat(bill.totalAmount).isEqualTo("75.0000")
+        assertThat(bill.participants.map { it.totalOwed }).containsExactlyInAnyOrder("45.0000", "30.0000")
+        assertThat(bill.participants.map { it.discountShare }).containsExactlyInAnyOrder("15.0000", "10.0000")
+        assertThat(groups.get(OWNER, created.id).transfers.single().amount).isEqualTo("30.0000")
+        assertThat(spending()).isEqualTo("75.0000" to "45.0000")
+
+        assertThat(discount("10.00").totalAmount).isEqualTo("90.0000") // replaces, never adds up
+        assertThrows<StaleBillException> { discount("5.00", version = 1) }
+        assertThrows<BillValidationException> { discount("100.00") }
+        assertThrows<BillValidationException> { discount("1.005") }
+        assertThrows<BillNotFoundException> { bills.setDiscount(UUID.randomUUID(), BILL_1, SetBillDiscountRequest("1", 1)) }
+        assertThat(discount("0").totalAmount).isEqualTo("100.0000")
+        assertThat(spending()).isEqualTo("100.0000" to "60.0000")
+
+        // An expense you changed yourself is left alone.
+        databaseClient.sql("UPDATE transactions SET amount=70,amount_myr=70").fetch().rowsUpdated().awaitSingle()
+        discount("25.00")
+        assertThat(spending().first).isEqualTo("70.0000")
+        Unit
+    }
+
+    @Test
+    fun `someone marked as paid blocks a later discount`() = runBlocking {
+        val shareToken = "share-bill-3"
+        val joined = bills.joinGuestBill(shareToken, JoinBillRequest("Mei"), "join-mei-1")
+        val picked = bills.selectGuestItems(
+            shareToken, SelectBillItemsRequest(joined.participantToken, listOf(ITEM_TEH), expectedAllocationVersion = joined.summary.allocationVersion)
+        )
+        val mei = bills.getOwnerBill(OWNER, BILL_3).participants.single()
+        val paid = bills.markPaid(OWNER, BILL_3, MarkPaidRequest(mei.id, true, picked.allocationVersion))
+        assertThrows<BillPaidAllocationConflictException> {
+            bills.setDiscount(OWNER, BILL_3, SetBillDiscountRequest("1.00", paid.allocationVersion))
+        }
+        assertThat(bills.getOwnerBill(OWNER, BILL_3).totalAmount).isEqualTo("9.0000")
+        Unit
+    }
+
     private suspend fun claim(view: SplitGroupResponse, billId: UUID, itemId: UUID, quantity: String? = null): GuestBillSummaryResponse {
         val bill = view.bills.single { it.billId == billId }
         val version = bills.getGuestBill(bill.shareToken).allocationVersion
