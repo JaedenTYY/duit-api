@@ -48,6 +48,7 @@ data class SplitGroupBillResponse(
     val merchantName: String?,
     val status: String,
     val totalAmount: String,
+    val discountAmount: String,
     @get:Schema(description = "Value members have claimed so far. Only this part counts in settle-up.")
     val claimedTotal: String,
     val paidByMemberId: UUID?,

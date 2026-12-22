@@ -172,6 +172,7 @@ class SplitGroupService(
                 merchantName = bill.merchantName,
                 status = bill.status,
                 totalAmount = bill.totalAmount.toPlainString(),
+                discountAmount = bill.discountAmount.toPlainString(),
                 claimedTotal = billParticipants.sumOf { it.totalOwed }.setScale(4).toPlainString(),
                 paidByMemberId = bill.paidByMemberId,
                 expiresAt = bill.expiresAt,

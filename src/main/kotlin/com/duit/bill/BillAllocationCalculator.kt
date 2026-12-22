@@ -17,7 +17,9 @@ data class BillAllocationInput(
     val totalAmount: BigDecimal,
     val items: List<BillAllocationItem>,
     val participants: List<BillAllocationParticipant>,
-    val claims: List<BillAllocationClaim>
+    val claims: List<BillAllocationClaim>,
+    // Already taken off totalAmount.
+    val discountAmount: BigDecimal = BigDecimal.ZERO
 )
 
 data class BillAllocationItem(
@@ -63,7 +65,8 @@ data class BillParticipantAllocation(
     val serviceChargeShare: BigDecimal,
     val totalOwed: BigDecimal,
     val lineAdjustmentShare: BigDecimal,
-    val totalAdjustmentShare: BigDecimal
+    val totalAdjustmentShare: BigDecimal,
+    val discountShare: BigDecimal = BigDecimal("0.0000")
 )
 
 @Component
@@ -74,6 +77,7 @@ class BillAllocationCalculator {
         val taxUnits = input.taxAmount.toPayableUnits(scale, "taxAmount")
         val serviceUnits = input.serviceCharge.toPayableUnits(scale, "serviceCharge")
         val totalUnits = input.totalAmount.toPayableUnits(scale, "totalAmount")
+        val discountUnits = input.discountAmount.toPayableUnits(scale, "discountAmount")
         val itemUnits = input.items.associate { it.id to it.lineTotal.toPayableUnits(scale, "lineTotal") }
         val itemUnitsSum = itemUnits.values.sum()
 
@@ -164,6 +168,12 @@ class BillAllocationCalculator {
             weights = subtotalAllocation,
             participantOrder = participantOrder
         )
+        val discountAllocation = allocateByLargestRemainder(
+            targetUnits = discountUnits,
+            denominatorUnits = subtotalUnits,
+            weights = subtotalAllocation,
+            participantOrder = participantOrder
+        )
         val totalAllocation = allocateByLargestRemainder(
             targetUnits = totalUnits,
             denominatorUnits = subtotalUnits,
@@ -177,13 +187,15 @@ class BillAllocationCalculator {
             val tax = taxAllocation.unitsFor(participant.id)
             val service = serviceAllocation.unitsFor(participant.id)
             val total = totalAllocation.unitsFor(participant.id)
+            val discount = discountAllocation.unitsFor(participant.id)
             participant.id to BillParticipantAllocation(
                 subtotalShare = subtotal.toAmount(scale),
                 taxShare = tax.toAmount(scale),
                 serviceChargeShare = service.toAmount(scale),
                 totalOwed = total.toAmount(scale),
                 lineAdjustmentShare = (subtotal - rawItems).toSignedAmount(scale),
-                totalAdjustmentShare = (total - subtotal - tax - service).toSignedAmount(scale)
+                totalAdjustmentShare = (total + discount - subtotal - tax - service).toSignedAmount(scale),
+                discountShare = discount.toAmount(scale)
             )
         }
 
@@ -192,7 +204,7 @@ class BillAllocationCalculator {
             participants = participantAllocations,
             itemClaimantCounts = claimantCounts,
             lineAdjustment = (subtotalUnits - itemUnitsSum).toSignedAmount(scale),
-            totalAdjustment = (totalUnits - subtotalUnits - taxUnits - serviceUnits).toSignedAmount(scale),
+            totalAdjustment = (totalUnits + discountUnits - subtotalUnits - taxUnits - serviceUnits).toSignedAmount(scale),
             unallocatedSubtotal = subtotalAllocation.unitsFor(UNALLOCATED_BUCKET).toAmount(scale),
             unallocatedTax = taxAllocation.unitsFor(UNALLOCATED_BUCKET).toAmount(scale),
             unallocatedServiceCharge = serviceAllocation.unitsFor(UNALLOCATED_BUCKET).toAmount(scale),

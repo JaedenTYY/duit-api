@@ -36,10 +36,30 @@ There is no tolerance or epsilon.
 Receipt differences are neutral reconciliation values:
 
 - `lineAdjustment = subtotal - sum(items)`;
-- `totalAdjustment = total - subtotal - tax - service`.
+- `totalAdjustment = total + discount - subtotal - tax - service`.
 
 Duit does not label those values as discounts, tips, promotions or rounding
 unless a source explicitly provides that semantic meaning.
+
+## Discount on the whole bill (V21)
+
+`bills.discount_amount` is money taken off after tax and service when the payer
+settles, such as a Grab Dine Out discount. The owner enters it, because it is
+usually applied in the payment app and so is not on the restaurant's receipt.
+
+- `total_amount` is always what was paid; `total_amount + discount_amount` is
+  the total before the discount. Setting a discount replaces the earlier one.
+- Everyone's share drops in proportion to what they had, including the
+  unclaimed part. `discountShare` shows each person's part.
+- It is stored as an amount, not a percentage: Grab offers can have a cap and
+  can stack, so only the amount taken off is certain.
+- A recorded expense linked to the bill follows the new total, unless its
+  amount no longer matched the bill.
+- Marked-paid people stay frozen, so a later discount returns
+  `ERR_BILL_PAID_ALLOCATION_CONFLICT_409` until they are marked unpaid.
+
+A discount already printed on the receipt is inside the receipt's own total and
+stays part of `totalAdjustment`.
 
 ## Claim semantics
 
@@ -168,7 +188,7 @@ FROM (
 
 SELECT 'bill_component_mismatches' AS check_name, count(*) AS rows_to_review
 FROM bills
-WHERE subtotal + tax_amount + service_charge <> total_amount;
+WHERE subtotal + tax_amount + service_charge - discount_amount <> total_amount;
 
 SELECT 'item_subtotal_mismatches' AS check_name, count(*) AS rows_to_review
 FROM bills b
