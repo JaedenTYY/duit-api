@@ -28,6 +28,14 @@ data class RateLimitDecision(
     val resetAt: Instant?
 )
 
+/** [nextAt] is set only while the short-term limit is used up: when the next one is allowed. */
+data class RateLimitAllowance(
+    val dayLimit: Long,
+    val dayLeft: Long,
+    val dayResetsAt: Instant,
+    val nextAt: Instant?
+)
+
 data class QuotaDecision(
     val allowed: Boolean,
     val policyName: String,
