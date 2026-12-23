@@ -305,6 +305,30 @@ class SplitGroupDatabaseIntegrationTest {
         Unit
     }
 
+    @Test
+    fun `signing in on a group link finds the person already there instead of adding them twice`() = runBlocking {
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Trip", ownerDisplayName = "Jae"))
+        assertThat(groups.joinAsUser(OWNER, created.shareToken).group.members.single().isOwner).isTrue()
+
+        val mei = groups.joinAsUser(MEI, created.shareToken)
+        val view = groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
+        assertThat(groups.joinAsUser(MEI, created.shareToken).memberToken).isEqualTo(mei.memberToken)
+        val hers = groups.getGuest(created.shareToken, mei.memberToken).bills.single().viewerParticipantToken
+        assertThat(bills.joinAsUser(MEI, view.bills.single().shareToken).participantToken).isEqualTo(hers)
+
+        // Joined as a guest first, then signed in on a bill: the group knows them from then on.
+        val tokens = groups.create(OWNER, CreateSplitGroupRequest(name = "Lunch")).let { lunch ->
+            val guest = groups.joinGuest(lunch.shareToken, JoinBillRequest("M"), "join-m-1")
+            val bill = groups.addBill(OWNER, lunch.id, AddGroupBillRequest(BILL_2)).bills.single()
+            val token = requireNotNull(groups.getGuest(lunch.shareToken, guest.memberToken).bills.single().viewerParticipantToken)
+            pick(bill.shareToken, token, ITEM_C)
+            bills.recordShare(MEI, bill.shareToken, RecordShareRequest(token))
+            guest.memberToken to groups.joinAsUser(MEI, lunch.shareToken).memberToken
+        }
+        assertThat(tokens.second).isEqualTo(tokens.first)
+        Unit
+    }
+
     private suspend fun run(sql: String) {
         databaseClient.sql(sql).fetch().rowsUpdated().awaitSingle()
     }

@@ -464,14 +464,15 @@ class BillSplitService(
             return JoinBillResponse(it.participantToken, guestSummary(bill, it))
         }
         if (bill.groupId != null) throw BillValidationException("Join this bill through its group link")
-        val name = userDirectory.fullName(userId)?.take(MAX_NAME) ?: "Duit user"
         val (savedBill, participant) = addParticipant(
             bill,
-            BillParticipant(billId = billId, displayName = name, participantToken = tokenService.newParticipantToken()),
+            BillParticipant(billId = billId, displayName = accountName(userId), participantToken = tokenService.newParticipantToken()),
             linkedUserId = userId
         )
         return JoinBillResponse(participant.participantToken, guestSummary(savedBill, participant))
     }
+
+    internal suspend fun accountName(userId: UUID): String = userDirectory.fullName(userId)?.take(MAX_NAME) ?: "Duit user"
 
     /**
      * Puts the signed-in person's part of a bill into their own expenses. Doing it again changes nothing.

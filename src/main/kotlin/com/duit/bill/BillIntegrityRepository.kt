@@ -62,6 +62,18 @@ class BillIntegrityRepository(
             WHERE id = :id AND linked_user_id IS NULL
             """.trimIndent()
         ).bind("userId", userId).bind("id", participantId).fetch().rowsUpdated().awaitSingle()
+        // In a group, remember the person too, so the group link recognises them on another device.
+        databaseClient.sql(
+            """
+            UPDATE split_group_members member SET linked_user_id = :userId
+            FROM bill_participants participant
+            WHERE participant.id = :id AND member.id = participant.group_member_id AND member.linked_user_id IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM split_group_members other
+                  WHERE other.group_id = member.group_id AND other.linked_user_id = :userId
+              )
+            """.trimIndent()
+        ).bind("userId", userId).bind("id", participantId).fetch().rowsUpdated().awaitSingle()
     }
 
     suspend fun setShareExpense(participantId: UUID, expenseId: UUID, occurredAt: Instant) {

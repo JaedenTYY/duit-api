@@ -86,6 +86,8 @@ own expenses, and can be repeated safely:
   receipt still waiting for review is confirmed, so it cannot be added twice.
 - Anyone else gets their share. It follows later changes to the split until they
   edit the expense, and goes away if they give up all their items.
+- `POST /split-groups/shared/{shareToken}/join` returns the same member to someone
+  already in the group, including its owner, so logging in never adds them twice.
 - Deleting the account or the expense only unlinks the row; the bill is unchanged.
 
 ## Concurrency and retry

@@ -131,7 +131,8 @@ class SplitGroupService(
             if (existing.joinRequestHash != requestHash) throw BillJoinIdempotencyConflictException()
             return JoinSplitGroupResponse(existing.memberToken, view(group, viewerMemberId = existing.id))
         }
-        val member = members.save(
+        return addMember(
+            group,
             SplitGroupMember(
                 groupId = groupId,
                 displayName = displayName,
@@ -140,6 +141,32 @@ class SplitGroupService(
                 joinRequestHash = requestHash
             )
         )
+    }
+
+    /** Joins as the signed-in user. The group's owner, or anyone already in it, gets their own place back. */
+    @Transactional
+    suspend fun joinAsUser(userId: UUID, shareToken: String): JoinSplitGroupResponse {
+        deletionGuard.ensureActiveSuspend(userId)
+        val group = groups.lockByShareToken(shareToken) ?: throw GuestBillNotFoundException()
+        val groupId = requireNotNull(group.id)
+        members.findByGroupIdAndLinkedUserId(groupId, userId)?.let {
+            return JoinSplitGroupResponse(it.memberToken, view(group, viewerMemberId = it.id))
+        }
+        if (group.status != "open") throw BillClosedException()
+        return addMember(
+            group,
+            SplitGroupMember(
+                groupId = groupId,
+                displayName = billSplitService.accountName(userId),
+                memberToken = tokenService.newParticipantToken(),
+                linkedUserId = userId
+            )
+        )
+    }
+
+    private suspend fun addMember(group: SplitGroup, newMember: SplitGroupMember): JoinSplitGroupResponse {
+        val groupId = requireNotNull(group.id)
+        val member = members.save(newMember)
         for (bill in groupBills.findByGroupIdOrderByCreatedAtAsc(groupId).toList()) {
             // Lock each bill so a concurrent claim cannot interleave with the allocation rewrite.
             val locked = billRepository.lockByIdAndOwnerUserId(requireNotNull(bill.id), group.ownerUserId) ?: continue

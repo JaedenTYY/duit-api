@@ -50,6 +50,7 @@ interface SplitGroupMemberRepository : CoroutineCrudRepository<SplitGroupMember,
     fun findByGroupIdOrderByJoinedAtAsc(groupId: UUID): Flow<SplitGroupMember>
     suspend fun findByMemberToken(memberToken: String): SplitGroupMember?
     suspend fun findByGroupIdAndJoinKeyHash(groupId: UUID, joinKeyHash: String): SplitGroupMember?
+    suspend fun findByGroupIdAndLinkedUserId(groupId: UUID, linkedUserId: UUID): SplitGroupMember?
 }
 
 interface SplitGroupBillRepository : CoroutineCrudRepository<Bill, UUID> {
