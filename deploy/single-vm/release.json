@@ -1,27 +1,27 @@
 {
-  "frontend": "2e67044457d8f1efc51e569de4561a112978de12",
-  "backend": "f17270f6508da274979f3c07f137ec88f169605b",
-  "manifestSha256": "2a82d5aaa365dac59cc2657fd7c9e2de71765dc5cfaf9ea23e2d0d8cd68d0a76",
-  "frontendZipSha256": "1f060c1ad6ab1214abed42ce11cbc99dff849a3e7671b76e4b3a86387fb945ec",
-  "staticFiles": 73,
-  "publicFiles": 72,
+  "frontend": "9a4a81275a83bd3d9757a3dbb2803cf7b07817fa",
+  "backend": "d8e8200af42b3ada91538e937a6fc49365c07c6e",
+  "manifestSha256": "619bb74a18cd0c5170b5cb12915488ea16e167d7898442f6afa76a736f13b944",
+  "frontendZipSha256": "e2f405de68f04b28d9797de7f0a866f2fe56b0d51839c5949460767f9016a6e7",
+  "staticFiles": 75,
+  "publicFiles": 74,
   "caddyBaseSha256": "319d22b30ba17afbf91a1ccdfa00c0b14e9e9682c88b78bb813e9db4413ef083",
   "caddyImage": "caddy:2.10-alpine@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d",
-  "ociArchiveSha256": "ecfe78db0bbde71f4ef1fdc548705e220e41aba4d99a628f493c8cdc2c8a792d",
-  "ociManifestDigest": "sha256:04154b9ecab68e9b0fa0f3e915773a44e97ae2f8f899b974b4a4c3a70edf13b7",
-  "ociConfigDigest": "sha256:b5df480515bdca302a7ab2840be4c9cdfd38d6dde81647caa60eb2637da5bd19",
-  "openApiSha256": "44ea167bdc7235110e7b93aff21b08dd26423aaac315598009905f09280881b7",
+  "ociArchiveSha256": "d0f79067c8e3515a2fddc039801d4c4feb774ee4bd93533c69867a89b9da762b",
+  "ociManifestDigest": "sha256:b20d16805d9d86668b81253f35f5f1daf4f177ae155114217ac9b638f091bddb",
+  "ociConfigDigest": "sha256:1b7ec4a48649faf6e041e0db77808146ddd6dedbaeb8c969d0b923d6b94ab3ca",
+  "openApiSha256": "335b7748ada678ba89c0d1f493c99b8ae8725cab8faf8344d80f7f320f58f436",
   "runs": {
     "duit-web": {
-      "51049782779": "ci",
-      "51049782837": "codeql",
-      "51049782785": "supply-chain"
+      "51347015321": "ci",
+      "51347015428": "codeql",
+      "51347015330": "supply-chain"
     },
     "duit-api": {
-      "51016491639": "ci",
-      "51016490338": "codeql",
-      "51016490745": "supply-chain",
-      "51016490729": "backup-restore-drill"
+      "51297564345": "ci",
+      "51297564206": "codeql",
+      "51297564039": "supply-chain",
+      "51297564449": "backup-restore-drill"
     }
   }
 }
