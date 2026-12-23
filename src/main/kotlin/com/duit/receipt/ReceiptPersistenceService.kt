@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.reactor.asFlux
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.time.LocalDate
 import java.util.UUID
 
 @Service
@@ -16,6 +17,11 @@ class ReceiptPersistenceService(
 ) {
     internal fun receiptItems(extractionId: UUID) =
         itemRepository.findByReceiptExtractionIdOrderByCreatedAtAsc(extractionId).asFlux()
+
+    /** The day printed on the receipt, or null when it is missing or not a date. */
+    internal fun receiptDate(extraction: ReceiptExtraction): LocalDate? = runCatching {
+        LocalDate.parse(objectMapper.readTree(extraction.extractedData.asString()).path("date").asText().take(10))
+    }.getOrNull()
 
     @Transactional
     suspend fun persist(

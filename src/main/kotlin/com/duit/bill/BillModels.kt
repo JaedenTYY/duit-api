@@ -1,6 +1,7 @@
 package com.duit.bill
 
 import org.springframework.data.annotation.Id
+import org.springframework.data.annotation.ReadOnlyProperty
 import org.springframework.data.relational.core.mapping.Column
 import org.springframework.data.relational.core.mapping.Table
 import java.math.BigDecimal
@@ -61,6 +62,9 @@ data class BillParticipant(
     @Column("join_key_hash") val joinKeyHash: String? = null,
     @Column("join_request_hash") val joinRequestHash: String? = null,
     @Column("group_member_id") val groupMemberId: UUID? = null,
+    // Written only by BillIntegrityRepository, so saving shares can never put back a link the database has cleared.
+    @ReadOnlyProperty @Column("linked_user_id") val linkedUserId: UUID? = null,
+    @ReadOnlyProperty @Column("expense_id") val expenseId: UUID? = null,
     @Column("joined_at") val joinedAt: Instant = Instant.now(),
     @Column("updated_at") val updatedAt: Instant = Instant.now()
 )

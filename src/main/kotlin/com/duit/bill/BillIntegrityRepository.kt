@@ -2,6 +2,7 @@ package com.duit.bill
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.reactive.asFlow
+import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.r2dbc.core.DatabaseClient
 import org.springframework.stereotype.Repository
@@ -31,7 +32,7 @@ class BillIntegrityRepository(
                    COUNT(p.id) AS participant_count,
                    COUNT(p.id) FILTER (WHERE p.is_paid) AS paid_count
             FROM bills b
-            LEFT JOIN bill_participants p ON p.bill_id = b.id
+            LEFT JOIN bill_participants p ON p.bill_id = b.id AND p.linked_user_id IS DISTINCT FROM b.owner_user_id
             WHERE b.owner_user_id = :ownerUserId AND b.group_id IS NULL
             GROUP BY b.id
             ORDER BY b.created_at DESC, b.id DESC
@@ -53,6 +54,46 @@ class BillIntegrityRepository(
             }
             .all()
             .asFlow()
+
+    suspend fun linkParticipant(participantId: UUID, userId: UUID) {
+        databaseClient.sql(
+            """
+            UPDATE bill_participants SET linked_user_id = :userId, expense_id = NULL, expense_occurred_at = NULL
+            WHERE id = :id AND linked_user_id IS NULL
+            """.trimIndent()
+        ).bind("userId", userId).bind("id", participantId).fetch().rowsUpdated().awaitSingle()
+    }
+
+    suspend fun setShareExpense(participantId: UUID, expenseId: UUID, occurredAt: Instant) {
+        databaseClient.sql(
+            "UPDATE bill_participants SET expense_id = :expenseId, expense_occurred_at = :occurredAt WHERE id = :id"
+        ).bind("expenseId", expenseId).bind("occurredAt", occurredAt).bind("id", participantId)
+            .fetch().rowsUpdated().awaitSingle()
+    }
+
+    /**
+     * Moves a share recorded as an expense to the new share, or removes it when nothing is owed any more.
+     * An expense its owner has edited no longer matches the old share, so it is left alone.
+     */
+    suspend fun syncShareExpense(participant: BillParticipant, newShare: BigDecimal) {
+        val expenseId = participant.expenseId ?: return
+        val userId = participant.linkedUserId ?: return
+        val change = if (newShare.signum() == 0) "DELETE FROM transactions t" else
+            """
+            UPDATE transactions t
+            SET amount = :newShare, amount_myr = ROUND(:newShare * t.fx_rate, 4), version = version + 1
+            """.trimIndent()
+        var spec = databaseClient.sql(
+            """
+            $change
+            WHERE t.id = :expenseId AND t.user_id = :userId AND t.amount = :oldShare
+              AND t.currency = (SELECT b.currency FROM bills b WHERE b.id = :billId)
+            """.trimIndent()
+        ).bind("expenseId", expenseId).bind("userId", userId)
+            .bind("oldShare", participant.totalOwed).bind("billId", participant.billId)
+        if (newShare.signum() != 0) spec = spec.bind("newShare", newShare)
+        spec.fetch().rowsUpdated().awaitSingle()
+    }
 
     suspend fun currentTimestamp(): Instant =
         databaseClient.sql("SELECT CURRENT_TIMESTAMP")

@@ -1,6 +1,8 @@
 package com.duit.bill
 
 import com.duit.privacy.DeletionMarkerStore
+import com.duit.transaction.TransactionService
+import com.duit.transaction.UpdateTransactionRequest
 import com.ninjasquad.springmockk.MockkBean
 import io.mockk.every
 import kotlinx.coroutines.reactor.awaitSingle
@@ -21,6 +23,7 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
 import reactor.core.publisher.Mono
+import java.time.Instant
 import java.util.UUID
 
 @Tag("database-integration")
@@ -31,6 +34,7 @@ class SplitGroupDatabaseIntegrationTest {
     @Autowired private lateinit var databaseClient: DatabaseClient
     @Autowired private lateinit var groups: SplitGroupService
     @Autowired private lateinit var bills: BillSplitService
+    @Autowired private lateinit var transactions: TransactionService
     @MockkBean private lateinit var deletionMarkerStore: DeletionMarkerStore
 
     @BeforeEach
@@ -199,6 +203,132 @@ class SplitGroupDatabaseIntegrationTest {
         Unit
     }
 
+    @Test
+    fun `an owner picks their own items and the paid receipt becomes one expense with only their part as spending`() = runBlocking {
+        run(
+            """
+            INSERT INTO receipt_extractions(id,user_id,raw_ocr_text,extracted_data,confidence)
+            VALUES ('80000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','','{"date":"2026-12-20"}','high');
+            UPDATE bills SET source_receipt_id='80000000-0000-0000-0000-000000000001' WHERE id='40000000-0000-0000-0000-000000000001'
+            """
+        )
+        val friend = bills.joinGuestBill(LINK_1, JoinBillRequest("Alex"), "join-alex-5")
+        val me = bills.joinAsUser(OWNER, LINK_1)
+        assertThat(me.summary.displayName).isEqualTo("Group Owner")
+        assertThat(me.summary.paymentQrProfile).isNull()
+        assertThat(bills.joinAsUser(OWNER, LINK_1).participantToken).isEqualTo(me.participantToken)
+
+        // One dish shared between the owner and a friend is now halved instead of charged to the friend in full.
+        pick(LINK_1, friend.participantToken, ITEM_A)
+        pick(LINK_1, me.participantToken, ITEM_A)
+        val recorded = bills.recordShare(OWNER, LINK_1, RecordShareRequest(me.participantToken))
+        assertThat(recorded.inExpenses).isTrue()
+        assertThat(recorded.totalOwed).isEqualTo("30.0000")
+        bills.recordShare(OWNER, LINK_1, RecordShareRequest(me.participantToken))
+
+        // Alex owes 30; the unclaimed 40 stays the owner's until someone claims it.
+        assertThat(expenses(OWNER)).containsExactly("receipt 100.0000 70.0000 2026-12-20T04:00:00Z")
+        val people = bills.getOwnerBill(OWNER, BILL_1).participants
+        val mine = people.single { it.isOwner }
+        assertThat(mine.displayName).isEqualTo("Group Owner")
+        assertThrows<BillValidationException> {
+            bills.markPaid(OWNER, BILL_1, MarkPaidRequest(mine.id, true, mine.allocationVersion))
+        }
+        assertThat(bills.listOwnerBills(OWNER).single { it.id == BILL_1 }.participantCount).isEqualTo(1)
+        Unit
+    }
+
+    @Test
+    fun `a signed-in guest's share is their own expense and follows the split until they edit it`() = runBlocking {
+        val anonymous = bills.joinGuestBill(LINK_3, JoinBillRequest("Mei"), "join-mei-2")
+        assertThrows<BillValidationException> {
+            bills.recordShare(MEI, LINK_3, RecordShareRequest(anonymous.participantToken))
+        }
+        pick(LINK_3, anonymous.participantToken, ITEM_TEH)
+        // Mei picked before signing up; adding the share links that same place on the bill to her account.
+        val recorded = bills.recordShare(MEI, LINK_3, RecordShareRequest(anonymous.participantToken))
+        assertThat(recorded.inExpenses).isTrue()
+        bills.recordShare(MEI, LINK_3, RecordShareRequest(anonymous.participantToken))
+        assertThat(expenses(MEI).single()).startsWith("manual 9.0000 9.0000")
+        assertThat(expenses(OWNER)).isEmpty()
+        assertThat(bills.joinAsUser(MEI, LINK_3).participantToken).isEqualTo(anonymous.participantToken)
+        assertThrows<BillValidationException> {
+            bills.recordShare(OWNER, LINK_3, RecordShareRequest(anonymous.participantToken))
+        }
+
+        // Moving the expense to another day keeps it tied to the split.
+        val (id, version) = databaseClient.sql("SELECT id, version FROM transactions WHERE user_id='$MEI'")
+            .map { row, _ -> row.get("id", UUID::class.java)!! to row.get("version", java.lang.Long::class.java)!!.toLong() }
+            .one().awaitSingle()
+        transactions.updateTransaction(
+            MEI, id, UpdateTransactionRequest(expectedVersion = version, occurredAt = Instant.parse("2026-12-01T04:00:00Z"))
+        )
+        val sharer = bills.joinGuestBill(LINK_3, JoinBillRequest("Ali"), "join-ali-1")
+        pick(LINK_3, sharer.participantToken, ITEM_TEH)
+        assertThat(expenses(MEI)).containsExactly("manual 4.5000 4.5000 2026-12-01T04:00:00Z")
+
+        run("UPDATE transactions SET amount=5,amount_myr=5")
+        pick(LINK_3, sharer.participantToken)
+        assertThat(expenses(MEI).single()).startsWith("manual 5.0000")
+
+        run("UPDATE transactions SET amount=9,amount_myr=9")
+        pick(LINK_3, anonymous.participantToken)
+        assertThat(expenses(MEI)).isEmpty()
+        assertThat(bills.getGuestSummary(LINK_3, anonymous.participantToken).inExpenses).isFalse()
+
+        pick(LINK_3, anonymous.participantToken, ITEM_TEH)
+        bills.recordShare(MEI, LINK_3, RecordShareRequest(anonymous.participantToken))
+        // Account deletion removes expenses first, then the user.
+        run("DELETE FROM transactions WHERE user_id='$MEI'; DELETE FROM users WHERE id='$MEI'")
+        val left = bills.getGuestSummary(LINK_3, anonymous.participantToken)
+        assertThat(left.displayName).isEqualTo("Mei")
+        assertThat(left.inExpenses).isFalse()
+        pick(LINK_3, sharer.participantToken, ITEM_TEH)
+        Unit
+    }
+
+    @Test
+    fun `in a group the owner records the whole bill only when they paid it`() = runBlocking {
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Trip"))
+        val alex = groups.joinGuest(created.shareToken, JoinBillRequest("Alex"), "join-alex-6").group.members.single { it.isViewer }
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_2, paidByMemberId = alex.id))
+        val view = groups.get(OWNER, created.id)
+        claim(view, BILL_1, ITEM_A)
+        claim(view, BILL_2, ITEM_C)
+        view.bills.forEach {
+            bills.recordShare(OWNER, it.shareToken, RecordShareRequest(requireNotNull(it.viewerParticipantToken)))
+        }
+        assertThat(expenses(OWNER).map { it.substringBeforeLast(' ') })
+            .containsExactlyInAnyOrder("manual 100.0000 100.0000", "manual 30.0000 30.0000")
+        assertThrows<BillValidationException> { bills.joinAsUser(MEI, view.bills.first().shareToken) }
+        Unit
+    }
+
+    private suspend fun run(sql: String) {
+        databaseClient.sql(sql).fetch().rowsUpdated().awaitSingle()
+    }
+
+    /** "source paid personal date" per expense. */
+    private suspend fun expenses(userId: UUID): List<String> = databaseClient.sql(
+        """
+        SELECT t.source, t.amount, s.personal_amount_myr, t.occurred_at
+        FROM transactions t JOIN transaction_spending s ON s.id = t.id WHERE t.user_id = '$userId'
+        """
+    ).map { row, _ ->
+        listOf(
+            row.get(0, String::class.java), row.get(1, java.math.BigDecimal::class.java)!!.toPlainString(),
+            row.get(2, java.math.BigDecimal::class.java)!!.toPlainString(), row.get(3, Instant::class.java)
+        ).joinToString(" ")
+    }.all().collectList().awaitSingle()
+
+    private suspend fun pick(shareToken: String, participantToken: String, vararg items: UUID) = bills.selectGuestItems(
+        shareToken,
+        SelectBillItemsRequest(
+            participantToken, items.toList(), expectedAllocationVersion = bills.getGuestBill(shareToken).allocationVersion
+        )
+    )
+
     private suspend fun claim(view: SplitGroupResponse, billId: UUID, itemId: UUID, quantity: String? = null): GuestBillSummaryResponse {
         val bill = view.bills.single { it.billId == billId }
         val version = bills.getGuestBill(bill.shareToken).allocationVersion
@@ -214,6 +344,9 @@ class SplitGroupDatabaseIntegrationTest {
 
     companion object {
         private val OWNER = UUID.fromString("10000000-0000-0000-0000-000000000001")
+        private val MEI = UUID.fromString("10000000-0000-0000-0000-000000000002")
+        private const val LINK_1 = "share-bill-1"
+        private const val LINK_3 = "share-bill-3"
         private val BILL_1 = UUID.fromString("40000000-0000-0000-0000-000000000001")
         private val BILL_2 = UUID.fromString("40000000-0000-0000-0000-000000000002")
         private val ITEM_A = UUID.fromString("50000000-0000-0000-0000-00000000000a")
@@ -224,7 +357,8 @@ class SplitGroupDatabaseIntegrationTest {
 
         private const val SEED_SQL = """
             INSERT INTO users(id,email,password_hash,full_name)
-            VALUES ('10000000-0000-0000-0000-000000000001','groups@test.invalid','hash','Group Owner');
+            VALUES ('10000000-0000-0000-0000-000000000001','groups@test.invalid','hash','Group Owner'),
+                   ('10000000-0000-0000-0000-000000000002','mei@test.invalid','hash','Mei Ling');
             INSERT INTO payment_qr_profiles(id,user_id,provider,display_name)
             VALUES ('60000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','duitnow','Owner QR');
             INSERT INTO bills(id,owner_user_id,merchant_name,share_token,subtotal,total_amount,expires_at,allocation_version,payment_qr_profile_id)

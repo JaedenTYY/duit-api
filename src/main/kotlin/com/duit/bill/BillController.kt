@@ -187,6 +187,39 @@ class BillController(
         liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
         return bill.toApiResponse(exchange)
     }
+
+    @PostMapping("/shared/{shareToken}/join")
+    @Operation(
+        operationId = "joinSharedBill",
+        summary = "Join a shared bill as the signed-in user",
+        description = "Uses the account name. Also how a bill's owner picks their own items. Repeating it returns the same participant."
+    )
+    suspend fun joinShared(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable shareToken: String,
+        exchange: ServerWebExchange
+    ): ApiResponse<JoinBillResponse> {
+        val joined = billSplitService.joinAsUser(userId, shareToken)
+        liveUpdates.afterGuestMutation(shareToken).awaitSingleOrNull()
+        return joined.toApiResponse(exchange)
+    }
+
+    @PostMapping("/shared/{shareToken}/expense")
+    @Operation(
+        operationId = "recordSharedBillExpense",
+        summary = "Add the signed-in user's part of a shared bill to their expenses",
+        description = "Safe to repeat. A recorded share follows the split until the user edits that expense."
+    )
+    suspend fun recordShare(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable shareToken: String,
+        @Valid @RequestBody request: RecordShareRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<GuestBillSummaryResponse> {
+        val summary = billSplitService.recordShare(userId, shareToken, request)
+        liveUpdates.afterGuestMutation(shareToken).awaitSingleOrNull()
+        return summary.toApiResponse(exchange)
+    }
 }
 
 @RestController

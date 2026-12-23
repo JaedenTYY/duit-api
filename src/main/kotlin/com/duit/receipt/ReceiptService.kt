@@ -10,7 +10,10 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import org.springframework.dao.DataIntegrityViolationException
+import java.math.BigDecimal
 import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import com.duit.privacy.DeletionGuard
 import com.duit.financial.FinancialDecimalPolicy
@@ -151,6 +154,31 @@ class ReceiptService(
         return transaction
     }
 
+    /** Records a split bill's receipt as the owner's expense, dated by the receipt when it has a usable date. */
+    suspend fun confirmForSplit(
+        owner: UUID,
+        receipt: ReceiptExtraction,
+        merchantName: String?,
+        amount: BigDecimal,
+        currency: String,
+        scannedAt: Instant,
+        fxRate: String?
+    ): TransactionResponse = confirmExtraction(
+        owner,
+        ConfirmExtractionRequest(
+            extractionId = requireNotNull(receipt.id),
+            amount = amount.toPlainString(),
+            currency = currency,
+            categoryId = null,
+            description = null,
+            occurredAt = receiptPersistenceService.receiptDate(receipt)
+                ?.atTime(12, 0)?.atZone(MALAYSIA)?.toInstant()
+                ?.takeIf { it <= scannedAt } ?: scannedAt,
+            fxRate = fxRate,
+            merchantName = merchantName
+        )
+    )
+
     private fun validateReceiptItems(extractedData: ExtractedReceiptData): List<ReceiptItemDraft> =
         try {
             extractedData.lineItems.mapIndexed { index, item ->
@@ -232,6 +260,9 @@ class ReceiptService(
             else -> false
         }
 
+    private companion object {
+        val MALAYSIA: ZoneId = ZoneId.of("Asia/Kuala_Lumpur")
+    }
 }
 
 class ReceiptProcessingException(
