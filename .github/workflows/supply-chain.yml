@@ -1,10 +1,26 @@
 name: Backend Supply Chain
 
+# Pull requests run this only when a file it checks changed; every app change still runs it on main,
+# where an app release needs a push run for its exact commit (release.py verify-ci).
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "deploy/single-vm/**"
   pull_request:
     branches: [main]
+    paths:
+      - "Dockerfile"
+      - "build.gradle.kts"
+      - "settings.gradle.kts"
+      - "gradle.lockfile"
+      - "gradle/**"
+      - "services/ocr/**"
+      - "src/main/resources/**"
+      - "docker-compose*.yml"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:

@@ -1,10 +1,23 @@
 name: Backup Restore Drill
 
+# Pull requests run this only when a file it checks changed; every app change still runs it on main,
+# where an app release needs a push run for its exact commit (release.py verify-ci).
 on:
   pull_request:
     branches: [main]
+    paths:
+      - "Dockerfile"
+      - "docker-compose*.yml"
+      - "src/main/resources/db/migration/**"
+      - "scripts/**"
+      - "ops/**"
+      - ".github/workflows/**"
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "deploy/single-vm/**"
   schedule:
     - cron: "41 2 * * 0"
   workflow_dispatch:

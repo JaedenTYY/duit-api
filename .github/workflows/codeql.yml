@@ -1,10 +1,20 @@
 name: Backend CodeQL
 
+# Changes that touch only docs or the VM release files skip this, to save Actions minutes.
+# An app release still needs a push run on main for its exact commit (release.py verify-ci).
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "deploy/single-vm/**"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "deploy/single-vm/**"
   schedule:
     - cron: "17 3 * * 1"
 
