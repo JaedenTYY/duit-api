@@ -72,6 +72,24 @@ participant currently claims nothing.
 The owner is not automatically a participant and does not absorb unallocated
 balances. Unallocated value remains explicit.
 
+## Duit users on a bill (V22)
+
+`bill_participants.linked_user_id` says a person on the bill is a Duit user. The
+owner gets a row the first time they pick their own items, so a dish they share
+with a friend is halved. That row is theirs, so it is never marked paid.
+
+`POST /bills/shared/{shareToken}/expense` puts a signed-in person's part in their
+own expenses, and can be repeated safely:
+
+- Whoever paid (the owner, or the owner as a group's payer) gets the whole bill as
+  the expense. `transaction_spending` counts only their part as spending. A
+  receipt still waiting for review is confirmed, so it cannot be added twice.
+- Anyone else gets their share. It follows later changes to the split until they
+  edit the expense, and goes away if they give up all their items.
+- `POST /split-groups/shared/{shareToken}/join` returns the same member to someone
+  already in the group, including its owner, so logging in never adds them twice.
+- Deleting the account or the expense only unlinks the row; the bill is unchanged.
+
 ## Concurrency and retry
 
 Every state-changing bill mutation locks the `bills` row first:

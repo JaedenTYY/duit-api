@@ -62,6 +62,7 @@ class BillSplitServiceTest {
         deletionGuard,
         billIntegrityRepository,
         transactions,
+        mockk(),
         guestLinkTtl
     )
 
@@ -279,6 +280,7 @@ class BillSplitServiceTest {
             billPersistenceService,
             deletionGuard,
             billIntegrityRepository,
+            mockk(),
             mockk(),
             Duration.ofDays(7)
         )

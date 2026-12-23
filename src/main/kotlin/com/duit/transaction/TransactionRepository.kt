@@ -156,22 +156,31 @@ class TransactionMutationRepository(private val databaseClient: DatabaseClient) 
         return inserted
     }
 
+    private data class PartitionCopy(
+        val table: String,
+        val idColumn: String = "transaction_id",
+        val timeColumn: String = "transaction_occurred_at",
+        val userColumn: String = "user_id"
+    )
+
     private suspend fun relinkPartitionCopies(existing: Transaction, inserted: Transaction) {
         val transactionId = requireNotNull(existing.id)
         listOf(
-            "anomaly_transaction_scores",
-            "anomaly_alerts",
-            "receipt_extractions",
-            "statement_rows",
-            "email_extractions"
-        ).forEach { table ->
+            PartitionCopy("anomaly_transaction_scores"),
+            PartitionCopy("anomaly_alerts"),
+            PartitionCopy("receipt_extractions"),
+            PartitionCopy("statement_rows"),
+            PartitionCopy("email_extractions"),
+            PartitionCopy("bills", "source_transaction_id", "source_transaction_occurred_at", "owner_user_id"),
+            PartitionCopy("bill_participants", "expense_id", "expense_occurred_at", "linked_user_id")
+        ).forEach { (table, idColumn, timeColumn, userColumn) ->
             databaseClient.sql(
                 """
                 UPDATE $table
-                SET transaction_occurred_at = :newOccurredAt
-                WHERE transaction_id = :transactionId
-                  AND transaction_occurred_at = :oldOccurredAt
-                  AND user_id = :userId
+                SET $timeColumn = :newOccurredAt
+                WHERE $idColumn = :transactionId
+                  AND $timeColumn = :oldOccurredAt
+                  AND $userColumn = :userId
                 """.trimIndent()
             )
                 .bind("newOccurredAt", inserted.occurredAt)

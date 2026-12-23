@@ -2,6 +2,7 @@ package com.duit.bill
 
 import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
+import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.Parameter
 import io.swagger.v3.oas.annotations.enums.ParameterIn
 import io.swagger.v3.oas.annotations.media.Schema
@@ -80,6 +81,18 @@ class SplitGroupController(private val service: SplitGroupService) {
         @PathVariable id: UUID,
         exchange: ServerWebExchange
     ): ApiResponse<SplitGroupResponse> = service.setOpen(userId, id, open = true).toApiResponse(exchange)
+
+    @PostMapping("/shared/{shareToken}/join")
+    @Operation(
+        operationId = "joinSharedSplitGroup",
+        summary = "Join a group as the signed-in user",
+        description = "Uses the account name. Someone already in the group gets the same member back."
+    )
+    suspend fun joinShared(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable shareToken: String,
+        exchange: ServerWebExchange
+    ): ApiResponse<JoinSplitGroupResponse> = service.joinAsUser(userId, shareToken).toApiResponse(exchange)
 }
 
 @RestController

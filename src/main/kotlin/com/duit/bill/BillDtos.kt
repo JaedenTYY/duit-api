@@ -45,7 +45,7 @@ data class BillSummaryResponse(
     val status: String,
     val currency: String,
     val totalAmount: String,
-    @get:Schema(description = "People who joined the bill link.")
+    @get:Schema(description = "Other people on the bill. The owner's own row is not counted.")
     val participantCount: Int,
     @get:Schema(description = "Joined people marked as paid.")
     val paidCount: Int,
@@ -80,7 +80,9 @@ data class BillParticipantResponse(
     val paidAllocationVersion: Long?,
     val joinedAt: Instant,
     val updatedAt: Instant,
-    val selectedItems: List<BillParticipantItemResponse>
+    val selectedItems: List<BillParticipantItemResponse>,
+    @get:Schema(description = "The bill owner's own items, so there is nothing for them to pay back.")
+    val isOwner: Boolean = false
 )
 
 data class BillParticipantItemResponse(
@@ -158,7 +160,19 @@ data class GuestBillSummaryResponse(
     val paidAmount: String?,
     val paidAllocationVersion: Long?,
     val paymentQrProfile: GuestPaymentQrProfileResponse?,
-    val selectedItems: List<BillParticipantItemResponse>
+    val selectedItems: List<BillParticipantItemResponse>,
+    @get:Schema(description = "This person is signed in to Duit and the bill is in their expenses.")
+    val inExpenses: Boolean = false
+)
+
+data class RecordShareRequest(
+    @field:NotBlank
+    @field:Size(min = 1, max = 128)
+    @get:Schema(minLength = 1, maxLength = 128, description = "Opaque guest participant capability token.")
+    val participantToken: String,
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @field:Schema(description = "MYR per unit of the bill's currency, as a plain decimal string. Required unless the bill is in MYR.")
+    val fxRate: String? = null
 )
 
 data class MarkPaidRequest(
