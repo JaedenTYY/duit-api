@@ -1,5 +1,6 @@
 package com.duit.gmail
 
+import com.duit.privacy.grantedConsents
 import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.CategorisationResult
 import com.duit.merchant.CategorisationSource
@@ -34,7 +35,8 @@ class GmailSyncServiceTest {
         parsingService,
         categoryResolutionService,
         persistenceService,
-        deletionGuard
+        deletionGuard,
+        grantedConsents()
     )
 
     @Test

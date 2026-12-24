@@ -9,11 +9,14 @@ import com.duit.merchant.CategorisationSource
 import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.merchant.MerchantService
 import com.duit.merchant.SemanticCallMode
+import com.duit.privacy.ConsentPurpose
+import com.duit.privacy.ConsentService
 import com.duit.transaction.TransactionRepository
 import com.ninjasquad.springmockk.MockkBean
 import io.mockk.coEvery
 import io.mockk.every
 import kotlinx.coroutines.flow.flowOf
+import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -72,6 +75,9 @@ class ReceiptControllerIntegrationTest {
     @MockkBean
     private lateinit var categoryResolutionService: MerchantCategoryResolutionService
 
+    @MockkBean
+    private lateinit var consents: ConsentService
+
     private val userId = UUID.fromString("00000000-0000-0000-0000-000000000123")
     private val extractionId = UUID.fromString("11111111-1111-1111-1111-111111111111")
 
@@ -86,6 +92,8 @@ class ReceiptControllerIntegrationTest {
         )
         coEvery { jwtService.isTokenBlocked(match { it.jti == "receipt-integration-jti" }) } returns false
         every { deletionMarkerStore.isMarked(any()) } returns reactor.core.publisher.Mono.just(false)
+
+        every { consents.require(userId, ConsentPurpose.receipt_scan) } returns reactor.core.publisher.Mono.empty()
 
         coEvery { receiptExtractionRepository.save(any()) } answers {
             firstArg<ReceiptExtraction>().copy(id = extractionId)
@@ -138,6 +146,25 @@ class ReceiptControllerIntegrationTest {
     }
 
     @Test
+    fun `calling the API directly without permission reaches neither OCR nor AI`() {
+        every { consents.require(userId, ConsentPurpose.receipt_scan) } returns
+            reactor.core.publisher.Mono.error(com.duit.privacy.ConsentRequiredException(ConsentPurpose.receipt_scan))
+        providerCalls.set(0)
+
+        webTestClient.post()
+            .uri("/receipt/upload")
+            .header("Authorization", "Bearer valid-token")
+            .contentType(MediaType.MULTIPART_FORM_DATA)
+            .bodyValue(multipartFile(validJpegBytes(), MediaType.IMAGE_JPEG))
+            .exchange()
+            .expectStatus().isForbidden
+            .expectBody()
+            .jsonPath("$.error.code").isEqualTo(ErrorCode.ERR_CONSENT_REQUIRED_403.name)
+
+        assertThat(providerCalls.get()).isZero()
+    }
+
+    @Test
     fun `rejects receipt upload that exceeds configured image limit`() {
         webTestClient.post()
             .uri("/receipt/upload")
@@ -178,18 +205,24 @@ class ReceiptControllerIntegrationTest {
         }
         .build()
 
+    private companion object {
+        val providerCalls = java.util.concurrent.atomic.AtomicInteger()
+    }
+
     @TestConfiguration
     class ReceiptProviderTestConfig {
         @Bean
         fun integrationOcrProvider(): OcrProvider = object : OcrProvider {
             override val name = "integration-ocr"
 
-            override suspend fun performOcr(imageBytes: ByteArray, contentType: String): OcrResult =
-                OcrResult(
+            override suspend fun performOcr(imageBytes: ByteArray, contentType: String): OcrResult {
+                providerCalls.incrementAndGet()
+                return OcrResult(
                     text = "Integration Cafe\nCoffee 12.34\nTotal 12.34",
                     confidence = 0.98,
                     provider = name
                 )
+            }
         }
 
         @Bean

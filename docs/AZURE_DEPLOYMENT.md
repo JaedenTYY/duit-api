@@ -408,6 +408,26 @@ PASSWORD_RESET_URL=https://app.example.com/reset-password
 
 See [Browser session security](SESSION_SECURITY.md#password-reset).
 
+### Terms, Privacy Notice and permissions
+
+`V23__legal_documents_and_consent.sql` publishes version 1.0 of both documents.
+Set who runs this copy of Duit; the pages show it to everyone:
+
+```dotenv
+LEGAL_OPERATOR_NAME=THE_PERSON_OR_ORGANISATION_RESPONSIBLE
+LEGAL_CONTACT_EMAIL=privacy@example.com
+```
+
+Release the API and web app together. An older web app cannot register new
+accounts, because the API now requires both confirmations. Existing accounts are
+asked once. Gmail and Drive connections made before this release send nothing
+until their owner gives permission.
+
+The Privacy Notice describes Google Vision and Gemini through Vertex AI, with
+embeddings off. Changing `OCR_PROVIDER`, an AI provider or `EMBEDDING_PROVIDER`
+makes the notice wrong: publish a new version first. See
+[Legal document versioning](LEGAL_DOCUMENT_VERSIONING.md).
+
 ### Rate limiting and Caddy proxy trust
 
 Production enables Redis-backed abuse controls. Generate a distinct secret (do

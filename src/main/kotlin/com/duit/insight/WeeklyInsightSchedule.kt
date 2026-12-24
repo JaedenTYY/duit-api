@@ -1,6 +1,8 @@
 package com.duit.insight
 
 import com.duit.financial.ReportingPeriodPolicy
+import com.duit.privacy.ConsentPurpose
+import com.duit.privacy.ConsentService
 import com.duit.privacy.DeletionGuard
 import com.duit.ratelimit.RateLimitCoordinator
 import com.duit.ratelimit.RateLimitPolicyNames
@@ -106,6 +108,7 @@ class WeeklyInsightScheduler(
     private val deletionGuard: DeletionGuard,
     private val rateLimits: RateLimitCoordinator,
     private val redis: ReactiveStringRedisTemplate,
+    private val consents: ConsentService,
     private val clock: Clock
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -113,6 +116,7 @@ class WeeklyInsightScheduler(
     @Scheduled(fixedDelayString = "15m")
     fun generateDue(): Mono<Void> = Mono.defer {
         schedules.enabled()
+            .filterWhen { consents.isGranted(it.userId, ConsentPurpose.weekly_insight) }
             .flatMap({ schedule ->
                 val zone = schedule.preference.timeZone
                 val period = reportingPeriod.completedWeek(clock, ZoneId.of(zone))

@@ -108,6 +108,9 @@ enum class ErrorCode {
     ERR_GMAIL_003,
     ERR_GMAIL_004,
     ERR_GMAIL_DISCONNECT_500,
+    ERR_LEGAL_VERSION_409,
+    ERR_LEGAL_REQUIRED_403,
+    ERR_CONSENT_REQUIRED_403,
     ERR_PRIVACY_REAUTH_403,
     ERR_PRIVACY_CONFIRMATION_400,
     ERR_PRIVACY_CONFLICT_409,
@@ -286,6 +289,39 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         @Suppress("UNUSED_PARAMETER") ex: com.duit.auth.DeletedUserSessionException,
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_AUTH_REFRESH_401, "Session unavailable. Please sign in again.")
+
+    @ExceptionHandler(com.duit.privacy.LegalVersionOutdatedException::class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    fun handleLegalVersionOutdated(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.privacy.LegalVersionOutdatedException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_LEGAL_VERSION_409,
+        "The Terms or Privacy Notice has been updated. Read the current version and confirm again."
+    )
+
+    @ExceptionHandler(com.duit.privacy.LegalAcceptanceRequiredException::class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    fun handleLegalAcceptanceRequired(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.privacy.LegalAcceptanceRequiredException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_LEGAL_REQUIRED_403,
+        "Confirm the current Terms and Privacy Notice first"
+    )
+
+    @ExceptionHandler(com.duit.privacy.ConsentRequiredException::class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    fun handleConsentRequired(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.privacy.ConsentRequiredException,
+        exchange: ServerWebExchange
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_CONSENT_REQUIRED_403,
+        "Duit needs your permission for this. You can change it in Privacy & Data."
+    )
 
     @ExceptionHandler(IllegalArgumentException::class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)

@@ -1,5 +1,6 @@
 package com.duit.gmail
 
+import com.duit.privacy.grantedConsents
 import com.duit.privacy.DeletionGuard
 import com.duit.privacy.PrivacyProperties
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
@@ -170,7 +171,8 @@ class GmailPrivacyLifecycleTest {
                 revocation,
                 transaction,
                 GmailPrivacyMetrics(SimpleMeterRegistry()),
-                guard
+                guard,
+                grantedConsents()
             )
         )
     }

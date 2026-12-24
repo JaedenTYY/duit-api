@@ -1,5 +1,7 @@
 package com.duit.gmail
 
+import com.duit.privacy.ConsentPurpose
+import com.duit.privacy.ConsentService
 import com.duit.ratelimit.RateLimitCoordinator
 import com.duit.ratelimit.RateLimitPolicyNames
 import com.duit.ratelimit.RateLimitSubject
@@ -21,6 +23,7 @@ class GmailSyncScheduler(
     private val rateLimits: RateLimitCoordinator,
     private val provider: GmailMessageProviderService,
     private val redis: ReactiveStringRedisTemplate,
+    private val consents: ConsentService,
     @param:Value("\${gmail.scheduled-sync-interval:1h}") private val interval: Duration
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -36,6 +39,7 @@ class GmailSyncScheduler(
     fun syncDueAccounts(): Mono<Void> = Mono.defer {
         if (provider.providerName != "google") return@defer Mono.empty()
         repository.findScheduledSyncUsers()
+            .filterWhen { consents.isGranted(it, ConsentPurpose.gmail_import) }
             .flatMap({ userId ->
                 redis.opsForValue().setIfAbsent("duit:gmail:schedule:$userId", "1", interval)
                     .filter { it }

@@ -1353,7 +1353,7 @@ class IntegrityConcurrencyIntegrationTest {
             INSERT INTO bills(
               id,owner_user_id,share_token,currency,subtotal,tax_amount,service_charge,total_amount,expires_at,allocation_version
             ) VALUES (
-              '$BILL_A','$USER_A','$shareToken','MYR',$subtotal,0.0000,0.0000,$subtotal,'2027-01-01T00:00:00Z',0
+              '$BILL_A','$USER_A','$shareToken','MYR',$subtotal,0.0000,0.0000,$subtotal,'2099-01-01T00:00:00Z',0
             );
             INSERT INTO bill_items(id,bill_id,name,quantity,unit_price,line_total)
             VALUES ${billItemValues(items)}
@@ -1372,7 +1372,7 @@ class IntegrityConcurrencyIntegrationTest {
             INSERT INTO bills(
               id,owner_user_id,share_token,currency,subtotal,tax_amount,service_charge,total_amount,expires_at,allocation_version
             ) VALUES (
-              '$BILL_A','$USER_A','$shareToken','MYR',10.0000,0.0000,0.0000,10.0000,'2027-01-01T00:00:00Z',0
+              '$BILL_A','$USER_A','$shareToken','MYR',10.0000,0.0000,0.0000,10.0000,'2099-01-01T00:00:00Z',0
             );
             INSERT INTO bill_items(id,bill_id,name,quantity,unit_price,line_total)
             VALUES ('$ITEM_A','$BILL_A','Shared item',1.0000,10.0000,10.0000);
@@ -1420,8 +1420,8 @@ class IntegrityConcurrencyIntegrationTest {
             VALUES ('$PROFILE_A','$USER_A','bank','A','a'),('$PROFILE_B','$USER_B','bank','B','b');
             INSERT INTO bills(id,owner_user_id,share_token,currency,subtotal,total_amount,expires_at,payment_qr_profile_id)
             VALUES
-              ('$BILL_A','$USER_A','bill-a','MYR',1.0000,1.0000,'2027-01-01','$PROFILE_A'),
-              ('$BILL_B','$USER_B','bill-b','MYR',1.0000,1.0000,'2027-01-01','$PROFILE_B');
+              ('$BILL_A','$USER_A','bill-a','MYR',1.0000,1.0000,'2099-01-01','$PROFILE_A'),
+              ('$BILL_B','$USER_B','bill-b','MYR',1.0000,1.0000,'2099-01-01','$PROFILE_B');
             INSERT INTO bill_items(id,bill_id,name,quantity,unit_price,line_total)
             VALUES ('$ITEM_A','$BILL_A','A',1,1,1),('$ITEM_B','$BILL_B','B',1,1,1);
             INSERT INTO bill_participants(id,bill_id,display_name,participant_token)

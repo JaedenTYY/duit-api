@@ -1,5 +1,6 @@
 package com.duit.receipt
 
+import com.duit.privacy.grantedConsents
 import com.duit.provider.*
 import io.mockk.*
 import kotlinx.coroutines.runBlocking
@@ -19,7 +20,7 @@ class ReceiptProviderPersistenceTest {
                 coEvery { ocr.performOcr(any(),any()) } returns OcrResult("Cafe Total 5",0.9,"fake")
                 coEvery { ai.extract(any(),any()) } throws ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)
             }
-            val service = ReceiptService(ocr, ai, mockk(), persistence, mockk(), mockk(), mockk(), transactions, mockk(relaxed=true))
+            val service = ReceiptService(ocr, ai, mockk(), persistence, mockk(), mockk(), mockk(), transactions, mockk(relaxed=true), grantedConsents())
             assertThrows(ProviderFailure::class.java) {
                 runBlocking { service.processReceipt(java.util.UUID.randomUUID(), byteArrayOf(0xff.toByte(),0xd8.toByte(),0xff.toByte()), "image/jpeg") }
             }

@@ -47,6 +47,7 @@ class PrivacyExportService(
     private val objectMapper: ObjectMapper,
     private val properties: PrivacyProperties,
     private val deletionGuard: DeletionGuard,
+    private val consents: ConsentService,
     private val clock: Clock,
     private val fileOperations: PrivacyExportFileOperations,
     private val metrics: PrivacyExportMetrics
@@ -170,10 +171,11 @@ class PrivacyExportService(
             .then(writeAnomalyData(context, userId, counts, files))
             .then(array(PREFERENCES, repository.merchantPreferences(userId)))
             .then(array(PAYMENT_QR, repository.paymentQrProfiles(userId)))
+            .then(array(PRIVACY_ACTIVITY, consents.activity(userId)))
             .then(deletionGuard.ensureActive(userId))
             .then(Mono.defer {
                 val manifest = PrivacyExportManifest(
-                    schemaVersion = 2,
+                    schemaVersion = 3,
                     generatedAtUtc = clock.instant(),
                     applicationVersion = properties.applicationVersion,
                     applicationCommit = properties.applicationCommit,
@@ -429,6 +431,7 @@ class PrivacyExportService(
         private const val ANOMALIES = "anomaly-data.json"
         private const val PREFERENCES = "merchant-preferences.json"
         private const val PAYMENT_QR = "payment-qr-profiles.json"
+        private const val PRIVACY_ACTIVITY = "privacy-activity.json"
         private const val MANIFEST = "manifest.json"
         private val COMMA = byteArrayOf(','.code.toByte())
         private const val TRANSACTION_HEADER =

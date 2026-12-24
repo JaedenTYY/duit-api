@@ -2,7 +2,11 @@
 
 Duit minimises application identifiers in provider calls, keeps access tokens
 in browser memory, encrypts Gmail refresh credentials at rest, and provides
-password-confirmed personal-data export and account deletion. The complete
+password-confirmed personal-data export and account deletion. Sign-up records
+agreement to the Terms and acknowledgement of the Privacy Notice, and each
+optional use of an outside service needs its own permission, which the API
+enforces. The wording users see is in
+[`src/main/resources/legal/`](src/main/resources/legal/). The complete
 technical inventory, export allowlist, deletion graph, provider boundaries,
 retention matrix, operational steps, and limitations are in
 [`docs/PRIVACY_AND_DATA_LIFECYCLE.md`](docs/PRIVACY_AND_DATA_LIFECYCLE.md).

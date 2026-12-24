@@ -1,5 +1,6 @@
 package com.duit.auth
 
+import com.duit.privacy.LegalDocumentService
 import com.duit.user.User
 import com.duit.user.UserRepository
 import io.r2dbc.postgresql.api.PostgresqlException
@@ -18,6 +19,7 @@ class AuthService(
     private val jwtService: JwtService,
     private val refreshSessionService: RefreshSessionService,
     private val passwordEncoder: PasswordEncoder,
+    private val legalDocuments: LegalDocumentService,
     private val clock: Clock
 ) {
     @Transactional
@@ -41,6 +43,8 @@ class AuthService(
             }
             throw ex
         }
+        // Same transaction as the account: no account without both confirmations, and none recorded without an account.
+        legalDocuments.confirm(requireNotNull(user.id), request)
 
         return refreshSessionService.start(user)
     }

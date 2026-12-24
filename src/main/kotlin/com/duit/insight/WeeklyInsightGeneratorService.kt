@@ -2,6 +2,8 @@ package com.duit.insight
 
 import com.duit.financial.ReportingPeriodPolicy
 import com.duit.financial.WeeklyReportingPeriod
+import com.duit.privacy.ConsentPurpose
+import com.duit.privacy.ConsentService
 import com.duit.privacy.DeletionGuard
 import org.springframework.stereotype.Service
 import reactor.core.publisher.Flux
@@ -18,7 +20,8 @@ class WeeklyInsightGeneratorService(
     private val contentFactory: WeeklyInsightContentFactory,
     private val clock: Clock,
     private val reportingPeriodPolicy: ReportingPeriodPolicy,
-    private val deletionGuard: DeletionGuard
+    private val deletionGuard: DeletionGuard,
+    private val consents: ConsentService
 ) {
     fun generate(userId: UUID): Mono<Insight> =
         aggregate(userId)
@@ -31,6 +34,7 @@ class WeeklyInsightGeneratorService(
 
     private fun generateFromSnapshot(userId: UUID, snapshot: WeeklySpendingSnapshot): Mono<Insight> =
         deletionGuard.ensureActive(userId)
+            .then(consents.require(userId, ConsentPurpose.weekly_insight))
             .then(narrativeService.generate(snapshot))
             .map { narrative -> contentFactory.create(snapshot, narrative) }
             .flatMap { content ->

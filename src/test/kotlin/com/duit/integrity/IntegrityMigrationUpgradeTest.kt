@@ -16,7 +16,7 @@ import java.util.UUID
 @Testcontainers
 class IntegrityMigrationUpgradeTest {
     @Test
-    fun `representative source data upgrades through the frozen V11 point 2 checkpoint to V22`() {
+    fun `representative source data upgrades through the frozen V11 point 2 checkpoint to V23`() {
         flyway("11").migrate()
         DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { connection ->
             connection.createStatement().use { it.execute(V11_FIXTURE) }
@@ -29,7 +29,7 @@ class IntegrityMigrationUpgradeTest {
         assertEquals(13, frozenHistory.size)
 
         val candidate = flyway()
-        assertEquals(10, candidate.migrate().migrationsExecuted)
+        assertEquals(11, candidate.migrate().migrationsExecuted)
         candidate.validate()
         val upgradedHistory = candidate.info().applied().associate { it.version.version to it.checksum }
         assertEquals(frozenHistory, upgradedHistory.filterKeys { it in frozenHistory })
@@ -41,7 +41,7 @@ class IntegrityMigrationUpgradeTest {
                     val versions = buildList {
                         while (rows.next()) add(rows.getString(1))
                     }
-                    assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22"), versions)
+                    assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23"), versions)
                 }
                 statement.executeQuery(
                     """

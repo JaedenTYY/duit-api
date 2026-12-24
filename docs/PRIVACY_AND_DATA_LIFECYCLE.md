@@ -9,8 +9,9 @@ and delete extractions" action to prevent provider replay.
 
 ## Scope and claims
 
-This document records the behavior implemented in Duit's V1–V11 database
-schema and current application code. It is an engineering inventory and
+This document records the behavior implemented in Duit's database schema
+(through V23) and current application code. The controls mapped to each PDPA
+principle are in [`PDPA_IMPLEMENTATION.md`](PDPA_IMPLEMENTATION.md). It is an engineering inventory and
 operations guide. It is not a claim of GDPR or Malaysian PDPA compliance, a
 legal right-to-erasure certification, or regulatory approval. Account deletion
 does not synchronously erase infrastructure backups or copies retained by an
@@ -32,8 +33,10 @@ external provider under that provider's terms.
 | Gmail connection | `gmail_connections.user_id` | Disconnect clears the encrypted refresh token; account deletion removes the row |
 | Gmail extraction | `email_extractions.user_id` | Optional exact-origin deletion on disconnect or account deletion |
 | Merchant preference | `user_merchant_category_preferences.user_id` | Account deletion; referenced merchant/category rows remain shared |
+| Terms acceptance and Privacy Notice acknowledgement | `user_legal_acceptances.user_id` | Append-only while the account exists; account deletion |
+| Optional permission history | `user_consent_events.user_id` | Append-only while the account exists, withdrawals included; account deletion |
 
-`categories`, `merchants`, global embeddings, and system baselines are shared
+`legal_documents` holds published versions, not personal data. `categories`, `merchants`, global embeddings, and system baselines are shared
 catalogue data. Deleting one account never deletes or mutates them. Merchant
 preferences are personal rows, but their referenced catalogue entries are not.
 
@@ -78,6 +81,7 @@ allowlist is:
 | `anomaly-data.json` | User-facing score results with threshold, decision, cold-start, algorithm/version, title, explanation, processing and linked alert state; plus allowlisted legacy alert score/threshold/status/timestamp records |
 | `merchant-preferences.json` | Merchant/category display values, source and timestamps |
 | `payment-qr-profiles.json` | V1–V11 provider/display/image/payload/default/timestamp fields |
+| `privacy-activity.json` | Terms acceptances, Privacy Notice acknowledgements, permissions given and withdrawn, with version and time |
 
 The archive excludes password hashes, access/refresh tokens and digests, OAuth
 credentials, CSRF values, Redis keys, provider secrets, bill access tokens,
@@ -86,7 +90,7 @@ allowlists and selected SQL columns are used instead of entity serialization. CS
 `@`, tab, or carriage return is prefixed to prevent spreadsheet formula
 interpretation.
 
-The manifest schema version is 2. Transactions use cursor pagination ordered
+The manifest schema version is 3 (3 added `privacy-activity.json`). Transactions use cursor pagination ordered
 by `(occurred_at, id)`. Other ordered queries use an R2DBC fetch size. Receipt,
 statement and bill children are separate relationship-ID entries rather than
 per-parent `jsonb_agg` values, so every row is serialized sequentially without
@@ -194,9 +198,16 @@ are never logged.
 
 ## Provider privacy boundaries
 
+Each optional provider path is checked against `user_consent_events` in the API
+immediately before data leaves Duit; see `ConsentService.require`. The checks
+cover direct API calls, retries and scheduled jobs.
+
 Financial documents inherently contain personal text. Minimisation removes
 Duit application identifiers, but it cannot remove personal information that
-is part of the document itself. External provider retention and training terms
+is part of the document itself. Before receipt text, statement text and email
+subject/body reach the AI, `IdentifierRedaction` hides email addresses, MyKad,
+card, Malaysian mobile and 10-digit-or-longer numbers. That does not apply to a
+receipt photo, which Google Vision receives as it is. External provider retention and training terms
 are controlled by those providers and deployment contracts, not by local
 account deletion.
 
@@ -239,6 +250,7 @@ legacy V1–V11 values remain personal data and are included in export/deletion.
 | Transactions created from Gmail | Retained on disconnect; deleted only with account deletion or explicit transaction behavior |
 | Bills and bill history | Retained after expiry; removed only by explicit supported bill deletion or account deletion |
 | Receipt image / statement PDF | Request-memory lifetime only; no application raw-file persistence |
+| Terms, Privacy Notice and permission history | For as long as the account exists, so Duit can show what was agreed and when (reg. 3, P.U.(A) 335/2013); removed by the account deletion cascade |
 | Optional financial habits | Stored with the account until overwritten or deleted. Exported in `profile.json` and removed by the account deletion cascade. Encrypted backups follow the existing backup retention policy. |
 | Export ZIP | Download lifetime; failed/cancelled/completed stream cleanup; matching stale files after 24 hours by default |
 | Refresh family and consumed set | Configured absolute family timeout, 30 days by default |

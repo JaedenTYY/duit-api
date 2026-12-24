@@ -254,7 +254,7 @@ class AccountDeletionDatabaseIntegrationTest {
             PERSONAL_DATA_TABLES
                 .filter { it.lifecycle == PersonalDataLifecycle.GLOBAL_OR_SHARED }
                 .map { it.table }
-        ).containsExactlyInAnyOrder("categories", "merchants")
+        ).containsExactlyInAnyOrder("categories", "merchants", "legal_documents")
         Unit
     }
 
@@ -280,6 +280,8 @@ class AccountDeletionDatabaseIntegrationTest {
         "statement_rows" to scalar("SELECT COUNT(*) FROM statement_rows r JOIN statement_uploads u ON u.id=r.upload_id WHERE u.user_id = '$userId'"),
         "gmail_connections" to scalar("SELECT COUNT(*) FROM gmail_connections WHERE user_id = '$userId'"),
         "drive_connections" to scalar("SELECT COUNT(*) FROM drive_connections WHERE user_id = '$userId'"),
+        "user_legal_acceptances" to scalar("SELECT COUNT(*) FROM user_legal_acceptances WHERE user_id = '$userId'"),
+        "user_consent_events" to scalar("SELECT COUNT(*) FROM user_consent_events WHERE user_id = '$userId'"),
         "email_extractions" to scalar("SELECT COUNT(*) FROM email_extractions WHERE user_id = '$userId'"),
         "user_merchant_category_preferences" to scalar("SELECT COUNT(*) FROM user_merchant_category_preferences WHERE user_id = '$userId'")
     )
@@ -305,6 +307,8 @@ class AccountDeletionDatabaseIntegrationTest {
         "statement_rows" to fingerprints("SELECT r.* FROM statement_rows r JOIN statement_uploads u ON u.id=r.upload_id WHERE u.user_id = '$userId'"),
         "gmail_connections" to fingerprints("SELECT * FROM gmail_connections WHERE user_id = '$userId'"),
         "drive_connections" to fingerprints("SELECT * FROM drive_connections WHERE user_id = '$userId'"),
+        "user_legal_acceptances" to fingerprints("SELECT * FROM user_legal_acceptances WHERE user_id = '$userId'"),
+        "user_consent_events" to fingerprints("SELECT * FROM user_consent_events WHERE user_id = '$userId'"),
         "email_extractions" to fingerprints("SELECT * FROM email_extractions WHERE user_id = '$userId'"),
         "user_merchant_category_preferences" to fingerprints("SELECT * FROM user_merchant_category_preferences WHERE user_id = '$userId'")
     )
@@ -454,6 +458,11 @@ class AccountDeletionDatabaseIntegrationTest {
                 ('84000000-0000-0000-0000-000000000024','$USER_B','b@gmail.test','encrypted-b','gmail.readonly');
               INSERT INTO drive_connections(user_id,encrypted_refresh_token) VALUES
                 ('$USER_A','encrypted-drive-a'),('$USER_B','encrypted-drive-b');
+              INSERT INTO user_legal_acceptances(user_id,document_id,acceptance_type)
+                SELECT u.id, d.id, 'accepted' FROM users u, legal_documents d
+                WHERE u.id IN ('$USER_A','$USER_B') AND d.document_type = 'terms' AND d.language = 'en';
+              INSERT INTO user_consent_events(user_id,processing_purpose,action,policy_version) VALUES
+                ('$USER_A','receipt_scan','granted','1.0'),('$USER_B','receipt_scan','granted','1.0');
               INSERT INTO email_extractions(id,user_id,gmail_message_id,sender,subject,received_at,merchant_name,amount,currency,occurred_at,suggested_category_id,status,transaction_id,transaction_occurred_at) VALUES
                 ('85000000-0000-0000-0000-000000000025','$USER_A','message-a','sender-a','subject-a','2026-01-01','Shared merchant',10,'MYR','2026-01-01',food,'confirmed','$TX_A','2026-01-01T00:00:00Z'),
                 ('86000000-0000-0000-0000-000000000026','$USER_B','message-b','sender-b','subject-b','2026-01-02','Shared merchant',20,'MYR','2026-01-02',food,'confirmed','$TX_B','2026-01-02T00:00:00Z');
@@ -504,7 +513,8 @@ class AccountDeletionDatabaseIntegrationTest {
             "insights.json",
             "anomaly-data.json",
             "merchant-preferences.json",
-            "payment-qr-profiles.json"
+            "payment-qr-profiles.json",
+            "privacy-activity.json"
         )
 
         private val PERSONAL_DATA_TABLES = listOf(
@@ -545,6 +555,10 @@ class AccountDeletionDatabaseIntegrationTest {
                 "user_id",
                 "merchant-preferences.json"
             ),
+            PersonalDataTable("user_legal_acceptances", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "privacy-activity.json"),
+            PersonalDataTable("user_consent_events", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "privacy-activity.json"),
+            // The published Terms and Privacy Notice versions, the same for everyone.
+            PersonalDataTable("legal_documents", PersonalDataLifecycle.GLOBAL_OR_SHARED),
             PersonalDataTable("categories", PersonalDataLifecycle.GLOBAL_OR_SHARED),
             PersonalDataTable("merchants", PersonalDataLifecycle.GLOBAL_OR_SHARED)
         )
