@@ -273,7 +273,7 @@ class GeminiAiExtractionProvider(
           "merchant_name": "string or null",
           "merchant_category_hint": "string or null",
           "receipt_date": "YYYY-MM-DD or null",
-          "currency": "MYR or SGD or IDR or USD or THB",
+          "currency": "ISO 4217 code, such as MYR or THB",
           "items": [
             { "name": "string", "price": "decimal string", "quantity": "decimal string" }
           ],

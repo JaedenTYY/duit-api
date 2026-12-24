@@ -126,7 +126,14 @@ class TransactionInsightAggregationRepository(
                    COALESCE(SUM(bp.total_owed) FILTER (WHERE bp.is_paid), 0) AS settled_amount,
                    COALESCE(SUM(bp.total_owed) FILTER (WHERE NOT bp.is_paid), 0) AS outstanding_amount
             FROM bills b
+            -- Only what friends owe this user: not their own share, and not bills someone else paid.
             LEFT JOIN bill_participants bp ON bp.bill_id = b.id
+                AND bp.linked_user_id IS DISTINCT FROM b.owner_user_id
+                AND b.paid_by_participant_id IS NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM split_group_members payer
+                    WHERE payer.id = b.paid_by_member_id AND payer.linked_user_id IS DISTINCT FROM b.owner_user_id
+                )
             WHERE b.owner_user_id = :userId
               AND b.created_at >= :from
               AND b.created_at < :to

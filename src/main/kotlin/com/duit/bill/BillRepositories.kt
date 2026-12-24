@@ -20,6 +20,8 @@ interface BillRepository : CoroutineCrudRepository<Bill, UUID> {
 }
 
 interface BillItemRepository : CoroutineCrudRepository<BillItem, UUID> {
+    // Lines saved in the same instant need a fixed order too, or the list shuffles after an edit.
+    @Query("SELECT * FROM bill_items WHERE bill_id = :billId ORDER BY created_at, id")
     fun findByBillIdOrderByCreatedAtAsc(billId: UUID): Flow<BillItem>
 
     @Query("SELECT * FROM bill_items WHERE id = :id AND bill_id = :billId")
@@ -27,6 +29,13 @@ interface BillItemRepository : CoroutineCrudRepository<BillItem, UUID> {
 }
 
 interface BillParticipantRepository : CoroutineCrudRepository<BillParticipant, UUID> {
+    // A group's people all join a new receipt in the same instant, so they follow the group's own order.
+    @Query("""
+        SELECT p.* FROM bill_participants p
+        LEFT JOIN split_group_members m ON m.id = p.group_member_id
+        WHERE p.bill_id = :billId
+        ORDER BY p.joined_at, m.joined_at, p.id
+    """)
     fun findByBillIdOrderByJoinedAtAsc(billId: UUID): Flow<BillParticipant>
     suspend fun findByParticipantToken(participantToken: String): BillParticipant?
     suspend fun findByIdAndBillId(id: UUID, billId: UUID): BillParticipant?

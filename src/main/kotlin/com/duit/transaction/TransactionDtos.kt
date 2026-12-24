@@ -22,7 +22,7 @@ data class CreateTransactionRequest(
     val amount: String,
 
     @field:NotBlank(message = "Currency is required")
-    @field:Schema(allowableValues = ["MYR", "SGD", "IDR", "USD", "THB"])
+    @field:Schema(description = "ISO 4217 code of any currency in use, such as MYR or THB.", example = "MYR")
     val currency: String,
 
     val categoryId: UUID?,
@@ -56,7 +56,7 @@ data class UpdateTransactionRequest(
     @field:Schema(description = "Positive plain decimal string with maximum scale 4.", example = "12.3400")
     val amount: String? = null,
 
-    @field:Schema(allowableValues = ["MYR", "SGD", "IDR", "USD", "THB"])
+    @field:Schema(description = "ISO 4217 code of any currency in use, such as MYR or THB.", example = "MYR")
     val currency: String? = null,
 
     val categoryId: UUID? = null,

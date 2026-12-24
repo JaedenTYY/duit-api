@@ -13,6 +13,7 @@ import jakarta.validation.constraints.Size
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.validation.annotation.Validated
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
@@ -50,6 +51,38 @@ class SplitGroupController(private val service: SplitGroupService) {
         @PathVariable id: UUID,
         exchange: ServerWebExchange
     ): ApiResponse<SplitGroupResponse> = service.get(userId, id).toApiResponse(exchange)
+
+    @PatchMapping("/{id}")
+    @Operation(
+        operationId = "updateSplitGroup",
+        summary = "Change a group's currency and exchange rate",
+        description = "The currency can change only while the group has no receipts. The rate can always change."
+    )
+    suspend fun update(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: UpdateSplitGroupRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<SplitGroupResponse> = service.update(userId, id, request).toApiResponse(exchange)
+
+    @PostMapping("/{id}/members")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(operationId = "addSplitGroupMember", summary = "Add someone by name, such as a friend without a phone")
+    suspend fun addMember(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: AddSplitGroupMemberRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<SplitGroupResponse> = service.addNamedMember(userId, id, request).toApiResponse(exchange)
+
+    @DeleteMapping("/{id}/members/{memberId}")
+    @Operation(operationId = "removeSplitGroupMember", summary = "Remove someone you added by name")
+    suspend fun removeMember(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @PathVariable memberId: UUID,
+        exchange: ServerWebExchange
+    ): ApiResponse<SplitGroupResponse> = service.removeNamedMember(userId, id, memberId).toApiResponse(exchange)
 
     @PostMapping("/{id}/bills")
     suspend fun addSplitGroupBill(

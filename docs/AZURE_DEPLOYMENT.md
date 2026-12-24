@@ -410,7 +410,9 @@ See [Browser session security](SESSION_SECURITY.md#password-reset).
 
 ### Terms, Privacy Notice and permissions
 
-`V23__legal_documents_and_consent.sql` publishes version 1.0 of both documents.
+`V23__legal_documents_and_consent.sql` publishes version 1.0 of both documents, and
+`V25__privacy_notice_1_1.sql` publishes Privacy Notice 1.1. After that release, each
+signed-in person is asked once to read the new notice.
 Set who runs this copy of Duit; the pages show it to everyone:
 
 ```dotenv

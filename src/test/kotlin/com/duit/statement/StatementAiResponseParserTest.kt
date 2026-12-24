@@ -83,7 +83,7 @@ class StatementAiResponseParserTest {
                 "description": "CARD SPEND",
                 "merchantName": "Merchant",
                 "amount": 13.90,
-                "currency": "EUR",
+                "currency": "XAU",
                 "direction": "debit"
               }]
             }

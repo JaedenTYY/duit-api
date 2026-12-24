@@ -24,15 +24,15 @@ Derived values have a separate persistence invariant. The exact intermediate is 
 
 ## Currency and FX
 
-Duit supports only MYR, SGD, IDR, USD and THB. This is a product catalogue, not a claim of complete ISO 4217 support.
+Duit accepts the 155 currencies people still pay with (ISO 4217, December 2026). Codes for metals, funds and testing are left out. `SupportedCurrency` is the list.
 
-| Currency | Display decimals |
-|---|---:|
-| MYR | 2 |
-| SGD | 2 |
-| IDR | 0 |
-| USD | 2 |
-| THB | 2 |
+| Display decimals | Currencies |
+|---:|---|
+| 0 | BIF, CLP, DJF, GNF, IDR, ISK, JPY, KMF, KRW, PYG, RWF, UGX, VND, VUV, XAF, XOF, XPF |
+| 3 | BHD, IQD, JOD, KWD, LYD, OMR, TND |
+| 2 | All others |
+
+IDR has two decimals in ISO 4217, but prices in Indonesia do not use them.
 
 MYR is the sole reporting currency. `users.preferred_currency` does not change reporting in this phase.
 
@@ -43,6 +43,8 @@ storedAmountMyr = (storedAmount × storedFxRate).setScale(4, HALF_UP)
 ```
 
 The operands are validated and normalized before conversion. MYR uses the canonical rate `1.000000`; an explicitly supplied non-one MYR rate is rejected. Changing from MYR to a foreign currency or between foreign currencies requires a new rate. Changing to MYR uses the canonical rate.
+
+The person types the rate; Duit does not look rates up. A rate keeps six decimals, so the ringgit value of a very low-value currency is approximate.
 
 After conversion, `storedAmountMyr` must also be positive and no greater than `99,999,999.9999`. An otherwise valid amount/rate pair is rejected with controlled financial validation when its rounded MYR result falls outside that persisted range.
 

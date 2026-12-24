@@ -30,6 +30,11 @@ data class Bill(
     @Column("source_transaction_occurred_at") val sourceTransactionOccurredAt: Instant? = null,
     @Column("group_id") val groupId: UUID? = null,
     @Column("paid_by_member_id") val paidByMemberId: UUID? = null,
+    // Who paid an ordinary bill; null: its owner.
+    @Column("paid_by_participant_id") val paidByParticipantId: UUID? = null,
+    // The payer's account once they agreed to show their saved QR on this bill.
+    @Column("payer_qr_user_id") val payerQrUserId: UUID? = null,
+    @Column("payer_qr_declined") val payerQrDeclined: Boolean = false,
     @Column("created_at") val createdAt: Instant = Instant.now(),
     @Column("updated_at") val updatedAt: Instant = Instant.now()
 )
@@ -42,6 +47,8 @@ data class BillItem(
     val quantity: BigDecimal,
     @Column("unit_price") val unitPrice: BigDecimal,
     @Column("line_total") val lineTotal: BigDecimal,
+    // How many shares the owner split this line into; null: its own quantity counts.
+    @Column("share_count") val shareCount: Int? = null,
     @Column("created_at") val createdAt: Instant = Instant.now()
 )
 
@@ -77,7 +84,7 @@ data class BillItemClaim(
     @Column("bill_id") val billId: UUID,
     @Column("allocated_amount") val allocatedAmount: BigDecimal = BigDecimal("0.0000"),
     @Column("selected_at") val selectedAt: Instant = Instant.now(),
-    // null: shares the line equally with other sharers; a number: takes that many units of it.
+    // null: shares the line equally with other sharers; a number: takes that many of its shares.
     @Column("quantity") val quantity: BigDecimal? = null
 )
 

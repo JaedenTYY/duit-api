@@ -65,6 +65,20 @@ class FinancialDecimalPolicyTest {
     }
 
     @Test
+    fun `every currency in use is accepted, with the decimals its prices are written in`() {
+        val known = java.util.Currency.getAvailableCurrencies().associateBy { it.currencyCode }
+        // Rupiah prices never use the two decimals it has on paper. Codes newer than this JDK are skipped.
+        for (currency in SupportedCurrency.entries - SupportedCurrency.IDR) {
+            known[currency.name]?.let { assertEquals(it.defaultFractionDigits, currency.displayScale, currency.name) }
+        }
+        listOf("JPY", "eur", " kwd ").forEach { SupportedCurrency.parse(it) }
+        // Gold, "no currency", a retired currency and a typo.
+        listOf("XAU", "XXX", "HRK", "MYT").forEach {
+            assertThrows(FinancialValidationException::class.java, { SupportedCurrency.parse(it) }, it)
+        }
+    }
+
+    @Test
     fun `accepts representable MYR and foreign conversion boundaries`() {
         val myr = FinancialDecimalPolicy.conversion(
             FinancialDecimalPolicy.MAX_AMOUNT,

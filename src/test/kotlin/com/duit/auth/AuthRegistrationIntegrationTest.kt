@@ -151,7 +151,7 @@ class AuthRegistrationIntegrationTest {
                     "password" to listOf("integration", "test", "value").joinToString("-"),
                     "fullName" to "Integration Test User",
                     "acceptedTermsVersion" to "1.0",
-                    "acknowledgedPrivacyVersion" to "1.0"
+                    "acknowledgedPrivacyVersion" to "1.1"
                 )
             )
             .exchange()

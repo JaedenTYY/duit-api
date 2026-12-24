@@ -5,25 +5,33 @@ import org.junit.jupiter.api.Test
 import org.springframework.core.io.ClassPathResource
 
 class LegalDocumentTextTest {
-    private fun bytes(type: LegalDocumentType, language: LegalLanguage) =
-        ClassPathResource(LegalDocumentService.resourceName(type, "1.0", language)).contentAsByteArray
+    private fun bytes(type: LegalDocumentType, version: String, language: LegalLanguage) =
+        ClassPathResource(LegalDocumentService.resourceName(type, version, language)).contentAsByteArray
 
     @Test
     fun `published wording matches the hash recorded by its migration`() {
-        val migration = ClassPathResource("db/migration/V23__legal_documents_and_consent.sql").contentAsByteArray.toString(Charsets.UTF_8)
-        for (type in LegalDocumentType.entries) for (language in LegalLanguage.entries) {
-            assertThat(migration).contains("('$type', '1.0', '$language', '${DriveReceiptService.sha256(bytes(type, language))}'")
+        for ((type, version, script) in PUBLISHED) for (language in LegalLanguage.entries) {
+            assertThat(ClassPathResource("db/migration/$script").contentAsByteArray.toString(Charsets.UTF_8))
+                .contains("('$type', '$version', '$language', '${DriveReceiptService.sha256(bytes(type, version, language))}'")
         }
     }
 
     @Test
     fun `English and Bahasa Malaysia have the same numbered sections`() {
-        for ((type, sections) in mapOf(LegalDocumentType.terms to 24, LegalDocumentType.privacy to 21)) {
-            for (language in LegalLanguage.entries) {
-                val numbers = bytes(type, language).toString(Charsets.UTF_8).lines()
-                    .filter { it.startsWith("## ") }.map { it.removePrefix("## ").substringBefore('.').toInt() }
-                assertThat(numbers).describedAs("$type $language").isEqualTo((1..sections).toList())
-            }
+        for ((type, version) in PUBLISHED) for (language in LegalLanguage.entries) {
+            val numbers = bytes(type, version, language).toString(Charsets.UTF_8).lines()
+                .filter { it.startsWith("## ") }.map { it.removePrefix("## ").substringBefore('.').toInt() }
+            val sections = if (type == LegalDocumentType.terms) 24 else 21
+            assertThat(numbers).describedAs("$type $version $language").isEqualTo((1..sections).toList())
         }
+    }
+
+    private companion object {
+        /** Every version ever published stays, because people's confirmations point at it. */
+        val PUBLISHED = listOf(
+            Triple(LegalDocumentType.terms, "1.0", "V23__legal_documents_and_consent.sql"),
+            Triple(LegalDocumentType.privacy, "1.0", "V23__legal_documents_and_consent.sql"),
+            Triple(LegalDocumentType.privacy, "1.1", "V25__privacy_notice_1_1.sql")
+        )
     }
 }

@@ -79,7 +79,7 @@ data class ConfirmExtractionRequest(
     @field:Schema(description = "User-confirmed positive receipt total as a plain decimal string; maximum scale 4.", example = "12.3400")
     val amount: String,
     @field:NotBlank
-    @field:Schema(allowableValues = ["MYR", "SGD", "IDR", "USD", "THB"])
+    @field:Schema(description = "ISO 4217 code of any currency in use, such as MYR or THB.", example = "MYR")
     val currency: String,
     val categoryId: UUID?,
     val description: String?,

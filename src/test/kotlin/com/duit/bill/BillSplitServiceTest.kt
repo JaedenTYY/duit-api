@@ -32,6 +32,7 @@ import org.springframework.http.MediaType
 import java.math.BigDecimal
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 class BillSplitServiceTest {
@@ -92,9 +93,11 @@ class BillSplitServiceTest {
         coEvery { billRepository.save(any()) } answers {
             firstArg<Bill>().copy(id = billId)
         }
+        val savedAt = mutableListOf<Instant>()
         every { billItemRepository.saveAll(any<Iterable<BillItem>>()) } answers {
             flowOf(
                 *firstArg<Iterable<BillItem>>()
+                    .onEach { savedAt += it.createdAt.truncatedTo(ChronoUnit.MICROS) }
                     .map { it.copy(id = UUID.randomUUID()) }
                     .toList()
                     .toTypedArray()
@@ -112,6 +115,8 @@ class BillSplitServiceTest {
         assertEquals("10.0000", response.taxAmount)
         assertEquals("110.0000", response.totalAmount)
         assertEquals(2, response.items.size)
+        // Still in the receipt's order when read back from Postgres, which keeps microseconds.
+        assertEquals(savedAt.distinct().sorted(), savedAt)
     }
 
     @Test
