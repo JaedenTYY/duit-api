@@ -7,6 +7,7 @@ import org.springframework.data.r2dbc.repository.Query
 import org.springframework.data.relational.core.mapping.Column
 import org.springframework.data.relational.core.mapping.Table
 import org.springframework.data.repository.kotlin.CoroutineCrudRepository
+import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
 
@@ -18,6 +19,8 @@ data class SplitGroup(
     @Column("share_token") val shareToken: String,
     val status: String = "open",
     val currency: String = "MYR",
+    // MYR per unit of currency, typed by the owner to fill in later forms. Shares are always kept in the group's currency.
+    @Column("fx_rate") val fxRate: BigDecimal? = null,
     @Column("created_at") val createdAt: Instant = Instant.now(),
     @Column("updated_at") val updatedAt: Instant = Instant.now()
 )

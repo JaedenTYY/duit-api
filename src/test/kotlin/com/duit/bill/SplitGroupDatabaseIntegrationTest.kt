@@ -142,14 +142,7 @@ class SplitGroupDatabaseIntegrationTest {
 
     @Test
     fun `a discount lowers every share and the linked expense, and can be replaced or removed`() = runBlocking {
-        databaseClient.sql(
-            """
-            INSERT INTO transactions(id,user_id,amount,currency,amount_myr,fx_rate,source,occurred_at)
-            VALUES ('70000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001',100.0000,'MYR',100.0000,1,'manual','2026-12-20T04:00:00Z');
-            UPDATE bills SET source_transaction_id='70000000-0000-0000-0000-000000000001',source_transaction_occurred_at='2026-12-20T04:00:00Z'
-            WHERE id='40000000-0000-0000-0000-000000000001'
-            """
-        ).fetch().rowsUpdated().awaitSingle()
+        recordLunchAsExpense()
         val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Dine out"))
         groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
         val joined = groups.joinGuest(created.shareToken, JoinBillRequest("Alex"), "join-alex-4")
@@ -158,12 +151,6 @@ class SplitGroupDatabaseIntegrationTest {
         suspend fun discount(amount: String, version: Long? = null) = bills.setDiscount(
             OWNER, BILL_1, SetBillDiscountRequest(amount, version ?: bills.getOwnerBill(OWNER, BILL_1).allocationVersion)
         )
-        suspend fun spending() = databaseClient.sql(
-            "SELECT amount_myr, personal_amount_myr FROM transaction_spending WHERE id='70000000-0000-0000-0000-000000000001'"
-        ).map { row, _ ->
-            row.get("amount_myr", java.math.BigDecimal::class.java)!!.toPlainString() to
-                row.get("personal_amount_myr", java.math.BigDecimal::class.java)!!.toPlainString()
-        }.one().awaitSingle()
 
         val bill = discount("25.00")
         assertThat(bill.totalAmount).isEqualTo("75.0000")
@@ -328,6 +315,294 @@ class SplitGroupDatabaseIntegrationTest {
         assertThat(tokens.second).isEqualTo(tokens.first)
         Unit
     }
+
+    @Test
+    fun `the owner says how many share an item, and a friend takes one share with one tap`() = runBlocking {
+        val mei = bills.joinGuestBill(LINK_1, JoinBillRequest("Mei"), "join-mei-7").participantToken
+        val ben = addPerson(BILL_1, "Ben")
+        edit(BILL_1, UpdateBillItemRequest(ITEM_A, shareCount = 3, shares = mapOf(ben to 1)))
+
+        assertThat(pick(LINK_1, mei, ITEM_A).totalOwed).isEqualTo("20.0000")
+        val two = bills.selectGuestItems(
+            LINK_1, SelectBillItemsRequest(mei, listOf(ITEM_A), mapOf(ITEM_A to "2"), bills.getGuestBill(LINK_1).allocationVersion)
+        )
+        assertThat(two.totalOwed).isEqualTo("40.0000")
+        val item = bills.getGuestBill(LINK_1).items.single { it.id == ITEM_A }
+        assertThat(item.shareCount to item.claimedQuantity).isEqualTo(3 to "3.0000")
+
+        // Fewer shares than people already have is refused, and nothing else in that save is kept.
+        assertThrows<BillItemOverClaimedException> {
+            edit(BILL_1, UpdateBillItemRequest(ITEM_B, name = "Changed"), UpdateBillItemRequest(ITEM_A, shareCount = 2))
+        }
+        for (shares in listOf(mapOf(UUID.randomUUID() to 1), mapOf(ben to -1))) {
+            assertThrows<BillValidationException> { edit(BILL_1, UpdateBillItemRequest(ITEM_A, shares = shares)) }
+        }
+        assertThrows<BillValidationException> { edit(BILL_1, UpdateBillItemRequest(ITEM_C, shareCount = 2)) }
+        assertThrows<StaleBillException> {
+            bills.updateItems(OWNER, BILL_1, UpdateBillItemsRequest(listOf(UpdateBillItemRequest(ITEM_A, shareCount = 4)), 1))
+        }
+        assertThrows<BillNotFoundException> {
+            bills.updateItems(MEI, BILL_1, UpdateBillItemsRequest(listOf(UpdateBillItemRequest(ITEM_A, shareCount = 4)), 1))
+        }
+        // Both lines were saved in the same instant, and an edit must not make them swap places.
+        assertThat(bill(BILL_1).items.map { it.name }).containsExactly("Nasi lemak", "Mee goreng")
+
+        // The owner can move shares between people: none for Ben, all three for Mei.
+        val moved = edit(BILL_1, UpdateBillItemRequest(ITEM_A, shares = mapOf(ben to 0, person(BILL_1, "Mei").id to 3)))
+        assertThat(moved.participants.associate { it.displayName to it.totalOwed }).isEqualTo(mapOf("Mei" to "60.0000", "Ben" to "0.0000"))
+        Unit
+    }
+
+    @Test
+    fun `people already sharing a dish equally have one share each once the owner sets how many there are`() = runBlocking {
+        for (name in listOf("Ali", "Siti")) {
+            pick(LINK_1, bills.joinGuestBill(LINK_1, JoinBillRequest(name), "join-$name-8").participantToken, ITEM_A)
+        }
+        assertThat(bill(BILL_1).participants.map { it.totalOwed }).containsExactly("30.0000", "30.0000")
+
+        val edited = edit(BILL_1, UpdateBillItemRequest(ITEM_A, shareCount = 3))
+        assertThat(edited.participants.map { it.totalOwed }).containsExactly("20.0000", "20.0000")
+        assertThat(edited.unallocatedTotal).isEqualTo("60.0000") // one share of the nasi lemak, and the mee goreng
+        Unit
+    }
+
+    @Test
+    fun `a new price moves the total and the recorded expense, unless the lines never added up`() = runBlocking {
+        recordLunchAsExpense()
+        val dearer = edit(BILL_1, UpdateBillItemRequest(ITEM_A, name = " Nasi lemak ayam ", lineTotal = "72.50"))
+        assertThat(listOf(dearer.subtotal, dearer.totalAmount)).containsExactly("112.5000", "112.5000")
+        val item = dearer.items.single { it.id == ITEM_A }
+        assertThat(listOf(item.name, item.unitPrice, item.lineTotal)).containsExactly("Nasi lemak ayam", "72.5000", "72.5000")
+        assertThat(spending().first).isEqualTo("112.5000")
+        assertThrows<BillValidationException> { edit(BILL_1, UpdateBillItemRequest(ITEM_A, lineTotal = "72.505")) }
+        assertThrows<BillValidationException> { edit(BILL_1, UpdateBillItemRequest(ITEM_A, name = "  ")) }
+
+        // The scan read RM 30 where the receipt says RM 40. Putting that right does not change what was paid.
+        run("UPDATE bill_items SET unit_price=30,line_total=30 WHERE id='$ITEM_B'")
+        val fixed = edit(BILL_1, UpdateBillItemRequest(ITEM_B, lineTotal = "40.00"))
+        assertThat(listOf(fixed.totalAmount, fixed.lineAdjustment)).containsExactly("112.5000", "0.0000")
+        assertThat(spending().first).isEqualTo("112.5000")
+        Unit
+    }
+
+    @Test
+    fun `someone added by name can be picked for, marked as paid, and taken off while they have not paid`() = runBlocking {
+        val ben = addPerson(BILL_3, " Ben ")
+        edit(BILL_3, UpdateBillItemRequest(ITEM_TEH, shares = mapOf(ben to 2)))
+        val added = person(BILL_3, "Ben")
+        assertThat(added.totalOwed).isEqualTo("6.0000")
+        assertThat(added.removable to added.onDuit).isEqualTo(true to false)
+
+        markPaid(BILL_3, ben)
+        assertThrows<BillPaidAllocationConflictException> { removePerson(BILL_3, ben) }
+        // What someone already paid cannot change behind their back.
+        assertThrows<BillPaidAllocationConflictException> { edit(BILL_3, UpdateBillItemRequest(ITEM_TEH, lineTotal = "12.00")) }
+        markPaid(BILL_3, ben, isPaid = false)
+        val emptied = removePerson(BILL_3, ben)
+        assertThat(emptied.participants).isEmpty()
+        assertThat(emptied.unallocatedTotal).isEqualTo("9.0000")
+
+        bills.joinGuestBill(LINK_3, JoinBillRequest("Mei"), "join-mei-8")
+        assertThat(person(BILL_3, "Mei").removable).isFalse()
+        assertThrows<BillValidationException> { removePerson(BILL_3, person(BILL_3, "Mei").id) }
+        assertThrows<BillValidationException> { addPerson(BILL_3, "   ") }
+        Unit
+    }
+
+    @Test
+    fun `when a friend paid, their saved QR replaces the owner's only after they say yes`() = runBlocking {
+        run("UPDATE payment_qr_profiles SET is_default=true")
+        recordLunchAsExpense()
+        val me = bills.joinAsUser(OWNER, LINK_1).participantToken
+        val mei = bills.joinAsUser(MEI, LINK_1).participantToken
+        val ben = bills.joinGuestBill(LINK_1, JoinBillRequest("Ben"), "join-ben-1").participantToken
+        pick(LINK_1, me, ITEM_A)
+        pick(LINK_1, ben, ITEM_B)
+        assertThat(bills.getGuestSummary(LINK_1, ben).paymentQrProfile?.displayName).isEqualTo("Owner QR")
+        assertThat(spending()).isEqualTo("100.0000" to "60.0000")
+
+        val meiId = person(BILL_1, "Mei Ling").id
+        val before = bill(BILL_1).allocationVersion
+        val asked = bills.setPayer(OWNER, BILL_1, SetBillPayerRequest(meiId))
+        assertThat(asked.allocationVersion).isEqualTo(before)
+        assertThat(asked.payer).isEqualTo(BillPayerResponse(meiId, "Mei Ling", PayerQrStatus.waiting, null))
+        assertThat(asked.paymentQrProfile).isNull()
+        // The owner did not pay, so only their own part left their pocket.
+        assertThat(spending()).isEqualTo("60.0000" to "60.0000")
+
+        // Nobody can answer for her, and she needs a saved QR to say yes.
+        suspend fun answer(user: UUID, token: String, show: Boolean) = bills.answerPayerQr(user, LINK_1, PayerQrRequest(token, show))
+        assertThrows<BillValidationException> { answer(OWNER, me, true) }
+        assertThrows<BillValidationException> { answer(OWNER, mei, true) }
+        assertThrows<PaymentQrProfileNotFoundException> { answer(MEI, mei, true) }
+        run("INSERT INTO payment_qr_profiles(user_id,provider,display_name,is_default) VALUES ('$MEI','duitnow','Mei QR',true)")
+        assertThat(bill(BILL_1).payer?.qrStatus).isEqualTo(PayerQrStatus.waiting)
+        assertThat(bills.getGuestSummary(LINK_1, ben).paymentQrProfile).isNull()
+
+        val yes = answer(MEI, mei, true)
+        assertThat(yes.paymentQrProfile).isNull()
+        assertThat(yes.payer).isEqualTo(
+            GuestBillPayerResponse(
+                "Mei Ling", isYou = true, PayerQrStatus.shown,
+                listOf(GuestBillOwedResponse("Group Owner", "60.0000", false), GuestBillOwedResponse("Ben", "40.0000", false))
+            )
+        )
+        val bens = bills.getGuestSummary(LINK_1, ben)
+        assertThat(bens.paymentQrProfile?.displayName).isEqualTo("Mei QR")
+        assertThat(bens.payer).isEqualTo(GuestBillPayerResponse("Mei Ling", isYou = false))
+        assertThat(bill(BILL_1).payer?.paymentQrProfile?.displayName).isEqualTo("Mei QR")
+        // Someone who has the link but has not joined sees neither.
+        assertThat(bills.getGuestBill(LINK_1).paymentQrProfile).isNull()
+
+        assertThat(answer(MEI, mei, false).payer?.qrStatus).isEqualTo(PayerQrStatus.declined)
+        assertThat(bills.getGuestSummary(LINK_1, ben).paymentQrProfile).isNull()
+        assertThrows<BillValidationException> { bills.setPaymentQrProfile(OWNER, BILL_1, BillPaymentQrProfileRequest(null, before)) }
+
+        // Changing who paid forgets the answer: the next payer is asked again.
+        val back = bills.setPayer(OWNER, BILL_1, SetBillPayerRequest(person(BILL_1, "Group Owner").id))
+        assertThat(back.payer).isNull()
+        assertThat(back.paymentQrProfile?.displayName).isEqualTo("Owner QR")
+        assertThat(bills.setPayer(OWNER, BILL_1, SetBillPayerRequest(meiId)).payer?.qrStatus).isEqualTo(PayerQrStatus.waiting)
+
+        // Deleting her account leaves her name on the bill and nothing else.
+        run("DELETE FROM users WHERE id='$MEI'")
+        assertThat(bill(BILL_1).payer).isEqualTo(BillPayerResponse(meiId, "Mei Ling", PayerQrStatus.no_account, null))
+        Unit
+    }
+
+    @Test
+    fun `when a friend paid, the owner owes too, and the payer cannot change once someone has paid them`() = runBlocking {
+        val me = bills.joinAsUser(OWNER, LINK_3).participantToken
+        pick(LINK_3, me, ITEM_TEH)
+        val ben = addPerson(BILL_3, "Ben")
+        val mine = person(BILL_3, "Group Owner").id
+        assertThrows<BillValidationException> { markPaid(BILL_3, mine) }
+
+        bills.setPayer(OWNER, BILL_3, SetBillPayerRequest(ben))
+        assertThat(bill(BILL_3).payer?.qrStatus).isEqualTo(PayerQrStatus.no_account)
+        assertThrows<BillValidationException> { markPaid(BILL_3, ben) }
+        assertThrows<BillValidationException> { removePerson(BILL_3, ben) }
+        // Only the owner's own part is their expense, not the whole bill.
+        assertThat(bill(BILL_3).inExpenses).isFalse()
+        bills.recordShare(OWNER, LINK_3, RecordShareRequest(me))
+        assertThat(expenses(OWNER).single()).startsWith("manual 9.0000 9.0000")
+        assertThat(bill(BILL_3).inExpenses).isTrue()
+
+        markPaid(BILL_3, mine)
+        val history = bills.listOwnerBills(OWNER).single { it.id == BILL_3 }
+        assertThat(history.participantCount to history.paidCount).isEqualTo(1 to 1)
+        assertThrows<BillPaidAllocationConflictException> { bills.setPayer(OWNER, BILL_3, SetBillPayerRequest()) }
+        markPaid(BILL_3, mine, isPaid = false)
+        assertThat(bills.setPayer(OWNER, BILL_3, SetBillPayerRequest()).payer).isNull()
+        assertThrows<ParticipantNotFoundException> { bills.setPayer(OWNER, BILL_3, SetBillPayerRequest(UUID.randomUUID())) }
+        assertThrows<BillNotFoundException> { bills.setPayer(MEI, BILL_3, SetBillPayerRequest(ben)) }
+        Unit
+    }
+
+    @Test
+    fun `an expired link stops friends, but owners still pick and record their own share`() = runBlocking {
+        run("UPDATE bills SET expires_at=NOW() - INTERVAL '1 day' WHERE id='$BILL_3'")
+        assertThrows<BillExpiredException> { bills.joinAsUser(MEI, LINK_3) }
+
+        val me = bills.joinAsUser(OWNER, LINK_3).participantToken
+        edit(BILL_3, UpdateBillItemRequest(ITEM_TEH, shares = mapOf(person(BILL_3, "Group Owner").id to 1)))
+        assertThat(bill(BILL_3).inExpenses).isFalse()
+        bills.recordShare(OWNER, LINK_3, RecordShareRequest(me))
+        assertThat(bill(BILL_3).inExpenses).isTrue()
+        assertThat(expenses(OWNER).single()).startsWith("manual 9.0000 9.0000")
+
+        run("UPDATE bills SET status='closed' WHERE id='$BILL_3'")
+        assertThrows<BillClosedException> { bills.joinAsUser(OWNER, LINK_3) }
+        Unit
+    }
+
+    @Test
+    fun `a group has one currency with its exchange rate, and people added by name`() = runBlocking {
+        val created = groups.create(
+            OWNER, CreateSplitGroupRequest(name = "Bangkok", currency = "thb", fxRate = "0.13", memberNames = listOf("Ben", " Siti "))
+        )
+        assertThat(created.currency to created.fxRate).isEqualTo("THB" to "0.130000")
+        assertThat(created.members.associate { it.displayName to it.removable })
+            .isEqualTo(mapOf("Owner" to false, "Ben" to true, "Siti" to true))
+        val (ben, siti) = listOf("Ben", "Siti").map { name -> created.members.single { it.displayName == name }.id }
+
+        // Ringgit needs no rate, and a ringgit receipt does not fit in a baht group.
+        assertThat(groups.update(OWNER, created.id, UpdateSplitGroupRequest("MYR", "0.13")).fxRate).isNull()
+        groups.update(OWNER, created.id, UpdateSplitGroupRequest("THB", "0.14"))
+        assertThrows<BillValidationException> { groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1)) }
+        run("UPDATE bills SET currency='THB'")
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
+        assertThrows<BillValidationException> { groups.update(OWNER, created.id, UpdateSplitGroupRequest("SGD", "3.4")) }
+        assertThat(groups.update(OWNER, created.id, UpdateSplitGroupRequest("THB", "0.135")).fxRate).isEqualTo("0.135000")
+        val mine = requireNotNull(groups.get(OWNER, created.id).bills.single().viewerParticipantToken)
+        assertThat(bills.getGuestSummary(LINK_1, mine).fxRate).isEqualTo("0.135000")
+        assertThat(bill(BILL_1).groupId).isEqualTo(created.id)
+
+        // Taking Ben out frees what he had.
+        edit(BILL_1, UpdateBillItemRequest(ITEM_A, shares = mapOf(person(BILL_1, "Ben").id to 1)))
+        assertThat(groups.get(OWNER, created.id).unclaimedTotal).isEqualTo("40.0000")
+        assertThat(bill(BILL_1).participants.map { it.displayName }).containsExactly("Owner", "Ben", "Siti")
+        edit(BILL_1, UpdateBillItemRequest(ITEM_B, shares = mapOf(person(BILL_1, "Ben").id to 1)))
+        // Saved again after the second item, and still listed in the receipt's order.
+        edit(BILL_1, UpdateBillItemRequest(ITEM_A, name = "Nasi lemak ayam", shares = mapOf(person(BILL_1, "Ben").id to 1)))
+        assertThat(person(BILL_1, "Ben").selectedItems.map { it.itemName }).containsExactly("Nasi lemak ayam", "Mee goreng")
+        val without = groups.removeNamedMember(OWNER, created.id, ben)
+        assertThat(without.members.map { it.displayName }).containsExactlyInAnyOrder("Owner", "Siti")
+        assertThat(without.unclaimedTotal).isEqualTo("100.0000")
+
+        // Not someone who paid, and not someone who joined on their own phone.
+        groups.setPayer(OWNER, created.id, BILL_1, SetGroupBillPayerRequest(siti))
+        val guest = groups.joinGuest(created.shareToken, JoinBillRequest("Mei"), "join-mei-9").group.members.single { it.isViewer }.id
+        for (member in listOf(siti, guest)) {
+            assertThrows<BillValidationException> { groups.removeNamedMember(OWNER, created.id, member) }
+        }
+        assertThat(groups.addNamedMember(OWNER, created.id, AddSplitGroupMemberRequest("Ali")).members).hasSize(4)
+        assertThat(person(BILL_1, "Ali").totalOwed).isEqualTo("0.0000")
+
+        // People and the payer of a group's receipt are set on the group.
+        assertThrows<BillValidationException> { addPerson(BILL_1, "Zul") }
+        assertThrows<BillValidationException> { bills.setPayer(OWNER, BILL_1, SetBillPayerRequest()) }
+        assertThrows<BillNotFoundException> { groups.addNamedMember(MEI, created.id, AddSplitGroupMemberRequest("Zul")) }
+        groups.setOpen(OWNER, created.id, open = false)
+        assertThrows<BillClosedException> { groups.addNamedMember(OWNER, created.id, AddSplitGroupMemberRequest("Zul")) }
+        assertThrows<BillClosedException> { groups.update(OWNER, created.id, UpdateSplitGroupRequest("THB")) }
+        Unit
+    }
+
+    private suspend fun bill(id: UUID) = bills.getOwnerBill(OWNER, id)
+
+    private suspend fun person(billId: UUID, name: String) = bill(billId).participants.single { it.displayName == name }
+
+    private suspend fun edit(billId: UUID, vararg items: UpdateBillItemRequest) =
+        bills.updateItems(OWNER, billId, UpdateBillItemsRequest(items.toList(), bill(billId).allocationVersion))
+
+    private suspend fun addPerson(billId: UUID, name: String): UUID =
+        bills.addNamedParticipant(OWNER, billId, AddBillParticipantRequest(name, bill(billId).allocationVersion))
+            .participants.single { it.displayName == name.trim() }.id
+
+    private suspend fun removePerson(billId: UUID, participantId: UUID) =
+        bills.removeNamedParticipant(OWNER, billId, participantId, bill(billId).allocationVersion)
+
+    private suspend fun markPaid(billId: UUID, participantId: UUID, isPaid: Boolean = true) =
+        bills.markPaid(OWNER, billId, MarkPaidRequest(participantId, isPaid, bill(billId).allocationVersion))
+
+    /** Lunch (BILL_1) as the owner's own RM 100 expense. */
+    private suspend fun recordLunchAsExpense() = run(
+        """
+        INSERT INTO transactions(id,user_id,amount,currency,amount_myr,fx_rate,source,occurred_at)
+        VALUES ('70000000-0000-0000-0000-000000000001','$OWNER',100.0000,'MYR',100.0000,1,'manual','2026-12-20T04:00:00Z');
+        UPDATE bills SET source_transaction_id='70000000-0000-0000-0000-000000000001',source_transaction_occurred_at='2026-12-20T04:00:00Z'
+        WHERE id='$BILL_1'
+        """
+    )
+
+    /** What the lunch counts as: paid out, then the owner's own spending. */
+    private suspend fun spending(): Pair<String, String> = databaseClient.sql(
+        "SELECT amount_myr, personal_amount_myr FROM transaction_spending WHERE id='70000000-0000-0000-0000-000000000001'"
+    ).map { row, _ ->
+        row.get("amount_myr", java.math.BigDecimal::class.java)!!.toPlainString() to
+            row.get("personal_amount_myr", java.math.BigDecimal::class.java)!!.toPlainString()
+    }.one().awaitSingle()
 
     private suspend fun run(sql: String) {
         databaseClient.sql(sql).fetch().rowsUpdated().awaitSingle()

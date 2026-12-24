@@ -1,5 +1,7 @@
 package com.duit.bill
 
+import com.duit.financial.StrictDecimalStringDeserializer
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
@@ -13,7 +15,31 @@ data class CreateSplitGroupRequest(
     val name: String,
     @field:Size(max = 120)
     @get:Schema(maxLength = 120, description = "How the owner appears to the group. Defaults to Owner.")
-    val ownerDisplayName: String? = null
+    val ownerDisplayName: String? = null,
+    @get:Schema(description = "ISO 4217 code every receipt in the group must use. Defaults to MYR.", example = "THB")
+    val currency: String? = null,
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @get:Schema(description = "MYR per unit of the group's currency. Only fills in the rate later, when someone records their share. Ignored for MYR.")
+    val fxRate: String? = null,
+    @field:Size(max = 50)
+    @get:Schema(description = "People to add by name. Anyone else can still join from the link.")
+    val memberNames: List<String> = emptyList()
+)
+
+data class UpdateSplitGroupRequest(
+    @field:NotBlank
+    @get:Schema(description = "ISO 4217 code. Can change only while the group has no receipts.", example = "THB")
+    val currency: String,
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @get:Schema(description = "MYR per unit of currency. Leave it out to clear it. Ignored for MYR.")
+    val fxRate: String? = null
+)
+
+data class AddSplitGroupMemberRequest(
+    @field:NotBlank
+    @field:Size(min = 1, max = 120)
+    @get:Schema(minLength = 1, maxLength = 120, description = "Name of someone without a phone. The group's owner picks their items.")
+    val displayName: String
 )
 
 data class AddGroupBillRequest(
@@ -39,7 +65,9 @@ data class SplitGroupMemberResponse(
     val displayName: String,
     val isOwner: Boolean,
     @get:Schema(description = "True for the member this response was built for (the owner, or the guest holding X-Member-Token).")
-    val isViewer: Boolean
+    val isViewer: Boolean,
+    @get:Schema(description = "Added by name and not a payer, so the group's owner can take them out again.")
+    val removable: Boolean = false
 )
 
 data class SplitGroupBillResponse(
@@ -73,6 +101,8 @@ data class SplitGroupResponse(
     val name: String,
     val status: String,
     val currency: String,
+    @get:Schema(description = "MYR per unit of currency, if the owner gave one.")
+    val fxRate: String?,
     val shareToken: String,
     val members: List<SplitGroupMemberResponse>,
     val bills: List<SplitGroupBillResponse>,

@@ -1,5 +1,6 @@
 package com.duit.transaction
 
+import com.duit.insight.TransactionInsightAggregationRepository
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
@@ -27,6 +28,7 @@ import java.util.UUID
 class PersonalShareSpendingIntegrationTest {
     @Autowired private lateinit var databaseClient: DatabaseClient
     @Autowired private lateinit var summaries: TransactionSummaryRepository
+    @Autowired private lateinit var insights: TransactionInsightAggregationRepository
 
     @BeforeEach
     fun seed() = runBlocking {
@@ -36,19 +38,30 @@ class PersonalShareSpendingIntegrationTest {
     }
 
     @Test
-    fun `spending counts only your share of bills friends share, while paid out keeps the whole bill`() = runBlocking {
+    fun `spending counts only your share of bills friends share, while paid out is the whole bill only when you paid it`() = runBlocking {
         val total = summaries.total(USER, Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2027-01-01T00:00:00Z"))
             .awaitSingle()
 
         // 50 (guests owe 30+20 of 100) + 50 (you paid 90; Alex owes 40, 20 unclaimed stays yours)
-        // + 25 (Alex paid; you claimed 25) + 10 (not split) + 28.2 (USD bill: 6 of 10 is yours, on RM 47).
-        assertThat(total.total).isEqualByComparingTo(BigDecimal("163.2000"))
-        assertThat(total.paidOut).isEqualByComparingTo(BigDecimal("307.0000"))
-        assertThat(total.transactionCount).isEqualTo(5)
+        // + 25 (Alex paid; you claimed 25) + 10 (not split) + 28.2 (USD bill: 6 of 10 is yours, on RM 47)
+        // + 15 (Mei paid; you claimed 15 of 40).
+        assertThat(total.total).isEqualByComparingTo(BigDecimal("178.2000"))
+        // The whole of 100 + 90 + 10 + 47, and only your 25 and 15 of what Alex and Mei paid.
+        assertThat(total.paidOut).isEqualByComparingTo(BigDecimal("287.0000"))
+        assertThat(total.transactionCount).isEqualTo(6)
 
         val byCategory = summaries.categoryTotals(USER, Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2027-01-01T00:00:00Z"))
             .collectList().awaitSingle()
-        assertThat(byCategory.sumOf { it.total }).isEqualByComparingTo(BigDecimal("163.2000"))
+        assertThat(byCategory.sumOf { it.total }).isEqualByComparingTo(BigDecimal("178.2000"))
+        Unit
+    }
+
+    @Test
+    fun `only friends who owe you count as owing, not yourself or people on a bill someone else paid`() = runBlocking {
+        val owed = insights.billSettlementAggregate(USER, Instant.now().minusSeconds(3600), Instant.now().plusSeconds(3600)).awaitSingle()
+        assertThat(owed.billsCreated).isEqualTo(5)
+        // Mei and Arjun for dinner, Alex for the lunch, Sam for the online order.
+        assertThat(owed.participants).isEqualTo(4)
         Unit
     }
 
@@ -63,7 +76,8 @@ class PersonalShareSpendingIntegrationTest {
               ('31000000-0000-0000-0000-000000000002','11000000-0000-0000-0000-000000000001',90,'MYR',90,1,'Trip lunch','manual','2026-12-03T12:00:00Z'),
               ('31000000-0000-0000-0000-000000000003','11000000-0000-0000-0000-000000000001',60,'MYR',60,1,'Trip taxi','manual','2026-12-04T12:00:00Z'),
               ('31000000-0000-0000-0000-000000000004','11000000-0000-0000-0000-000000000001',10,'MYR',10,1,'Coffee','manual','2026-12-05T12:00:00Z'),
-              ('31000000-0000-0000-0000-000000000005','11000000-0000-0000-0000-000000000001',10,'USD',47,4.7,'Online','manual','2026-12-06T12:00:00Z');
+              ('31000000-0000-0000-0000-000000000005','11000000-0000-0000-0000-000000000001',10,'USD',47,4.7,'Online','manual','2026-12-06T12:00:00Z'),
+              ('31000000-0000-0000-0000-000000000006','11000000-0000-0000-0000-000000000001',40,'MYR',40,1,'Supper','manual','2026-12-07T12:00:00Z');
             INSERT INTO split_groups(id,owner_user_id,name,share_token) VALUES
               ('41000000-0000-0000-0000-000000000001','11000000-0000-0000-0000-000000000001','Trip','share-group-token');
             INSERT INTO split_group_members(id,group_id,display_name,member_token,linked_user_id) VALUES
@@ -78,7 +92,9 @@ class PersonalShareSpendingIntegrationTest {
               ('51000000-0000-0000-0000-000000000003','11000000-0000-0000-0000-000000000001','bill-3','MYR',60,60,'2027-01-01T00:00:00Z',
                '31000000-0000-0000-0000-000000000003','2026-12-04T12:00:00Z','41000000-0000-0000-0000-000000000001','42000000-0000-0000-0000-000000000002'),
               ('51000000-0000-0000-0000-000000000005','11000000-0000-0000-0000-000000000001','bill-5','USD',10,10,'2027-01-01T00:00:00Z',
-               '31000000-0000-0000-0000-000000000005','2026-12-06T12:00:00Z',NULL,NULL);
+               '31000000-0000-0000-0000-000000000005','2026-12-06T12:00:00Z',NULL,NULL),
+              ('51000000-0000-0000-0000-000000000006','11000000-0000-0000-0000-000000000001','bill-6','MYR',40,40,'2027-01-01T00:00:00Z',
+               '31000000-0000-0000-0000-000000000006','2026-12-07T12:00:00Z',NULL,NULL);
             INSERT INTO bill_participants(bill_id,display_name,participant_token,total_owed,group_member_id,linked_user_id) VALUES
               ('51000000-0000-0000-0000-000000000001','Mei','p-1a',30,NULL,NULL),
               ('51000000-0000-0000-0000-000000000001','Arjun','p-1b',20,NULL,NULL),
@@ -86,7 +102,11 @@ class PersonalShareSpendingIntegrationTest {
               ('51000000-0000-0000-0000-000000000002','Alex','p-2b',40,'42000000-0000-0000-0000-000000000002',NULL),
               ('51000000-0000-0000-0000-000000000003','You','p-3a',25,'42000000-0000-0000-0000-000000000001','11000000-0000-0000-0000-000000000001'),
               ('51000000-0000-0000-0000-000000000003','Alex','p-3b',35,'42000000-0000-0000-0000-000000000002',NULL),
-              ('51000000-0000-0000-0000-000000000005','Sam','p-5a',4,NULL,NULL);
+              ('51000000-0000-0000-0000-000000000005','Sam','p-5a',4,NULL,NULL),
+              ('51000000-0000-0000-0000-000000000006','You','p-6a',15,NULL,'11000000-0000-0000-0000-000000000001'),
+              ('51000000-0000-0000-0000-000000000006','Mei','p-6b',20,NULL,NULL);
+            UPDATE bills SET paid_by_participant_id=(SELECT id FROM bill_participants WHERE participant_token='p-6b')
+            WHERE id='51000000-0000-0000-0000-000000000006';
         """
 
         @Container

@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RequestPart
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
@@ -186,6 +187,85 @@ class BillController(
         val bill = billSplitService.setDiscount(userId, id, request)
         liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
         return bill.toApiResponse(exchange)
+    }
+
+    @PatchMapping("/{id}/items")
+    @Operation(
+        operationId = "updateBillItems",
+        summary = "Edit a split's items: names, prices, how many shares, and who had them",
+        description = "Every edit is saved, or none. A new price moves the bill total and a recorded expense linked to it."
+    )
+    suspend fun updateItems(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: UpdateBillItemsRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<BillResponse> {
+        val bill = billSplitService.updateItems(userId, id, request)
+        liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
+        return bill.toApiResponse(exchange)
+    }
+
+    @PostMapping("/{id}/participants")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(operationId = "addBillParticipant", summary = "Add someone by name, such as a friend without a phone")
+    suspend fun addParticipant(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: AddBillParticipantRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<BillResponse> {
+        val bill = billSplitService.addNamedParticipant(userId, id, request)
+        liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
+        return bill.toApiResponse(exchange)
+    }
+
+    @DeleteMapping("/{id}/participants/{participantId}")
+    @Operation(operationId = "removeBillParticipant", summary = "Remove someone you added by name")
+    suspend fun removeParticipant(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @PathVariable participantId: UUID,
+        @RequestParam expectedAllocationVersion: Long,
+        exchange: ServerWebExchange
+    ): ApiResponse<BillResponse> {
+        val bill = billSplitService.removeNamedParticipant(userId, id, participantId, expectedAllocationVersion)
+        liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
+        return bill.toApiResponse(exchange)
+    }
+
+    @PatchMapping("/{id}/payer")
+    @Operation(
+        operationId = "setBillPayer",
+        summary = "Say who paid the whole bill",
+        description = "Everyone else then owes that person. Their saved payment QR is shown only after they agree."
+    )
+    suspend fun setPayer(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: SetBillPayerRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<BillResponse> {
+        val bill = billSplitService.setPayer(userId, id, request)
+        liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
+        return bill.toApiResponse(exchange)
+    }
+
+    @PostMapping("/shared/{shareToken}/payer-qr")
+    @Operation(
+        operationId = "answerPayerQr",
+        summary = "Show or hide the signed-in payer's saved payment QR on a shared bill",
+        description = "Only the person marked as the payer can answer, and they can change their answer."
+    )
+    suspend fun answerPayerQr(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable shareToken: String,
+        @Valid @RequestBody request: PayerQrRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<GuestBillSummaryResponse> {
+        val summary = billSplitService.answerPayerQr(userId, shareToken, request)
+        liveUpdates.afterGuestMutation(shareToken).awaitSingleOrNull()
+        return summary.toApiResponse(exchange)
     }
 
     @PostMapping("/shared/{shareToken}/join")

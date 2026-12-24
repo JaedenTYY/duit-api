@@ -26,14 +26,14 @@ and sets the time itself.
 ## Publishing a new version
 
 1. Copy the four files that change to the new version number, for example
-   `privacy-1.1.en.md` and `privacy-1.1.ms.md`. Both languages move together.
+   `privacy-1.2.en.md` and `privacy-1.2.ms.md`. Both languages move together.
 2. Have the wording reviewed, including the Bahasa Malaysia.
 3. Add a new Flyway migration that inserts one row per file:
 
    ```sql
    INSERT INTO legal_documents (document_type, version, language, content_hash, effective_at) VALUES
-       ('privacy', '1.1', 'en', '<shasum -a 256 of the file>', '2027-03-01T00:00:00+08'),
-       ('privacy', '1.1', 'ms', '<shasum -a 256 of the file>', '2027-03-01T00:00:00+08');
+       ('privacy', '1.2', 'en', '<shasum -a 256 of the file>', '2027-03-01T00:00:00+08'),
+       ('privacy', '1.2', 'ms', '<shasum -a 256 of the file>', '2027-03-01T00:00:00+08');
    ```
 
 4. Update the version in `LegalDocumentTextTest`.

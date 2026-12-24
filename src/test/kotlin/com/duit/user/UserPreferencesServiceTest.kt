@@ -28,7 +28,7 @@ class UserPreferencesServiceTest {
     @Test
     fun `rejects an unsupported currency without writing`() {
         assertThrows(FinancialValidationException::class.java) {
-            runBlocking { service.update(userId, UpdatePreferencesRequest("EUR")) }
+            runBlocking { service.update(userId, UpdatePreferencesRequest("XAU")) }
         }
         coVerify(exactly = 0) { users.updatePreferredCurrency(any(), any()) }
     }

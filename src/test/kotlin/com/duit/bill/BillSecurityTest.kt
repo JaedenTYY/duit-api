@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.webtestclient.autoconfigure.AutoConfigureWebTestClient
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.http.HttpMethod
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.web.reactive.server.WebTestClient
 import java.util.UUID
@@ -27,6 +28,23 @@ class BillSecurityTest {
             .uri("/bills/${UUID.randomUUID()}")
             .exchange()
             .expectStatus().isUnauthorized
+    }
+
+    @Test
+    fun `changing a split's items, people, payer or currency needs an account, and so does answering for a payer`() {
+        val (bill, group, person) = List(3) { UUID.randomUUID() }
+        for ((method, path) in listOf(
+            HttpMethod.PATCH to "/bills/$bill/items",
+            HttpMethod.PATCH to "/bills/$bill/payer",
+            HttpMethod.POST to "/bills/$bill/participants",
+            HttpMethod.DELETE to "/bills/$bill/participants/$person?expectedAllocationVersion=1",
+            HttpMethod.POST to "/bills/shared/any-link/payer-qr",
+            HttpMethod.PATCH to "/split-groups/$group",
+            HttpMethod.POST to "/split-groups/$group/members",
+            HttpMethod.DELETE to "/split-groups/$group/members/$person"
+        )) {
+            webTestClient.method(method).uri(path).exchange().expectStatus().isUnauthorized
+        }
     }
 
     @Test

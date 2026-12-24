@@ -10,7 +10,7 @@ and delete extractions" action to prevent provider replay.
 ## Scope and claims
 
 This document records the behavior implemented in Duit's database schema
-(through V23) and current application code. The controls mapped to each PDPA
+(through V25) and current application code. The controls mapped to each PDPA
 principle are in [`PDPA_IMPLEMENTATION.md`](PDPA_IMPLEMENTATION.md). It is an engineering inventory and
 operations guide. It is not a claim of GDPR or Malaysian PDPA compliance, a
 legal right-to-erasure certification, or regulatory approval. Account deletion
@@ -27,7 +27,7 @@ external provider under that provider's terms.
 | Anomaly alerts and scores | `anomaly_alerts.user_id`, `anomaly_transaction_scores.user_id` | Account deletion |
 | Receipt extraction | `receipt_extractions.user_id`; `receipt_items.receipt_extraction_id` | Account deletion; item rows cascade from extraction |
 | Bill split | `bills.owner_user_id`; items, participants, claims through the bill | Explicit bill deletion where supported or account deletion; expiry restricts guest access but does not erase owner history |
-| Payment QR profile | `payment_qr_profiles.user_id` | Account deletion; payload/image reference is sensitive configuration, not a generated payment instruction |
+| Payment QR profile | `payment_qr_profiles.user_id` | Account deletion; payload/image reference is sensitive configuration, not a generated payment instruction. Shown on someone else's bill only after its owner says yes (`bills.payer_qr_user_id`) |
 | Anomaly model | `anomaly_models.user_id` | Account deletion; serialized state is never exported |
 | Statement import | `statement_uploads.user_id`; rows through the upload | User upload deletion or account deletion |
 | Gmail connection | `gmail_connections.user_id` | Disconnect clears the encrypted refresh token; account deletion removes the row |
@@ -71,11 +71,11 @@ allowlist is:
 | `statement-imports.json` | Upload ID, filename, status, created and confirmed times |
 | `statement-rows.json` | Row/upload relationship IDs, amount, currency, direction, merchant/description, suggested category display value, confidence, row state and timestamps |
 | `gmail.json` | Safe connection metadata and extraction business records; never the encrypted OAuth token |
-| `bills.json` | Bill ID, financial totals, status, expiry and timestamps; never share/participant tokens |
-| `bill-items.json` | Item/bill relationship IDs, name, exact quantity/prices and created time |
+| `bills.json` | Bill ID, financial totals, status, who paid (participant ID), expiry and timestamps; never share/participant tokens |
+| `bill-items.json` | Item/bill relationship IDs, name, exact quantity/prices, number of shares and created time |
 | `bill-participants.json` | Participant/bill relationship IDs, display name, exact allocations, paid state and timestamps; never participant tokens |
-| `bill-item-claims.json` | Claim, bill, participant and item relationship IDs, exact allocated amount and selection time |
-| `split-groups.json` | Group ID, name, status, currency and timestamps; never the group share token |
+| `bill-item-claims.json` | Claim, bill, participant and item relationship IDs, shares taken, exact allocated amount and selection time |
+| `split-groups.json` | Group ID, name, status, currency, exchange rate and timestamps; never the group share token |
 | `split-group-members.json` | Member/group relationship IDs, display name, owner flag and join time; never member tokens |
 | `insights.json` | Persisted content and period metadata |
 | `anomaly-data.json` | User-facing score results with threshold, decision, cold-start, algorithm/version, title, explanation, processing and linked alert state; plus allowlisted legacy alert score/threshold/status/timestamp records |

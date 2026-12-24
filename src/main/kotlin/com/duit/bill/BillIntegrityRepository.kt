@@ -24,7 +24,7 @@ class BillIntegrityRepository(
     }
 
     // shortcut: newest 50 only, no paging; add a (created_at, id) cursor if someone splits more than that.
-    /** The owner's own splits outside any group, newest first, with who joined and who has paid. */
+    /** The owner's own splits outside any group, newest first, with how many owe whoever paid and how many have paid them. */
     fun ownerHistory(ownerUserId: UUID): Flow<BillSummaryResponse> =
         databaseClient.sql(
             """
@@ -32,7 +32,10 @@ class BillIntegrityRepository(
                    COUNT(p.id) AS participant_count,
                    COUNT(p.id) FILTER (WHERE p.is_paid) AS paid_count
             FROM bills b
-            LEFT JOIN bill_participants p ON p.bill_id = b.id AND p.linked_user_id IS DISTINCT FROM b.owner_user_id
+            LEFT JOIN bill_participants p ON p.bill_id = b.id AND CASE
+                WHEN b.paid_by_participant_id IS NULL THEN p.linked_user_id IS DISTINCT FROM b.owner_user_id
+                ELSE p.id <> b.paid_by_participant_id
+            END
             WHERE b.owner_user_id = :ownerUserId AND b.group_id IS NULL
             GROUP BY b.id
             ORDER BY b.created_at DESC, b.id DESC
@@ -106,6 +109,14 @@ class BillIntegrityRepository(
         if (newShare.signum() != 0) spec = spec.bind("newShare", newShare)
         spec.fetch().rowsUpdated().awaitSingle()
     }
+
+    /** The rate its owner typed for the whole group, if any. */
+    suspend fun groupFxRate(groupId: UUID): BigDecimal? =
+        databaseClient.sql("SELECT fx_rate FROM split_groups WHERE id = :groupId AND fx_rate IS NOT NULL")
+            .bind("groupId", groupId)
+            .map { row, _ -> requireNotNull(row.get("fx_rate", BigDecimal::class.java)) }
+            .one()
+            .awaitSingleOrNull()
 
     suspend fun currentTimestamp(): Instant =
         databaseClient.sql("SELECT CURRENT_TIMESTAMP")

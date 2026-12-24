@@ -74,7 +74,7 @@ class PrivacyExportServiceTest {
         every { repository.bills(userId) } returns Flux.just(
             ExportBill(
                 billId, "Bill", "active", "MYR", BigDecimal("10.0000"),
-                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal("10.0000"), now.plusSeconds(3600),
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal("10.0000"), null, now.plusSeconds(3600),
                 now, now
             )
         )
@@ -85,7 +85,7 @@ class PrivacyExportServiceTest {
             billParticipant(billId, participantId, 0, now)
         )
         every { repository.billItemClaims(userId) } returns Flux.just(
-            ExportBillItemClaim(UUID.randomUUID(), billId, participantId, billItemId, BigDecimal("10.0000"), now)
+            ExportBillItemClaim(UUID.randomUUID(), billId, participantId, billItemId, null, BigDecimal("10.0000"), now)
         )
         every { repository.insights(userId) } returns Flux.empty()
         every { repository.anomalies(userId) } returns Flux.empty()
@@ -331,7 +331,7 @@ class PrivacyExportServiceTest {
         every { repository.bills(userId) } returns Flux.just(
             ExportBill(
                 billId, "Large bill", "active", "MYR", BigDecimal("1.0000"),
-                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal("1.0000"), now.plusSeconds(3600), now, now
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal("1.0000"), null, now.plusSeconds(3600), now, now
             )
         )
         val itemIds = (0 until STRESS_RECORDS).map { UUID.randomUUID() }
@@ -343,7 +343,7 @@ class PrivacyExportServiceTest {
         every { repository.billItemClaims(userId) } returns Flux.range(0, STRESS_RECORDS)
             .map {
                 ExportBillItemClaim(
-                    UUID.randomUUID(), billId, participantIds[it], itemIds[it], BigDecimal.ONE,
+                    UUID.randomUUID(), billId, participantIds[it], itemIds[it], null, BigDecimal.ONE,
                     now.plusSeconds(it.toLong())
                 )
             }
@@ -389,7 +389,7 @@ class PrivacyExportServiceTest {
     )
 
     private fun billItem(billId: UUID, id: UUID, index: Int, createdAt: Instant) = ExportBillItem(
-        id, billId, "Item $index", BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, createdAt
+        id, billId, "Item $index", BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, null, createdAt
     )
 
     private fun billParticipant(

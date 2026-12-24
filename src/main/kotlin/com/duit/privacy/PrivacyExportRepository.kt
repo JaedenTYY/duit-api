@@ -118,6 +118,7 @@ data class ExportBill(
     val serviceCharge: BigDecimal,
     val discountAmount: BigDecimal,
     val totalAmount: BigDecimal,
+    val paidByParticipantId: UUID?,
     val expiresAt: Instant,
     val createdAt: Instant,
     val updatedAt: Instant
@@ -130,6 +131,7 @@ data class ExportBillItem(
     val quantity: BigDecimal,
     val unitPrice: BigDecimal,
     val lineTotal: BigDecimal,
+    val shareCount: Int?,
     val createdAt: Instant
 )
 
@@ -151,6 +153,7 @@ data class ExportBillItemClaim(
     val billId: UUID,
     val participantId: UUID,
     val billItemId: UUID,
+    val quantity: BigDecimal?,
     val allocatedAmount: BigDecimal,
     val selectedAt: Instant
 )
@@ -160,6 +163,7 @@ data class ExportSplitGroup(
     val name: String,
     val status: String,
     val currency: String,
+    val fxRate: BigDecimal?,
     val createdAt: Instant,
     val updatedAt: Instant
 )
@@ -387,7 +391,8 @@ class PrivacyExportRepository(
     fun bills(userId: UUID): Flux<ExportBill> = databaseClient.sql(
         """
         SELECT b.id, b.merchant_name, b.status, b.currency, b.subtotal, b.tax_amount,
-               b.service_charge, b.discount_amount, b.total_amount, b.expires_at, b.created_at, b.updated_at
+               b.service_charge, b.discount_amount, b.total_amount, b.paid_by_participant_id, b.expires_at, b.created_at,
+               b.updated_at
         FROM bills b WHERE b.owner_user_id = :userId ORDER BY b.created_at ASC, b.id ASC
         """.trimIndent()
     ).bind("userId", userId).fetchSized().map { row, _ ->
@@ -395,14 +400,14 @@ class PrivacyExportRepository(
             uuid(row, "id"), nullableText(row, "merchant_name"), text(row, "status"), text(row, "currency"),
             decimal(row, "subtotal"), decimal(row, "tax_amount"), decimal(row, "service_charge"),
             decimal(row, "discount_amount"),
-            decimal(row, "total_amount"), instant(row, "expires_at"), instant(row, "created_at"),
+            decimal(row, "total_amount"), nullableUuid(row, "paid_by_participant_id"), instant(row, "expires_at"), instant(row, "created_at"),
             instant(row, "updated_at")
         )
     }.all()
 
     fun billItems(userId: UUID): Flux<ExportBillItem> = databaseClient.sql(
         """
-        SELECT i.id, i.bill_id, i.name, i.quantity, i.unit_price, i.line_total, i.created_at
+        SELECT i.id, i.bill_id, i.name, i.quantity, i.unit_price, i.line_total, i.share_count, i.created_at
         FROM bill_items i JOIN bills b ON b.id = i.bill_id
         WHERE b.owner_user_id = :userId
         ORDER BY b.created_at ASC, b.id ASC, i.created_at ASC, i.id ASC
@@ -410,7 +415,7 @@ class PrivacyExportRepository(
     ).bind("userId", userId).fetchSized().map { row, _ ->
         ExportBillItem(
             uuid(row, "id"), uuid(row, "bill_id"), text(row, "name"), decimal(row, "quantity"),
-            decimal(row, "unit_price"), decimal(row, "line_total"), instant(row, "created_at")
+            decimal(row, "unit_price"), decimal(row, "line_total"), nullableInt(row, "share_count"), instant(row, "created_at")
         )
     }.all()
 
@@ -433,7 +438,7 @@ class PrivacyExportRepository(
 
     fun billItemClaims(userId: UUID): Flux<ExportBillItemClaim> = databaseClient.sql(
         """
-        SELECT cl.id, p.bill_id, cl.participant_id, cl.bill_item_id,
+        SELECT cl.id, p.bill_id, cl.participant_id, cl.bill_item_id, cl.quantity,
                cl.allocated_amount, cl.selected_at
         FROM bill_item_claims cl
         JOIN bill_participants p ON p.id = cl.participant_id
@@ -444,18 +449,18 @@ class PrivacyExportRepository(
     ).bind("userId", userId).fetchSized().map { row, _ ->
         ExportBillItemClaim(
             uuid(row, "id"), uuid(row, "bill_id"), uuid(row, "participant_id"),
-            uuid(row, "bill_item_id"), decimal(row, "allocated_amount"), instant(row, "selected_at")
+            uuid(row, "bill_item_id"), nullableDecimal(row, "quantity"), decimal(row, "allocated_amount"), instant(row, "selected_at")
         )
     }.all()
 
     fun splitGroups(userId: UUID): Flux<ExportSplitGroup> = databaseClient.sql(
         """
-        SELECT id, name, status, currency, created_at, updated_at FROM split_groups
+        SELECT id, name, status, currency, fx_rate, created_at, updated_at FROM split_groups
         WHERE owner_user_id = :userId ORDER BY created_at ASC, id ASC
         """.trimIndent()
     ).bind("userId", userId).fetchSized().map { row, _ ->
         ExportSplitGroup(
-            uuid(row, "id"), text(row, "name"), text(row, "status"), text(row, "currency"),
+            uuid(row, "id"), text(row, "name"), text(row, "status"), text(row, "currency"), nullableDecimal(row, "fx_rate"),
             instant(row, "created_at"), instant(row, "updated_at")
         )
     }.all()
@@ -553,10 +558,13 @@ class PrivacyExportRepository(
         return objectMapper.readTree(raw)
     }
 
-    private fun uuid(row: Row, name: String) = requireNotNull(row.get(name, UUID::class.java))
+    private fun uuid(row: Row, name: String) = requireNotNull(nullableUuid(row, name))
+    private fun nullableUuid(row: Row, name: String): UUID? = row.get(name, UUID::class.java)
     private fun text(row: Row, name: String) = requireNotNull(row.get(name, String::class.java))
     private fun nullableText(row: Row, name: String) = row.get(name, String::class.java)
-    private fun decimal(row: Row, name: String) = requireNotNull(row.get(name, BigDecimal::class.java))
+    private fun decimal(row: Row, name: String) = requireNotNull(nullableDecimal(row, name))
+    private fun nullableDecimal(row: Row, name: String): BigDecimal? = row.get(name, BigDecimal::class.java)
+    private fun nullableInt(row: Row, name: String): Int? = row.get(name, Integer::class.java)?.toInt()
     private fun bool(row: Row, name: String) = requireNotNull(row.get(name, java.lang.Boolean::class.java)).booleanValue()
     private fun instant(row: Row, name: String) = requireNotNull(nullableInstant(row, name))
     private fun nullableInstant(row: Row, name: String): Instant? =

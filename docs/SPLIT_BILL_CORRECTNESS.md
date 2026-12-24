@@ -9,8 +9,9 @@ participant's current allocation.
 Split allocation uses `SupportedCurrency.displayScale` from
 `FinancialDecimalPolicy`:
 
-- MYR, SGD, USD, THB: 2 payable decimal places.
-- IDR: 0 payable decimal places.
+- most currencies, including MYR, SGD, USD and THB: 2 payable decimal places;
+- IDR, JPY, KRW, VND and others without smaller coins in use: 0;
+- BHD, IQD, JOD, KWD, LYD, OMR and TND: 3.
 
 Amounts remain persisted as PostgreSQL `NUMERIC(12,4)`. Allocation converts a
 validated stored amount to integer payable units once at the allocation
@@ -63,8 +64,18 @@ stays part of `totalAdjustment`.
 
 ## Claim semantics
 
-Selecting an item means selecting the whole receipt line. Quantity-level claims
-are not introduced in Item 3.
+A claim on an item takes a number of its shares. A line has as many shares as its
+quantity, so 3 teh ais are 3 shares (V18), unless the owner sets another number
+with `share_count` (V24). One dish for four people is then 4 shares.
+
+- Each claim is charged for its own shares: 2 of 4 shares is half the line.
+  Shares nobody took stay unallocated.
+- A claim without a quantity on a line without a `share_count` means "I had some
+  of this": everyone who picked it splits the line equally.
+- A claim without a quantity on a line with a `share_count` takes one share.
+- Setting a `share_count` turns the equal claims already on that line into one
+  share each. If there are fewer shares than people already have, the edit is
+  refused with `ERR_BILL_ITEM_TAKEN_409` and nothing is saved.
 
 Selection is a full replacement. An empty item set is valid and means the
 participant currently claims nothing.
@@ -90,6 +101,35 @@ own expenses, and can be repeated safely:
   already in the group, including its owner, so logging in never adds them twice.
 - Deleting the account or the expense only unlinks the row; the bill is unchanged.
 
+## Item edits, added people and who paid (V24)
+
+`PATCH /bills/{id}/items` saves the owner's edits to several lines at once: name,
+price, number of shares, and who has how many. `shares` replaces everyone's claims
+on that line. Either all of it is saved or none of it.
+
+- A new price moves the subtotal and total by the same amount. If the lines did
+  not add up to the printed amounts before, the edit is fixing a misread line, so
+  the printed amounts stay. Up to 5 of the smallest coin counts as cash rounding.
+- A recorded expense linked to the bill follows the new total, as with a discount.
+
+`POST /bills/{id}/participants` adds someone by name, so the owner can pick for a
+friend without a phone. They can be removed again unless they paid the bill or are
+marked paid. Their access token is never handed out, so if they open the link later
+they join as a second person.
+
+`PATCH /bills/{id}/payer` says who paid the whole bill (`paid_by_participant_id`,
+`NULL` for the owner). Everyone else then owes that person.
+
+- It is refused with `ERR_BILL_PAID_ALLOCATION_CONFLICT_409` while anyone is marked
+  paid, because "paid" means paid back to the earlier payer.
+- The payer's saved QR belongs to them, so it is shown only after they say yes
+  through `POST /bills/shared/{shareToken}/payer-qr`, and only to people who have
+  joined the bill. They can stop showing it, and choosing another payer clears the
+  answer. A payer without an account has no QR to show.
+- Only the bill's owner marks people paid.
+- When someone else paid, the owner's own spending is their share, and
+  `transaction_spending.amount_myr` counts that share, not the whole bill.
+
 ## Concurrency and retry
 
 Every state-changing bill mutation locks the `bills` row first:
@@ -97,7 +137,13 @@ Every state-changing bill mutation locks the `bills` row first:
 - guest join;
 - guest selection replacement;
 - owner paid/unpaid toggle;
-- owner payment QR assignment.
+- owner payment QR assignment;
+- owner discount and item edits;
+- adding or removing someone by name;
+- choosing who paid, and the payer's answer about their QR.
+
+An edit that can move the recorded expense locks in the order receipt, expense,
+bill, which is the order creating a split uses.
 
 The service then validates status/expiry/revision, calculates one complete
 candidate allocation, validates paid freezes, persists complete derived state,
@@ -110,7 +156,9 @@ join request. Repeating the same key and same display-name semantics returns
 the same participant token. Reusing the same key for a different canonical name
 returns `ERR_BILL_JOIN_IDEMPOTENCY_CONFLICT_409`.
 
-Selection, paid toggles and QR assignment require `expectedAllocationVersion`.
+Selection, item edits, adding or removing someone, discounts, paid toggles and QR
+assignment require `expectedAllocationVersion`. Choosing who paid does not, because
+it changes nobody's share.
 Stale writes return `ERR_BILL_STALE_409` unless the request is an idempotent
 replay of the current state.
 
@@ -138,9 +186,10 @@ Guest join and selection check expiry after acquiring the bill row lock using
 database transaction time. `expires_at <= CURRENT_TIMESTAMP` returns
 `ERR_BILL_EXPIRED_410`.
 
-Owner paid/unpaid and QR assignment remain allowed after expiry for settlement
-cleanup. `status = closed` blocks mutations. Item 3 does not add automatic bill
-closure.
+The expiry date stops friends, not the owner. After it, the owner can still pick
+their own items, edit the split, mark people paid, and renew the link, including for
+a bill in a group. `status = closed` blocks mutations. Item 3 does not add automatic
+bill closure.
 
 ## Group tabs (V16)
 
@@ -151,6 +200,11 @@ A split group collects several bills, and each bill records which member paid it
 - Every group member gets one `bill_participants` row per group bill
   (`group_member_id`). Members join once through the group link; the plain
   bill join route refuses group bills.
+- The owner can add members by name, and remove them again unless they paid a bill
+  (V24).
+- A group has one currency, and only bills in that currency fit in it. The owner can
+  change it until the first bill is added. `split_groups.fx_rate` keeps the ringgit
+  rate the owner typed, to fill in the later forms (V24).
 - The payer must belong to the same group. A composite foreign key
   `(paid_by_member_id, group_id) -> split_group_members(id, group_id)` enforces it.
 - Settle-up is computed on read, never stored: a member's net is what others

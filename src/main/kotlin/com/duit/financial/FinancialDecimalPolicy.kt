@@ -7,12 +7,22 @@ import com.fasterxml.jackson.databind.JsonDeserializer
 import java.math.BigDecimal
 import java.math.RoundingMode
 
-enum class SupportedCurrency(val displayScale: Int) {
-    MYR(2),
-    SGD(2),
-    IDR(0),
-    USD(2),
-    THB(2);
+/** Every currency people still pay with (ISO 4217, December 2026), and how many decimals its prices are shown with. */
+enum class SupportedCurrency(val displayScale: Int = 2) {
+    // IDR has two decimals on paper, but no price in Indonesia uses them.
+    MYR, SGD, IDR(0), USD, THB,
+
+    AED, AFN, ALL, AMD, AOA, ARS, AUD, AWG, AZN, BAM, BBD, BDT, BMD, BND, BOB, BRL, BSD, BTN, BWP, BYN, BZD, CAD,
+    CDF, CHF, CNY, COP, CRC, CUP, CVE, CZK, DKK, DOP, DZD, EGP, ERN, ETB, EUR, FJD, FKP, GBP, GEL, GHS, GIP, GMD,
+    GTQ, GYD, HKD, HNL, HTG, HUF, ILS, INR, IRR, JMD, KES, KGS, KHR, KPW, KYD, KZT, LAK, LBP, LKR, LRD, LSL, MAD,
+    MDL, MGA, MKD, MMK, MNT, MOP, MRU, MUR, MVR, MWK, MXN, MZN, NAD, NGN, NIO, NOK, NPR, NZD, PAB, PEN, PGK, PHP,
+    PKR, PLN, QAR, RON, RSD, RUB, SAR, SBD, SCR, SDG, SEK, SHP, SLE, SOS, SRD, SSP, STN, SVC, SYP, SZL, TJS, TMT,
+    TOP, TRY, TTD, TWD, TZS, UAH, UYU, UZS, VED, VES, WST, XCD, XCG, YER, ZAR, ZMW, ZWG,
+
+    BIF(0), CLP(0), DJF(0), GNF(0), ISK(0), JPY(0), KMF(0), KRW(0), PYG(0), RWF(0), UGX(0), VND(0), VUV(0), XAF(0),
+    XOF(0), XPF(0),
+
+    BHD(3), IQD(3), JOD(3), KWD(3), LYD(3), OMR(3), TND(3);
 
     companion object {
         fun parse(raw: String, field: String = "currency"): SupportedCurrency {

@@ -1,5 +1,7 @@
 package com.duit.bill
 
+import com.duit.financial.FinancialDecimalPolicy
+import com.duit.financial.SupportedCurrency
 import com.duit.privacy.DeletionGuard
 import kotlinx.coroutines.flow.toList
 import org.springframework.stereotype.Service
@@ -29,7 +31,16 @@ class SplitGroupService(
         deletionGuard.ensureActiveSuspend(ownerUserId)
         val name = request.name.trim().ifBlank { throw BillValidationException("Group name must not be blank") }
         val ownerName = request.ownerDisplayName?.trim()?.takeIf { it.isNotBlank() } ?: "Owner"
-        val group = groups.save(SplitGroup(ownerUserId = ownerUserId, name = name, shareToken = tokenService.newShareToken()))
+        val currency = SupportedCurrency.parse(request.currency ?: SupportedCurrency.MYR.name)
+        val group = groups.save(
+            SplitGroup(
+                ownerUserId = ownerUserId,
+                name = name,
+                shareToken = tokenService.newShareToken(),
+                currency = currency.name,
+                fxRate = groupRate(currency, request.fxRate)
+            )
+        )
         members.save(
             SplitGroupMember(
                 groupId = requireNotNull(group.id),
@@ -38,8 +49,71 @@ class SplitGroupService(
                 linkedUserId = ownerUserId
             )
         )
+        request.memberNames.forEach { addNamed(group, it) }
         return view(group, viewerUserId = ownerUserId)
     }
+
+    /** Changes the currency and exchange rate. Receipts fix the currency, because their amounts are already in it. */
+    @Transactional
+    suspend fun update(ownerUserId: UUID, groupId: UUID, request: UpdateSplitGroupRequest): SplitGroupResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        val group = groups.lockByIdAndOwnerUserId(groupId, ownerUserId) ?: throw BillNotFoundException()
+        if (group.status != "open") throw BillClosedException()
+        val currency = SupportedCurrency.parse(request.currency)
+        if (currency.name != group.currency && groupBills.findByGroupIdOrderByCreatedAtAsc(groupId).toList().isNotEmpty()) {
+            throw BillValidationException("The currency is fixed once a group has receipts")
+        }
+        val saved = groups.save(
+            group.copy(currency = currency.name, fxRate = groupRate(currency, request.fxRate), updatedAt = Instant.now())
+        )
+        return view(saved, viewerUserId = ownerUserId)
+    }
+
+    private fun groupRate(currency: SupportedCurrency, raw: String?): BigDecimal? =
+        raw?.takeIf { currency != SupportedCurrency.MYR }?.let { FinancialDecimalPolicy.parseFxRate(it) }
+
+    /** Adds someone who has no phone with them. The group's owner picks for them on each receipt. */
+    @Transactional
+    suspend fun addNamedMember(ownerUserId: UUID, groupId: UUID, request: AddSplitGroupMemberRequest): SplitGroupResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        val group = groups.lockByIdAndOwnerUserId(groupId, ownerUserId) ?: throw BillNotFoundException()
+        if (group.status != "open") throw BillClosedException()
+        addNamed(group, request.displayName)
+        return view(group, viewerUserId = ownerUserId)
+    }
+
+    private suspend fun addNamed(group: SplitGroup, name: String) {
+        saveMember(
+            group,
+            SplitGroupMember(
+                groupId = requireNotNull(group.id),
+                displayName = billSplitService.personName(name),
+                memberToken = tokenService.newParticipantToken()
+            )
+        )
+    }
+
+    /** Takes out someone the owner added by name. What they had on each receipt is free to pick again. */
+    @Transactional
+    suspend fun removeNamedMember(ownerUserId: UUID, groupId: UUID, memberId: UUID): SplitGroupResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        val group = groups.lockByIdAndOwnerUserId(groupId, ownerUserId) ?: throw BillNotFoundException()
+        if (group.status != "open") throw BillClosedException()
+        val member = members.findById(memberId)?.takeIf { it.groupId == groupId } ?: throw ParticipantNotFoundException()
+        val bills = groupBills.findByGroupIdOrderByCreatedAtAsc(groupId).toList()
+        if (!member.isRemovable(bills)) throw BillValidationException("Only someone you added, who paid for nothing, can be removed")
+        for (bill in bills) {
+            val billId = requireNotNull(bill.id)
+            val locked = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId) ?: continue
+            billParticipantRepository.findByBillIdAndGroupMemberId(billId, memberId)?.let { billSplitService.dropParticipant(locked, it) }
+        }
+        members.delete(member)
+        return view(group, viewerUserId = ownerUserId)
+    }
+
+    /** Someone the owner added by name: they never joined on their own phone or account, and no receipt says they paid. */
+    private fun SplitGroupMember.isRemovable(bills: List<Bill>): Boolean =
+        joinKeyHash == null && linkedUserId == null && bills.none { it.paidByMemberId == id }
 
     suspend fun list(ownerUserId: UUID): List<SplitGroupSummaryResponse> =
         groups.findByOwnerUserIdOrderByCreatedAtDesc(ownerUserId).toList().map { group ->
@@ -165,6 +239,11 @@ class SplitGroupService(
     }
 
     private suspend fun addMember(group: SplitGroup, newMember: SplitGroupMember): JoinSplitGroupResponse {
+        val member = saveMember(group, newMember)
+        return JoinSplitGroupResponse(member.memberToken, view(group, viewerMemberId = member.id))
+    }
+
+    private suspend fun saveMember(group: SplitGroup, newMember: SplitGroupMember): SplitGroupMember {
         val groupId = requireNotNull(group.id)
         val member = members.save(newMember)
         for (bill in groupBills.findByGroupIdOrderByCreatedAtAsc(groupId).toList()) {
@@ -172,7 +251,7 @@ class SplitGroupService(
             val locked = billRepository.lockByIdAndOwnerUserId(requireNotNull(bill.id), group.ownerUserId) ?: continue
             billSplitService.addGroupMemberParticipant(locked, member)
         }
-        return JoinSplitGroupResponse(member.memberToken, view(group, viewerMemberId = member.id))
+        return member
     }
 
     private suspend fun view(group: SplitGroup, viewerUserId: UUID? = null, viewerMemberId: UUID? = null): SplitGroupResponse {
@@ -213,13 +292,15 @@ class SplitGroupService(
             name = group.name,
             status = group.status,
             currency = group.currency,
+            fxRate = group.fxRate?.toPlainString(),
             shareToken = group.shareToken,
             members = groupMembers.map {
                 SplitGroupMemberResponse(
                     id = requireNotNull(it.id),
                     displayName = it.displayName,
                     isOwner = it.linkedUserId == group.ownerUserId,
-                    isViewer = it.id == viewerId
+                    isViewer = it.id == viewerId,
+                    removable = it.isRemovable(bills)
                 )
             },
             bills = billResponses,

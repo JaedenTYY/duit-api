@@ -5,6 +5,8 @@ import com.duit.financial.StrictDecimalStringDeserializer
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.Valid
+import jakarta.validation.constraints.Max
+import jakarta.validation.constraints.Min
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
@@ -35,7 +37,23 @@ data class BillResponse(
     val items: List<BillItemResponse>,
     val participants: List<BillParticipantResponse> = emptyList(),
     val sourceReceiptId: UUID? = null,
-    val sourceTransactionId: UUID? = null
+    val sourceTransactionId: UUID? = null,
+    @field:Schema(description = "The group this bill is in. People and who paid are then set on the group.")
+    val groupId: UUID? = null,
+    @field:Schema(description = "Who paid, when it was not the bill's owner. Always null for a group's bill.")
+    val payer: BillPayerResponse? = null,
+    @field:Schema(description = "The owner's part of this bill is in their own expenses.")
+    val inExpenses: Boolean = false
+)
+
+/** Whether the payer's saved QR is on the bill. Duit asks them first, so only `shown` comes with a picture. */
+enum class PayerQrStatus { no_account, waiting, declined, shown }
+
+data class BillPayerResponse(
+    val participantId: UUID,
+    val displayName: String,
+    val qrStatus: PayerQrStatus,
+    val paymentQrProfile: GuestPaymentQrProfileResponse?
 )
 
 /** One row of the owner's split history (GET /bills). Mirrored by BillSummaryResponse in duit-web. */
@@ -45,7 +63,7 @@ data class BillSummaryResponse(
     val status: String,
     val currency: String,
     val totalAmount: String,
-    @get:Schema(description = "Other people on the bill. The owner's own row is not counted.")
+    @get:Schema(description = "Everyone on the bill except whoever paid it.")
     val participantCount: Int,
     @get:Schema(description = "Joined people marked as paid.")
     val paidCount: Int,
@@ -59,8 +77,10 @@ data class BillItemResponse(
     val unitPrice: String,
     val lineTotal: String,
     val claimantCount: Int = 0,
-    @field:Schema(description = "Units of this line taken by claims that name a quantity. Shared claims are not counted here.")
-    val claimedQuantity: String = "0.0000"
+    @field:Schema(description = "Shares of this line already taken. People sharing it equally are not counted here.")
+    val claimedQuantity: String = "0.0000",
+    @field:Schema(description = "How many shares the owner split this line into. Null: its own quantity counts.")
+    val shareCount: Int? = null
 )
 
 data class BillParticipantResponse(
@@ -81,15 +101,19 @@ data class BillParticipantResponse(
     val joinedAt: Instant,
     val updatedAt: Instant,
     val selectedItems: List<BillParticipantItemResponse>,
-    @get:Schema(description = "The bill owner's own items, so there is nothing for them to pay back.")
-    val isOwner: Boolean = false
+    @get:Schema(description = "The bill owner's own row.")
+    val isOwner: Boolean = false,
+    @get:Schema(description = "Joined with a Duit account, so they can be asked to show their saved QR.")
+    val onDuit: Boolean = false,
+    @get:Schema(description = "The owner added this person by name, so the owner can take them off again.")
+    val removable: Boolean = false
 )
 
 data class BillParticipantItemResponse(
     val itemId: UUID,
     val itemName: String,
     val allocatedAmount: String,
-    @field:Schema(description = "How many units this person claimed, or null when they share the line equally.")
+    @field:Schema(description = "How many shares this person has, or null when they share the line equally.")
     val quantity: String? = null
 )
 
@@ -135,7 +159,7 @@ data class SelectBillItemsRequest(
     @field:NoDuplicateUuids
     @field:Schema(description = "Complete replacement set of selected item IDs. Empty array is valid and means the participant claims no items.")
     val itemIds: List<UUID> = emptyList(),
-    @field:Schema(description = "Optional units per selected item, as decimal strings. An item left out is shared equally with the other sharers.")
+    @field:Schema(description = "Optional shares per selected item, as decimal strings. An item left out takes one share when the owner set how many there are, and is otherwise shared equally with the other sharers.")
     val quantities: Map<UUID, String> = emptyMap(),
     val expectedAllocationVersion: Long
 )
@@ -162,7 +186,31 @@ data class GuestBillSummaryResponse(
     val paymentQrProfile: GuestPaymentQrProfileResponse?,
     val selectedItems: List<BillParticipantItemResponse>,
     @get:Schema(description = "This person is signed in to Duit and the bill is in their expenses.")
-    val inExpenses: Boolean = false
+    val inExpenses: Boolean = false,
+    @get:Schema(description = "Who paid, when it was not the person who created the bill.")
+    val payer: GuestBillPayerResponse? = null,
+    @get:Schema(description = "MYR per unit of the bill's currency, as set on its group. Fills in the rate when this share is recorded.")
+    val fxRate: String? = null
+)
+
+data class GuestBillPayerResponse(
+    val displayName: String,
+    @get:Schema(description = "The person this summary is for paid the bill. Only then are the next two fields filled in.")
+    val isYou: Boolean,
+    val qrStatus: PayerQrStatus? = null,
+    @get:Schema(description = "Everyone else on the bill, with what they owe the payer.")
+    val owedBy: List<GuestBillOwedResponse> = emptyList()
+)
+
+data class GuestBillOwedResponse(val displayName: String, val totalOwed: String, val isPaid: Boolean)
+
+data class PayerQrRequest(
+    @field:NotBlank
+    @field:Size(min = 1, max = 128)
+    @get:Schema(minLength = 1, maxLength = 128, description = "Opaque guest participant capability token.")
+    val participantToken: String,
+    @field:Schema(description = "true: show my saved payment QR to everyone on this bill. false: don't, or hide it again.")
+    val show: Boolean
 )
 
 data class RecordShareRequest(
@@ -179,6 +227,19 @@ data class MarkPaidRequest(
     val participantId: UUID,
     val isPaid: Boolean,
     val expectedAllocationVersion: Long
+)
+
+data class AddBillParticipantRequest(
+    @field:NotBlank
+    @field:Size(min = 1, max = 120)
+    @get:Schema(minLength = 1, maxLength = 120, description = "Name of someone without a phone. The bill's owner picks their items.")
+    val displayName: String,
+    val expectedAllocationVersion: Long
+)
+
+data class SetBillPayerRequest(
+    @field:Schema(description = "Who paid the whole bill. Leave it out when the bill's owner did.")
+    val participantId: UUID? = null
 )
 
 data class BillPaymentQrProfileRequest(
@@ -269,4 +330,25 @@ data class ReviewedBillRequest(
     @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
     val total: String,
     @field:Valid @field:Size(min = 1, max = 200) val items: List<ReviewedBillItem>
+)
+
+data class UpdateBillItemRequest(
+    val itemId: UUID,
+    @field:Size(max = 255) val name: String? = null,
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @field:Schema(description = "New price of the whole line, not of one unit.")
+    val lineTotal: String? = null,
+    @field:Min(1) @field:Max(100)
+    @field:Schema(description = "How many shares to split this line into.")
+    val shareCount: Int? = null,
+    @field:Schema(description = "Replaces who has this item: shares per participant ID. Leave it out to keep everyone's picks.")
+    val shares: Map<UUID, Int>? = null
+)
+
+data class UpdateBillItemsRequest(
+    @field:Valid @field:Size(min = 1, max = 200)
+    @field:Schema(description = "Saved together or not at all. Anything left out of an item stays as it is.")
+    val items: List<UpdateBillItemRequest>,
+    val expectedAllocationVersion: Long
 )
