@@ -66,6 +66,7 @@ class DriveExportService(
     private val drive: GoogleDriveClient,
     private val connections: DriveConnectionRepository,
     private val encryption: GmailTokenEncryptionService,
+    private val consents: ConsentService,
     private val clock: Clock
 ) {
     fun start(userId: UUID): Mono<DriveExportStartResponse> = authorize(userId, EXPORT, offline = false)
@@ -74,7 +75,8 @@ class DriveExportService(
 
     private fun authorize(userId: UUID, purpose: String, offline: Boolean): Mono<DriveExportStartResponse> {
         val state = UUID.randomUUID().toString().replace("-", "") + UUID.randomUUID().toString().replace("-", "")
-        return redis.opsForValue().set(key(state), "$purpose:$userId", Duration.ofMinutes(10))
+        return consents.require(userId, ConsentPurpose.drive_storage)
+            .then(redis.opsForValue().set(key(state), "$purpose:$userId", Duration.ofMinutes(10)))
             .flatMap { stored ->
                 if (stored) Mono.fromCallable { DriveExportStartResponse(drive.authorizationUrl(state, offline)) }
                 else Mono.error(DriveExportException("Unable to start Google Drive"))
@@ -86,15 +88,17 @@ class DriveExportService(
             .switchIfEmpty(Mono.error(DriveExportException("Drive link is invalid or expired")))
             .flatMap { value ->
                 val userId = UUID.fromString(value.substringAfter(':'))
-                when (value.substringBefore(':')) {
-                    EXPORT -> export(code, userId).map { DriveCallbackResult.Saved(it) }
-                    CONNECT -> drive.exchangeCode(code).flatMap { token ->
-                        val refresh = token.refreshToken?.takeIf(String::isNotBlank)
-                            ?: return@flatMap Mono.error(DriveExportException("Google returned no lasting access"))
-                        connections.save(userId, encryption.encrypt(refresh)).thenReturn(DriveCallbackResult.Connected)
+                consents.require(userId, ConsentPurpose.drive_storage).then(Mono.defer<DriveCallbackResult> {
+                    when (value.substringBefore(':')) {
+                        EXPORT -> export(code, userId).map { DriveCallbackResult.Saved(it) }
+                        CONNECT -> drive.exchangeCode(code).flatMap { token ->
+                            val refresh = token.refreshToken?.takeIf(String::isNotBlank)
+                                ?: return@flatMap Mono.error(DriveExportException("Google returned no lasting access"))
+                            connections.save(userId, encryption.encrypt(refresh)).thenReturn(DriveCallbackResult.Connected)
+                        }
+                        else -> Mono.error(DriveExportException("Drive link is invalid or expired"))
                     }
-                    else -> Mono.error(DriveExportException("Drive link is invalid or expired"))
-                }
+                })
             }
 
     /** Returns the new Sheet's file id. */

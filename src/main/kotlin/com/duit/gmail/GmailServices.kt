@@ -14,6 +14,8 @@ import org.springframework.transaction.reactive.TransactionalOperator
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.util.UUID
+import com.duit.privacy.ConsentPurpose
+import com.duit.privacy.ConsentService
 import com.duit.privacy.DeletionGuard
 
 @Service
@@ -26,7 +28,8 @@ class GmailConnectionService(
     private val revocationService: GmailProviderRevocationService,
     private val transactionalOperator: TransactionalOperator,
     private val privacyMetrics: GmailPrivacyMetrics,
-    private val deletionGuard: DeletionGuard
+    private val deletionGuard: DeletionGuard,
+    private val consents: ConsentService
 ) {
     fun status(userId: UUID): Mono<GmailStatusResponse> =
         repository.findConnection(userId)
@@ -53,7 +56,7 @@ class GmailConnectionService(
             )
 
     fun connect(userId: UUID): Mono<GmailConnectResponse> =
-        deletionGuard.ensureActive(userId).then(Mono.defer {
+        deletionGuard.ensureActive(userId).then(consents.require(userId, ConsentPurpose.gmail_import)).then(Mono.defer {
             if (providerService.providerName != "google") {
                 return@defer Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
             }
@@ -68,7 +71,9 @@ class GmailConnectionService(
         }
         return stateService.consume(state)
             .flatMap { userId ->
-                deletionGuard.ensureActive(userId).then(oauthClient.exchangeCode(code))
+                deletionGuard.ensureActive(userId)
+                    .then(consents.require(userId, ConsentPurpose.gmail_import))
+                    .then(oauthClient.exchangeCode(code))
                     .flatMap tokens@{ tokens ->
                         val refreshToken = tokens.refreshToken
                             ?: return@tokens Mono.error<GmailConnection>(
@@ -100,7 +105,9 @@ class GmailConnectionService(
         userId: UUID,
         request: GmailDisconnectRequest
     ): Mono<GmailDisconnectResponse> =
-        deletionGuard.ensureActive(userId).then(repository.findConnection(userId))
+        deletionGuard.ensureActive(userId)
+            .then(consents.withdraw(userId, ConsentPurpose.gmail_import))
+            .then(repository.findConnection(userId))
             .flatMap { connection ->
                 val revoke = if (
                     providerService.providerName == "google" &&
@@ -148,13 +155,16 @@ class GmailSyncService(
     private val parsingService: EmailReceiptParsingService,
     private val categoryResolutionService: MerchantCategoryResolutionService,
     private val persistenceService: GmailExtractionPersistenceService,
-    private val deletionGuard: DeletionGuard
+    private val deletionGuard: DeletionGuard,
+    private val consents: ConsentService
 ) {
     fun sync(userId: UUID): Mono<GmailSyncResponse> {
         if (messageProviderService.providerName != "google") {
             return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
         }
-        return deletionGuard.ensureActive(userId).then(repository.findConnection(userId))
+        return deletionGuard.ensureActive(userId)
+            .then(consents.require(userId, ConsentPurpose.gmail_import))
+            .then(repository.findConnection(userId))
             .filter { it.status == GmailConnectionStatus.connected && it.encryptedRefreshToken != null }
             .switchIfEmpty(Mono.error(GmailConnectionException("Connect Gmail before syncing")))
             .flatMapMany { connection -> messageProviderService.messages(connection) }
@@ -164,7 +174,8 @@ class GmailSyncService(
                         if (exists) {
                             Mono.just(SyncOutcome.DUPLICATE)
                         } else {
-                            parsingService.parse(message)
+                            // Checked per email, so stopping halfway through a sync stops the rest.
+                            consents.require(userId, ConsentPurpose.gmail_import).then(parsingService.parse(message))
                                 .flatMap { parsed ->
                                     mono {
                                         categoryResolutionService.resolveByMerchantName(

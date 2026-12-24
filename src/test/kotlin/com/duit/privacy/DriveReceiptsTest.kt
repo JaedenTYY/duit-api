@@ -37,7 +37,8 @@ class DriveReceiptsTest {
     private val drive = mockk<GoogleDriveClient>()
     private val receipts = mockk<ReceiptService> { every { validateReceiptImage(any(), any()) } just Runs }
     private val transactions = mockk<TransactionService>()
-    private val service = DriveReceiptService(connections, encryption, drive, receipts, transactions, jacksonObjectMapper())
+    private val consents = grantedConsents()
+    private val service = DriveReceiptService(connections, encryption, drive, receipts, transactions, jacksonObjectMapper(), consents)
 
     private fun source(
         hash: String? = DriveReceiptService.sha256(photo),
@@ -80,6 +81,17 @@ class DriveReceiptsTest {
 
         every { connections.receipt(receiptId, user) } returns Mono.just(source(driveFileId = "already-1234"))
         assertEquals(DriveReceiptResponse("saved", "already-1234"), save())
+        verify(exactly = 0) { drive.refresh(any()) }
+    }
+
+    @Test
+    fun `a connection without permission counts as off and sends nothing`() {
+        every { connections.receipt(receiptId, user) } returns Mono.just(source())
+        every { connections.encryptedToken(user) } returns Mono.just(encryption.encrypt("refresh"))
+        every { consents.isGranted(user, ConsentPurpose.drive_storage) } returns Mono.just(false)
+
+        assertEquals(DriveStatusResponse(false), service.status(user).block())
+        assertEquals(DriveReceiptResponse("not_connected"), save())
         verify(exactly = 0) { drive.refresh(any()) }
     }
 

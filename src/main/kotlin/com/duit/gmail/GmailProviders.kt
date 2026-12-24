@@ -303,7 +303,9 @@ class EmailReceiptParsingService(
         if (message.body.length > 50_000) return Mono.error(GmailValidationException("Email text is too large"))
         val provider = providersByName[providerName] ?: return Mono.error(ProviderFailure(ProviderFailureReason.CONFIGURATION))
         return providerMetrics.observeMono(ProviderOperation.GMAIL_PARSE, provider.name) {
-            Mono.defer { provider.parse(message) }
+            // The sender stays: a shop is often named only by the address it writes from.
+            val minimised = message.copy(subject = IdentifierRedaction.redact(message.subject), body = IdentifierRedaction.redact(message.body))
+            Mono.defer { provider.parse(minimised) }
                 .operationDeadline(35)
                 .onErrorMap(java.util.concurrent.TimeoutException::class.java) { ProviderFailure(ProviderFailureReason.TIMEOUT) }
         }

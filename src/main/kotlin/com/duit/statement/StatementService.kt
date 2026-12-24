@@ -14,6 +14,8 @@ import reactor.core.publisher.Mono
 import java.util.UUID
 import com.duit.ratelimit.RateLimitCoordinator
 import com.duit.ratelimit.ConsumedRateLimitPermit
+import com.duit.privacy.ConsentPurpose
+import com.duit.privacy.ConsentService
 import com.duit.privacy.DeletionGuard
 
 @Service
@@ -26,7 +28,8 @@ class StatementService(
     private val hashingService: StatementHashingService,
     private val categoryResolutionService: MerchantCategoryResolutionService,
     private val rateLimitCoordinator: RateLimitCoordinator,
-    private val deletionGuard: DeletionGuard
+    private val deletionGuard: DeletionGuard,
+    private val consents: ConsentService
 ) {
     fun upload(
         userId: UUID,
@@ -56,7 +59,7 @@ class StatementService(
                             }
                         }
                     rawText
-                        .flatMap(parsingService::parse)
+                        .flatMap { text -> consents.require(userId, ConsentPurpose.statement_import).then(parsingService.parse(text)) }
                         .flatMap { drafts ->
                             when {
                                 drafts.isEmpty() -> Mono.error(

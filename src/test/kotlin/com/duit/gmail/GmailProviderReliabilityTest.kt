@@ -1,5 +1,6 @@
 package com.duit.gmail
 
+import com.duit.privacy.grantedConsents
 import com.duit.provider.*
 import com.sun.net.httpserver.HttpServer
 import io.mockk.*
@@ -85,7 +86,7 @@ class GmailProviderReliabilityTest {
         every { repository.findConnection(userId) } returns Mono.just(connection)
         val cancelled = java.util.concurrent.atomic.AtomicBoolean()
         every { messages.messages(connection) } returns reactor.core.publisher.Flux.never<GmailMessage>().doOnCancel { cancelled.set(true) }
-        val service = GmailSyncService(repository, messages, parsing, mockk(), persistence, guard)
+        val service = GmailSyncService(repository, messages, parsing, mockk(), persistence, guard, grantedConsents())
         StepVerifier.withVirtualTime { service.sync(userId) }
             .thenAwait(Duration.ofSeconds(240))
             .expectErrorMatches { it is ProviderFailure && it.reason == ProviderFailureReason.TIMEOUT }.verify()

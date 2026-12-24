@@ -125,16 +125,19 @@ class DriveReceiptService(
     private val drive: GoogleDriveClient,
     private val receipts: ReceiptService,
     private val transactions: TransactionService,
-    private val objectMapper: ObjectMapper
+    private val objectMapper: ObjectMapper,
+    private val consents: ConsentService
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
 
     fun status(userId: UUID): Mono<DriveStatusResponse> =
-        connections.encryptedToken(userId).map { DriveStatusResponse(true) }.defaultIfEmpty(DriveStatusResponse(false))
+        // Off without permission too, so accounts connected before permissions existed send nothing until they are asked.
+        connections.encryptedToken(userId).filterWhen { consents.isGranted(userId, ConsentPurpose.drive_storage) }
+            .map { DriveStatusResponse(true) }.defaultIfEmpty(DriveStatusResponse(false))
 
     /** Forgets the token first, so Drive is off even if Google's revoke call fails. */
     fun disconnect(userId: UUID): Mono<Void> =
-        connections.encryptedToken(userId).flatMap { encrypted ->
+        consents.withdraw(userId, ConsentPurpose.drive_storage).then(connections.encryptedToken(userId)).flatMap { encrypted ->
             connections.delete(userId, encrypted).then(
                 Mono.fromCallable { encryption.decrypt(encrypted) }.flatMap(drive::revoke)
                     .onErrorResume { failure -> logger.warn("Drive revoke did not complete: {}", failure.javaClass.simpleName); Mono.empty() }
@@ -151,6 +154,7 @@ class DriveReceiptService(
         }
         receipt.driveFileId?.let { return DriveReceiptResponse("saved", it) }
 
+        if (!status(userId).awaitSingle().connected) return DriveReceiptResponse("not_connected")
         val encrypted = connections.encryptedToken(userId).awaitSingleOrNull() ?: return DriveReceiptResponse("not_connected")
         val accessToken = try {
             drive.refresh(encryption.decrypt(encrypted)).awaitSingle()

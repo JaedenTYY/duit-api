@@ -68,6 +68,7 @@ class OpenApiContractIntegrationTest {
             "/auth/logout" to "post",
             "/gmail/callback" to "get",
             "/drive/callback" to "get",
+            "/legal/documents/{type}" to "get",
             "/guest/bills/{shareToken}" to "get",
             "/guest/bills/{shareToken}/join" to "post",
             "/guest/bills/{shareToken}/items" to "post",
@@ -87,7 +88,11 @@ class OpenApiContractIntegrationTest {
         listOf(
             "/transactions" to "get",
             "/bills/{id}" to "get",
-            "/privacy/export" to "post"
+            "/privacy/export" to "post",
+            "/legal/status" to "get",
+            "/legal/acceptances" to "post",
+            "/privacy/consents" to "get",
+            "/privacy/activity" to "get"
         ).forEach { (path, method) ->
             val operation = operation(path, method)
             val operationSecurity = operation.path("security")
@@ -228,6 +233,8 @@ class OpenApiContractIntegrationTest {
 
         assertThat(schema("RegisterRequest").path("properties").path("fullName").path("minLength").asInt())
             .isGreaterThanOrEqualTo(1)
+        assertThat(schema("RegisterRequest").path("required").map(JsonNode::asText))
+            .contains("acceptedTermsVersion", "acknowledgedPrivacyVersion")
         assertThat(schema("JoinBillRequest").path("properties").path("displayName").path("minLength").asInt())
             .isGreaterThanOrEqualTo(1)
         assertThat(schema("CreatePaymentQrProfileRequest").path("properties").path("provider").path("minLength").asInt())

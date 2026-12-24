@@ -1,5 +1,6 @@
 package com.duit.receipt
 
+import com.duit.privacy.grantedConsents
 import com.duit.category.CategoryService
 import com.duit.merchant.MerchantCategoryResolutionService
 import com.duit.transaction.TransactionService
@@ -21,6 +22,7 @@ class ReceiptServiceLimitsTest {
         categoryResolutionService = mockk<MerchantCategoryResolutionService>(),
         transactionService = mockk<TransactionService>(),
         deletionGuard = mockk(relaxed = true),
+        consents = grantedConsents(),
         maxImageBytes = maxImageBytes
     )
 

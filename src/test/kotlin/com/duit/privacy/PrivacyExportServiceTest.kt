@@ -101,6 +101,7 @@ class PrivacyExportServiceTest {
             mapper,
             PrivacyProperties(exportRoot = directory.toString()),
             guard,
+            grantedConsents(),
             Clock.fixed(now, ZoneOffset.UTC),
             PrivacyExportFileOperations(),
             PrivacyExportMetrics(SimpleMeterRegistry())
@@ -130,6 +131,7 @@ class PrivacyExportServiceTest {
                 "anomaly-data.json",
                 "merchant-preferences.json",
                 "payment-qr-profiles.json",
+                "privacy-activity.json",
                 "manifest.json"
             )
             names.filter { it.endsWith(".json") }.forEach { name ->
@@ -142,7 +144,7 @@ class PrivacyExportServiceTest {
             assertThat(csv.lines()[1]).contains("10.0000", "1.000000")
             assertThat(csv.indexOf("=Formula Merchant")).isLessThan(csv.indexOf("Second Merchant"))
             val manifest = mapper.readTree(zip.getInputStream(zip.getEntry("manifest.json")))
-            assertThat(manifest.at("/schemaVersion").asInt()).isEqualTo(2)
+            assertThat(manifest.at("/schemaVersion").asInt()).isEqualTo(3)
             assertThat(manifest.at("/recordCounts/transactions").asLong()).isEqualTo(2)
             assertThat(manifest.at("/recordCounts/profile").asLong()).isEqualTo(1)
             assertThat(manifest.at("/recordCounts/statement-rows").asLong()).isEqualTo(1)
@@ -182,6 +184,7 @@ class PrivacyExportServiceTest {
             jacksonObjectMapper().findAndRegisterModules(),
             PrivacyProperties(exportRoot = directory.toString()),
             guard,
+            grantedConsents(),
             Clock.systemUTC(),
             PrivacyExportFileOperations(),
             PrivacyExportMetrics(SimpleMeterRegistry())
@@ -229,6 +232,7 @@ class PrivacyExportServiceTest {
             jacksonObjectMapper().findAndRegisterModules(),
             PrivacyProperties(exportRoot = directory.toString(), maximumZipBytes = 1024),
             guard,
+            grantedConsents(),
             Clock.fixed(now, ZoneOffset.UTC),
             PrivacyExportFileOperations(),
             PrivacyExportMetrics(SimpleMeterRegistry())
@@ -348,6 +352,7 @@ class PrivacyExportServiceTest {
             jacksonObjectMapper().findAndRegisterModules(),
             PrivacyProperties(exportRoot = directory.toString(), exportPageSize = STRESS_PAGE_SIZE),
             guard,
+            grantedConsents(),
             Clock.fixed(now, ZoneOffset.UTC),
             PrivacyExportFileOperations(),
             PrivacyExportMetrics(SimpleMeterRegistry())
@@ -407,6 +412,7 @@ class PrivacyExportServiceTest {
         jacksonObjectMapper().findAndRegisterModules(),
         PrivacyProperties(exportRoot = directory.toString()),
         activeGuard(userId),
+        grantedConsents(),
         Clock.fixed(now, ZoneOffset.UTC),
         fileOperations,
         PrivacyExportMetrics(meterRegistry)

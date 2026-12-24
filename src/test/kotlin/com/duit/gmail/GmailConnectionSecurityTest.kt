@@ -1,5 +1,6 @@
 package com.duit.gmail
 
+import com.duit.privacy.grantedConsents
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -75,7 +76,8 @@ class GmailConnectionSecurityTest {
             revocationService,
             transactionalOperator,
             mockk(relaxed = true),
-            deletionGuard
+            deletionGuard,
+            grantedConsents()
         )
 
         StepVerifier.create(service.disconnect(userId, GmailDisconnectRequest()))

@@ -1,5 +1,6 @@
 package com.duit.bill
 
+import com.duit.privacy.grantedConsents
 import com.duit.receipt.ExtractedReceiptData
 import com.duit.receipt.AiExtractionService
 import com.duit.receipt.LineItem
@@ -252,7 +253,8 @@ class BillSplitServiceTest {
             categoryService = mockk(),
             categoryResolutionService = mockCategoryResolutionService,
             transactionService = mockk(),
-            deletionGuard = mockk(relaxed = true)
+            deletionGuard = mockk(relaxed = true),
+            consents = grantedConsents()
         )
         coEvery {
             mockCategoryResolutionService.resolveByMerchantName(

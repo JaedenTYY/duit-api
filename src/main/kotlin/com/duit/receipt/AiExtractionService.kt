@@ -35,7 +35,7 @@ class AiExtractionService(
         }
         val data = providerMetrics.observeSuspend(ProviderOperation.RECEIPT, provider.name) {
             providerBudget(65) {
-                try { provider.extract(ocrText, ocrConfidence) }
+                try { provider.extract(IdentifierRedaction.redact(ocrText), ocrConfidence) }
                 catch (error: Exception) {
                     if (error is java.util.concurrent.CancellationException || error is ProviderFailure) throw error
                     throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE)

@@ -1,5 +1,6 @@
 package com.duit.insight
 
+import com.duit.privacy.grantedConsents
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -37,7 +38,8 @@ class WeeklyInsightGeneratorServiceTest {
             contentFactory = mockk(),
             clock = Clock.fixed(Instant.parse("2026-07-09T04:00:00Z"), ZoneOffset.UTC),
             reportingPeriodPolicy = com.duit.financial.ReportingPeriodPolicy(),
-            deletionGuard = mockk(relaxed = true)
+            deletionGuard = mockk(relaxed = true),
+            consents = grantedConsents()
         )
 
         StepVerifier.create(service.aggregate(UUID.randomUUID()))

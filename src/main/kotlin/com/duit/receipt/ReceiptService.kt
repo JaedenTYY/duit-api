@@ -15,8 +15,11 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import com.duit.privacy.ConsentPurpose
+import com.duit.privacy.ConsentService
 import com.duit.privacy.DeletionGuard
 import com.duit.financial.FinancialDecimalPolicy
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import kotlinx.coroutines.reactor.mono
 
 @Service
@@ -30,6 +33,7 @@ class ReceiptService(
     private val categoryResolutionService: MerchantCategoryResolutionService,
     private val transactionService: TransactionService,
     private val deletionGuard: DeletionGuard,
+    private val consents: ConsentService,
     @Value("\${receipt.max-image-bytes:10485760}") private val maxImageBytes: Int = 10 * 1024 * 1024,
     @Value("\${receipt.allowed-content-types:image/jpeg,image/png,image/webp}") allowedContentTypes: String = "image/jpeg,image/png,image/webp"
 ) {
@@ -55,13 +59,15 @@ class ReceiptService(
         val imageHash = imageHash(imageBytes)
 
         val extractedData = com.duit.provider.providerBudget(95) {
-        // STEP 1: OCR
+        // STEP 1: OCR. The photo itself leaves Duit here.
+        consents.require(userId, ConsentPurpose.receipt_scan).awaitSingleOrNull()
         val ocrResult = ocrService.performOcr(imageBytes, contentType)
         if (ocrResult.confidence < 0.5) {
             logger.warn("Low OCR confidence from {}: {}", ocrResult.provider, ocrResult.confidence)
         }
 
-        // STEP 2: AI Extraction
+        // STEP 2: AI Extraction. Only the text read from the photo is sent, and only if permission still stands.
+        consents.require(userId, ConsentPurpose.receipt_scan).awaitSingleOrNull()
         aiExtractionService.extract(ocrResult.text, ocrResult.confidence)
         }
         val receiptItems = validateReceiptItems(extractedData)

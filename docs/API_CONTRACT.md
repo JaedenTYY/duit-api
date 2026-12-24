@@ -57,6 +57,15 @@ Legitimate non-envelope responses:
 - `GET /gmail/callback` returns `302 Found`;
 - dev/demo-only endpoints may keep development-specific response shapes.
 
+## Legal confirmations and permissions
+
+- `GET /legal/documents/{terms|privacy}?language=en|ms` is public;
+- `POST /auth/register` requires `acceptedTermsVersion` and `acknowledgedPrivacyVersion`, both the current versions. A stale or unknown version returns `409 ERR_LEGAL_VERSION_409` and creates nothing;
+- `GET /legal/status` and `POST /legal/acceptances` serve accounts made before the current versions;
+- `GET /privacy/consents` and `PUT /privacy/consents/{purpose}` read and change `receipt_scan`, `statement_import`, `gmail_import`, `weekly_insight` and `drive_storage`. Withdrawing `gmail_import` or `drive_storage` also disconnects that service;
+- `GET /privacy/activity` lists the caller's own confirmations and permission changes;
+- an optional provider action without permission returns `403 ERR_CONSENT_REQUIRED_403`. Giving permission before confirming the current documents returns `403 ERR_LEGAL_REQUIRED_403`.
+
 ## Identifier errors and non-disclosure
 
 - malformed UUID syntax returns `400 ERR_BAD_REQUEST_001`;

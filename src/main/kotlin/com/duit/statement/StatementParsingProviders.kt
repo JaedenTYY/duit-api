@@ -227,7 +227,7 @@ class StatementParsingService(
             return Mono.error(StatementValidationException("Invalid statement text length"))
         }
         return providerMetrics.observeMono(ProviderOperation.STATEMENT, selectedProvider().name) {
-            Mono.defer { selectedProvider().parse(rawText) }
+            Mono.defer { selectedProvider().parse(IdentifierRedaction.redact(rawText)) }
                 .operationDeadline(35)
                 .onErrorMap(java.util.concurrent.TimeoutException::class.java) { ProviderFailure(ProviderFailureReason.TIMEOUT) }
         }

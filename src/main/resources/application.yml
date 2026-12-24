@@ -52,6 +52,7 @@ insight:
   ai-provider: ${INSIGHT_AI_PROVIDER:${AI_PROVIDER:gemini}}
 
 embedding:
+  # Turning this on sends merchant names to an outside service. It has no user permission yet, so add one first.
   provider: ${EMBEDDING_PROVIDER:disabled}
   corpus-model: ${EMBEDDING_CORPUS_MODEL:}
   huggingface:
@@ -115,6 +116,10 @@ vertex:
 app:
   bill:
     guest-link-ttl: ${BILL_GUEST_LINK_TTL:7d}
+  # Shown with the Terms and Privacy Notice, so users know who runs this copy of Duit and where to write.
+  legal:
+    operator-name: ${LEGAL_OPERATOR_NAME:}
+    contact-email: ${LEGAL_CONTACT_EMAIL:}
   auth-session:
     key-secret: ${REFRESH_SESSION_KEY_SECRET}
     retry-encryption-key: ${REFRESH_RETRY_ENCRYPTION_KEY}

@@ -34,8 +34,9 @@ class DriveExportTest {
     private val drive = mockk<GoogleDriveClient>()
     private val connections = mockk<DriveConnectionRepository>()
     private val encryption = GmailTokenEncryptionService(Base64.getEncoder().encodeToString(ByteArray(32) { it.toByte() }))
+    private val consents = grantedConsents()
     private val clock = Clock.fixed(Instant.parse("2026-12-21T17:00:00Z"), ZoneOffset.UTC)
-    private val service = DriveExportService(redis, repository, drive, connections, encryption, clock)
+    private val service = DriveExportService(redis, repository, drive, connections, encryption, consents, clock)
 
     private fun row(merchant: String?, at: String = "2026-12-20T05:30:00Z") = ExportTransaction(
         BigDecimal("12.5000"), "MYR", BigDecimal("12.5000"), BigDecimal("1.000000"), merchant,

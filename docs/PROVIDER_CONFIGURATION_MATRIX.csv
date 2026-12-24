@@ -47,3 +47,5 @@ TESSERACT_PSM,not Spring: Python os.getenv,Tesseract subprocess,4,4,integer at s
 TESSERACT_OEM,not Spring: Python os.getenv,Tesseract subprocess,3,3,integer at startup; engine validates availability,bounded allocation; sanitized engine failure
 OCR_MIN_SHORT_EDGE_PX,not Spring: Python os.getenv,upscale_if_needed,1000,1000,integer at startup; resulting pixels capped,bounded allocation; sanitized engine failure
 OCR_DESKEW_MIN_ANGLE_DEGREES,not Spring: Python os.getenv,deskew_image,2.0,2.0,float at startup,bounded allocation; sanitized engine failure
+LEGAL_OPERATOR_NAME,app.legal.operator-name,LegalDocumentService,,the person or organisation responsible,none,shown publicly; blank shows "not published yet"
+LEGAL_CONTACT_EMAIL,app.legal.contact-email,LegalDocumentService,,privacy@example.com,none,shown publicly; blank shows "not published yet"

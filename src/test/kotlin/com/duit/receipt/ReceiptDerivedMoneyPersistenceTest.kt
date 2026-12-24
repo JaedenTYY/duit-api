@@ -1,5 +1,6 @@
 package com.duit.receipt
 
+import com.duit.privacy.grantedConsents
 import com.duit.financial.FinancialValidationException
 import com.duit.transaction.TransactionService
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
@@ -67,7 +68,8 @@ class ReceiptDerivedMoneyPersistenceTest {
             categoryService = mockk(),
             categoryResolutionService = mockk(),
             transactionService = mockk(),
-            deletionGuard = mockk(relaxed = true)
+            deletionGuard = mockk(relaxed = true),
+            consents = grantedConsents()
         )
 
         val error = assertThrows(ReceiptProcessingException::class.java) {
@@ -121,7 +123,8 @@ class ReceiptDerivedMoneyPersistenceTest {
             categoryService = mockk(),
             categoryResolutionService = mockk(),
             transactionService = transactionService,
-            deletionGuard = mockk(relaxed = true)
+            deletionGuard = mockk(relaxed = true),
+            consents = grantedConsents()
         )
 
         val error = assertThrows(FinancialValidationException::class.java) {

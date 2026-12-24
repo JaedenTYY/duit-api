@@ -1,5 +1,7 @@
 package com.duit.auth
 
+import com.duit.privacy.LegalConfirmation
+import com.duit.privacy.LegalLanguage
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import jakarta.validation.constraints.Email
 import jakarta.validation.constraints.NotBlank
@@ -23,8 +25,20 @@ data class RegisterRequest(
     @field:NotBlank(message = "Full name is required")
     @field:Size(min = 1, max = 255, message = "Full name must be between 1 and 255 characters")
     @get:Schema(minLength = 1, maxLength = 255)
-    val fullName: String
-)
+    val fullName: String,
+
+    @field:NotBlank(message = "Agree to the Terms and Conditions to create an account")
+    @field:Size(max = 16)
+    @get:Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "The version of the Terms the user agreed to. Must be the current one.")
+    override val acceptedTermsVersion: String?,
+
+    @field:NotBlank(message = "Confirm that you have read the Privacy Notice to create an account")
+    @field:Size(max = 16)
+    @get:Schema(requiredMode = Schema.RequiredMode.REQUIRED, description = "The version of the Privacy Notice the user read. Must be the current one.")
+    override val acknowledgedPrivacyVersion: String?,
+
+    override val legalLanguage: LegalLanguage = LegalLanguage.en
+) : LegalConfirmation
 
 data class LoginRequest(
     @field:Email(message = "Must be a valid email address")

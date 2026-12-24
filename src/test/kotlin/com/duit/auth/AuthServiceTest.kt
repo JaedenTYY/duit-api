@@ -2,6 +2,7 @@ package com.duit.auth
 
 import com.duit.user.User
 import com.duit.user.UserRepository
+import com.duit.privacy.LegalDocumentService
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -25,11 +26,13 @@ class AuthServiceTest {
     private val jwtService = mockk<JwtService>()
     private val refreshSessionService = mockk<RefreshSessionService>(relaxed = true)
     private val passwordEncoder = BCryptPasswordEncoder(4)
+    private val legalDocuments = mockk<LegalDocumentService>(relaxed = true)
     private val service = AuthService(
         userRepository,
         jwtService,
         refreshSessionService,
         passwordEncoder,
+        legalDocuments,
         clock
     )
     private val testPassword = listOf("correct", "horse").joinToString("-")
@@ -46,7 +49,9 @@ class AuthServiceTest {
             RegisterRequest(
                 email = " Person@Example.Test ",
                 password = testPassword,
-                fullName = "Test Person"
+                fullName = "Test Person",
+                acceptedTermsVersion = "1.0",
+                acknowledgedPrivacyVersion = "1.0"
             )
         )
 
@@ -111,6 +116,7 @@ class AuthServiceTest {
             localJwtService,
             refreshSessionService,
             passwordEncoder,
+            legalDocuments,
             Clock.fixed(now, ZoneOffset.UTC)
         )
 
@@ -134,6 +140,7 @@ class AuthServiceTest {
             localJwtService,
             refreshSessionService,
             passwordEncoder,
+            legalDocuments,
             Clock.fixed(currentTime, ZoneOffset.UTC)
         )
         val validated = validatedToken(nominalExpiry, acceptedUntil)
