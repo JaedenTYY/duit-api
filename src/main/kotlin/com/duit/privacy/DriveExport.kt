@@ -34,11 +34,11 @@ import org.springframework.web.reactive.function.BodyInserters
 import org.springframework.web.server.ServerWebExchange
 import org.springframework.web.util.UriComponentsBuilder
 import reactor.core.publisher.Mono
+import reactor.core.scheduler.Schedulers
 import java.net.URI
 import java.time.Clock
 import java.time.Duration
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 data class DriveExportStartResponse(val authorizationUrl: String)
@@ -104,7 +104,10 @@ class DriveExportService(
             if (rows.size > MAX_ROWS) Mono.error(DriveExportException("Too many transactions for one Sheet"))
             else drive.exchangeCode(code).flatMap { token ->
                 drive.folderPath(token.accessToken, listOf(DUIT_FOLDER)).flatMap { folder ->
-                    drive.uploadSheet(token.accessToken, "Duit expenses ${clock.instant().atZone(ZONE).toLocalDate()}", sheet(rows), folder)
+                    // Compressing thousands of rows is CPU work, so it stays off the request threads.
+                    Mono.fromCallable { ExpenseSheet.xlsx(rows) }.subscribeOn(Schedulers.boundedElastic()).flatMap { xlsx ->
+                        drive.uploadSheet(token.accessToken, "Duit expenses ${clock.instant().atZone(ZONE).toLocalDate()}", xlsx, folder)
+                    }
                 }
             }
         }
@@ -118,22 +121,6 @@ class DriveExportService(
         private const val CONNECT = "connect"
         // Duit is for Malaysian users; a Sheet reads best in their own time.
         val ZONE: ZoneId = ZoneId.of("Asia/Kuala_Lumpur")
-        private val WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-
-        fun sheet(rows: List<ExportTransaction>): String =
-            CsvSecurity.row("Date", "Merchant", "Category", "Description", "Amount (MYR)", "Currency", "Original amount", "Source") +
-                rows.joinToString("") { row ->
-                    CsvSecurity.row(
-                        WHEN.format(row.occurredAt.atZone(ZONE)),
-                        row.merchant,
-                        row.category,
-                        row.description,
-                        row.amountMyr.toPlainString(),
-                        row.currency,
-                        row.amount.toPlainString(),
-                        row.source
-                    )
-                }
     }
 }
 
@@ -246,9 +233,9 @@ class GoogleDriveClient(
             }
     }
 
-    /** Uploads [csv] into [folderId] and has Google convert it to a Sheet. Returns the new file's id. */
-    fun uploadSheet(accessToken: String, name: String, csv: String, folderId: String): Mono<String> =
-        upload(accessToken, mapOf("name" to name, "mimeType" to SHEET_MIME_TYPE, "parents" to listOf(folderId)), "text/csv; charset=UTF-8", csv.toByteArray(Charsets.UTF_8))
+    /** Uploads the Excel file [xlsx] into [folderId] and has Google convert it to a Sheet. Returns the new file's id. */
+    fun uploadSheet(accessToken: String, name: String, xlsx: ByteArray, folderId: String): Mono<String> =
+        upload(accessToken, mapOf("name" to name, "mimeType" to SHEET_MIME_TYPE, "parents" to listOf(folderId)), XLSX_MIME_TYPE, xlsx)
 
     /** Uploads [bytes] as-is into [folderId]. Returns the new file's id. */
     fun uploadFile(accessToken: String, name: String, contentType: String, bytes: ByteArray, folderId: String): Mono<String> =
@@ -280,6 +267,7 @@ class GoogleDriveClient(
         // Lets Duit see only the files it creates, never the rest of the user's Drive.
         const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
         const val SHEET_MIME_TYPE = "application/vnd.google-apps.spreadsheet"
+        const val XLSX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
         val FILE_ID = Regex("[A-Za-z0-9_-]{10,200}")
     }
