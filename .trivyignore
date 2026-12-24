@@ -1,0 +1,4 @@
+# jjwt inflates compressed encrypted tokens without a limit. There is no fixed version yet.
+# Duit only accepts tokens signed with its own secret and refuses encrypted ones first (JwtServiceTest).
+# The scans fail on this again after the date below. Remove it once jjwt has a fix.
+CVE-2026-142242 exp:2027-01-31
