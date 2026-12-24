@@ -1,7 +1,7 @@
 # PDPA test results
 
-Run on 24 December 2026 on one Mac, with synthetic accounts and simulated
-providers. No Gemini or Vision request was made. These results are separate from
+Run on 24 December 2026 on one Mac and on GitHub, with synthetic accounts and
+simulated providers. No Gemini or Vision request was made. These results are separate from
 the ones recorded for the 20 December release (Table 4.3 of the report), which
 describe an older build.
 
@@ -9,19 +9,27 @@ describe an older build.
 
 | Suite | Result |
 |---|---|
-| API unit tests | 507 of 507 passed |
+| API unit tests | 508 of 508 passed |
 | API tests on PostgreSQL (Testcontainers) | 98 of 98 passed |
 | API tests on Redis (Testcontainers) | 26 of 26 passed |
 | Web component and store tests | 374 of 374 passed, 60 files |
 | Browser tests, Chromium | 69 of 69 passed |
 | Browser tests, WebKit | 69 of 69 passed |
-| Browser tests, Firefox | **Not run.** Firefox does not start on this Mac |
+| Browser tests, Firefox | 69 of 69 passed, on GitHub only. Firefox does not start on this Mac |
 | Type check and lint | No errors. Lint reports 1,531 style warnings, not reviewed here |
 | API contract | The web copy matches the API |
 
-In the first browser run on the final screens, four checks failed because they
-still expected the old heading or an amount written with four decimals. The
-checks were corrected and passed in both browsers. No app code changed for them.
+Failures found and fixed on the way:
+
+- Four browser checks still expected an old heading, or an amount written with
+  four decimals. The checks were corrected.
+- GitHub runs in UTC and showed a document's start date one day early. The app
+  now always shows the Malaysian date.
+- A session check edited earlier the same day was wrong. The original check was
+  restored.
+- The dependency scan reported CVE-2026-142242 in `jjwt`, which has no fixed
+  version. Duit refuses encrypted tokens before the affected code runs, and a new
+  test checks that. The scan skips this one warning until 31 January 2027.
 
 ## By requirement
 

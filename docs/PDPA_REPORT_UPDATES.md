@@ -89,15 +89,15 @@ synthetic.
 | Guest access | Limited to the joined bill, with the notice shown first. |
 
 All twenty privacy requirements had at least one passing automated test. The wider
-regression run passed 507 backend unit tests, 98 PostgreSQL integration tests, 26
-Redis tests, 374 frontend tests and 69 browser tests in both Chromium and WebKit.
-Firefox could not be started on the test computer. A further run against the real
-API and a new database confirmed that no simulated provider was contacted before
-permission was given, or after it was withdrawn (Figure X.4).
+regression run passed 508 backend unit tests, 98 PostgreSQL integration tests, 26
+Redis tests, 374 frontend tests and 69 browser tests in Chromium, WebKit and
+Firefox. A further run against the real API and a new database confirmed that no
+simulated provider was contacted before permission was given, or after it was
+withdrawn (Figure X.4).
 
 The results show that the controls behave as designed. They do not measure whether
 users understand the notices, and the effect of masking on live extraction
-accuracy was not tested. All of these results come from local tests.
+accuracy was not tested. None of these tests used the staging server.
 
 ---
 
@@ -120,8 +120,8 @@ accuracy was not tested. All of these results come from local tests.
 2. Section 3.10 says "Users should be told this before their first upload". That
    is now done, so the replacement paragraph must remove the sentence.
 3. Leave Table 4.3 as it is. Its numbers belong to the 20 December release.
-4. The last sentence of Section 4.1.4 says the tests were local. Keep it even
-   after the staging release, because the tests were not repeated there.
+4. The last sentence of Section 4.1.4 says staging was not used. Keep it even after
+   the staging release, because the tests were not repeated there.
 5. Do not write "PDPA compliant", "certified" or "approved". Do not write that
    Google never stores data.
 
