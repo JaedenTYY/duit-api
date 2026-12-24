@@ -3,6 +3,7 @@ package com.duit.auth
 import io.jsonwebtoken.ExpiredJwtException
 import io.jsonwebtoken.JwtException
 import io.jsonwebtoken.Jwts
+import io.jsonwebtoken.UnsupportedJwtException
 import io.jsonwebtoken.security.Keys
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -60,6 +61,22 @@ class JwtServiceTest {
                 signedToken(userId.toString(), "missing-type", tokenType = null)
             )
         }
+    }
+
+    // CVE-2026-142242: jjwt inflates a compressed encrypted token without a limit, but only after decrypting it.
+    @Test
+    fun `an encrypted token is refused before it is decrypted or inflated`() {
+        val publicKey = Jwts.SIG.RS256.keyPair().build().public
+        val token = Jwts.builder()
+            .content(ByteArray(20_000_000))
+            .encryptWith(publicKey, Jwts.KEY.RSA_OAEP_256, Jwts.ENC.A256GCM)
+            .compressWith(Jwts.ZIP.DEF)
+            .compact()
+
+        val error = assertThrows(UnsupportedJwtException::class.java) {
+            service().validateAccessToken(token)
+        }
+        assertTrue(error.message.orEmpty().contains("decrypt", ignoreCase = true), error.message)
     }
 
     @Test
