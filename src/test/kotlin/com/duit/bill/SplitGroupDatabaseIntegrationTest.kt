@@ -28,6 +28,7 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
 import reactor.core.publisher.Mono
 import java.time.Instant
+import java.math.BigDecimal
 import java.util.UUID
 import kotlin.random.Random
 
@@ -606,8 +607,9 @@ class SplitGroupDatabaseIntegrationTest {
             assertThat(after.participants.single { it.displayName == name }.selectedItems.map { it.itemId }).isEqualTo(items.filter(picks::contains))
         }
         assertThat(paid.map { before -> after.participants.single { it.id == before.id }.totalOwed }).isEqualTo(paid.map { it.paidAmount })
-        assertThat(after.participants.sumOf { it.totalOwed.toBigDecimal() } + after.unallocatedTotal.toBigDecimal())
-            .isEqualByComparingTo("463.81")
+        val exact = databaseClient.sql("SELECT sum(total_owed - rounding) AS exact FROM bill_participants WHERE bill_id='$BILL_1'")
+            .map { row -> row.get("exact", BigDecimal::class.java)!! }.one().awaitSingle()
+        assertThat(exact + after.unallocatedTotal.toBigDecimal()).isEqualByComparingTo("463.81")
         // 14 joined, 4 early picks and 2 marked as paid, then every one of the 240 taps was saved.
         assertThat(after.allocationVersion).isEqualTo(1L + 14 + 4 + 2 + 240)
         Unit

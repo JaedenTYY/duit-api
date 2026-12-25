@@ -39,7 +39,8 @@ data class BillSettledShare(
     val subtotalShare: BigDecimal,
     val taxShare: BigDecimal,
     val serviceChargeShare: BigDecimal,
-    val totalOwed: BigDecimal
+    val totalOwed: BigDecimal,
+    val rounding: BigDecimal = BigDecimal("0.0000")
 )
 
 data class BillAllocationClaim(
@@ -76,10 +77,12 @@ data class BillParticipantAllocation(
     val subtotalShare: BigDecimal,
     val taxShare: BigDecimal,
     val serviceChargeShare: BigDecimal,
+    // Includes rounding.
     val totalOwed: BigDecimal,
     val lineAdjustmentShare: BigDecimal,
     val totalAdjustmentShare: BigDecimal,
-    val discountShare: BigDecimal = BigDecimal("0.0000")
+    val discountShare: BigDecimal = BigDecimal("0.0000"),
+    val rounding: BigDecimal = BigDecimal("0.0000")
 )
 
 @Component
@@ -176,7 +179,7 @@ class BillAllocationCalculator {
             share(subtotalUnits, rawItemUnitsByParticipant + (UNALLOCATED_BUCKET to unallocatedItemUnits)) { it.subtotalShare }
         val taxAllocation = share(taxUnits, subtotalAllocation) { it.taxShare }
         val serviceAllocation = share(serviceUnits, subtotalAllocation) { it.serviceChargeShare }
-        val totalAllocation = share(totalUnits, subtotalAllocation) { it.totalOwed }
+        val totalAllocation = share(totalUnits, subtotalAllocation) { it.totalOwed - it.rounding }
         // Only explains the total, which is settled above.
         val discountAllocation = allocateByLargestRemainder(discountUnits, subtotalAllocation, participantOrder)
 
@@ -185,7 +188,10 @@ class BillAllocationCalculator {
             val subtotal = subtotalAllocation.unitsFor(participant.id)
             val tax = taxAllocation.unitsFor(participant.id)
             val service = serviceAllocation.unitsFor(participant.id)
-            val total = totalAllocation.unitsFor(participant.id)
+            val exactTotal = totalAllocation.unitsFor(participant.id)
+            val rounding = settledShares[participant.id]?.rounding?.toPayableUnits(scale, "settledRounding")
+                ?: (roundUpToCoin(exactTotal, input.currency) - exactTotal)
+            val total = exactTotal + rounding
             val discount = discountAllocation.unitsFor(participant.id)
             participant.id to BillParticipantAllocation(
                 subtotalShare = subtotal.toAmount(scale),
@@ -194,7 +200,8 @@ class BillAllocationCalculator {
                 totalOwed = total.toAmount(scale),
                 lineAdjustmentShare = (subtotal - rawItems).toSignedAmount(scale),
                 totalAdjustmentShare = (total + discount - subtotal - tax - service).toSignedAmount(scale),
-                discountShare = discount.toAmount(scale)
+                discountShare = discount.toAmount(scale),
+                rounding = rounding.toAmount(scale)
             )
         }
 
@@ -250,6 +257,10 @@ class BillAllocationCalculator {
         }
     }
 
+    /** Ringgit has no coin below 5 sen, so nobody is asked for one. Whoever paid the bill gets the difference. */
+    private fun roundUpToCoin(units: Long, currency: SupportedCurrency): Long =
+        if (currency == SupportedCurrency.MYR) (units + 4L) / 5L * 5L else units
+
     private fun Map<UUID, Long>.unitsFor(id: UUID): Long = this[id] ?: 0L
 
     private fun BigDecimal.toPayableUnits(scale: Int, field: String): Long {
@@ -296,7 +307,7 @@ class BillAllocationCalculator {
         if (participantSum { it.serviceChargeShare } + unallocatedServiceCharge != rounded(input.serviceCharge)) {
             throw BillValidationException("Bill service allocation does not conserve service charge")
         }
-        if (participantSum { it.totalOwed } + unallocatedTotal != rounded(input.totalAmount)) {
+        if (participantSum { it.totalOwed - it.rounding } + unallocatedTotal != rounded(input.totalAmount)) {
             throw BillValidationException("Bill total allocation does not conserve grand total")
         }
     }

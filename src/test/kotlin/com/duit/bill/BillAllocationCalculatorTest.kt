@@ -138,7 +138,7 @@ class BillAllocationCalculatorTest {
                 if (person in settled) return@repeat
                 val share = now.participants.getValue(person)
                 if (random.nextInt(8) == 0 && share.totalOwed.signum() > 0) {
-                    settled[person] = BillSettledShare(share.subtotalShare, share.taxShare, share.serviceChargeShare, share.totalOwed)
+                    settled[person] = BillSettledShare(share.subtotalShare, share.taxShare, share.serviceChargeShare, share.totalOwed, share.rounding)
                     settledLines += now.claimAllocations.filterKeys { it.participantId == person }
                 } else {
                     val line = lines.random(random)
@@ -151,10 +151,10 @@ class BillAllocationCalculatorTest {
                 now = split()
                 settled.forEach { (id, paid) ->
                     val kept = now.participants.getValue(id)
-                    assertEquals(paid, BillSettledShare(kept.subtotalShare, kept.taxShare, kept.serviceChargeShare, kept.totalOwed), "case $case")
+                    assertEquals(paid, BillSettledShare(kept.subtotalShare, kept.taxShare, kept.serviceChargeShare, kept.totalOwed, kept.rounding), "case $case")
                 }
                 assertEquals(settledLines, now.claimAllocations.filterKeys { it in settledLines }, "case $case")
-                assertEquals(0, total.compareTo(now.participants.values.sumOf { it.totalOwed } + now.unallocatedTotal), "case $case")
+                assertEquals(0, total.compareTo(now.participants.values.sumOf { it.exactOwed() } + now.unallocatedTotal), "case $case")
             }
         }
         assertTrue(taps > 5_000, "only $taps taps were tried")
@@ -172,9 +172,9 @@ class BillAllocationCalculatorTest {
             claims = listOf(0 to 0, 1 to 1, 2 to 2)
         )
 
-        assertEquals(listOf("35.3400", "35.3300", "35.3300"), result.participantTotals())
+        assertEquals(listOf("35.3500", "35.3500", "35.3500"), result.participantTotals())
         assertEquals("0.0000", result.unallocatedTotal.toPlainString())
-        assertEquals("106.0000", result.participants.values.fold(BigDecimal.ZERO) { sum, allocation -> sum + allocation.totalOwed }.plain())
+        assertEquals("106.0000", result.participants.values.fold(BigDecimal.ZERO) { sum, allocation -> sum + allocation.exactOwed() }.plain())
     }
 
     @Test
@@ -276,8 +276,24 @@ class BillAllocationCalculatorTest {
         )
 
         assertEquals(100, result.participants.size)
-        assertEquals(setOf("0.0100"), result.participantTotals().toSet())
-        assertEquals("1.0000", result.participants.values.fold(BigDecimal.ZERO) { sum, allocation -> sum + allocation.totalOwed }.plain())
+        assertEquals(setOf("0.0500"), result.participantTotals().toSet())
+        assertEquals("1.0000", result.participants.values.fold(BigDecimal.ZERO) { sum, allocation -> sum + allocation.exactOwed() }.plain())
+    }
+
+    @Test
+    fun `ringgit shares round up to the next 5 sen and other currencies do not`() {
+        fun owes(price: String, currency: SupportedCurrency = SupportedCurrency.MYR) = calculate(
+            currency = currency, subtotal = price, tax = "0.0000", service = "0.0000", total = price,
+            itemTotals = listOf(price), participantCount = 1, claims = listOf(0 to 0)
+        ).participants.values.single()
+
+        assertEquals("12.4500", owes("12.4100").totalOwed.toPlainString())
+        assertEquals("0.0400", owes("12.4100").rounding.toPlainString())
+        assertEquals("0.0400", owes("12.4100").totalAdjustmentShare.toPlainString())
+        assertEquals("12.4500", owes("12.4500").totalOwed.toPlainString())
+        assertEquals("0.0000", owes("12.4500").rounding.toPlainString())
+        assertEquals("12.5000", owes("12.4600").totalOwed.toPlainString())
+        assertEquals("12.4100", owes("12.4100", SupportedCurrency.SGD).totalOwed.toPlainString())
     }
 
     @Test
@@ -317,7 +333,7 @@ class BillAllocationCalculatorTest {
             assertEquals(first.participantTotals(), second.participantTotals())
             assertEquals(
                 BigDecimal(total).setScale(4),
-                (first.participants.values.fold(BigDecimal.ZERO) { sum, allocation -> sum + allocation.totalOwed } + first.unallocatedTotal).setScale(4)
+                (first.participants.values.fold(BigDecimal.ZERO) { sum, allocation -> sum + allocation.exactOwed() } + first.unallocatedTotal).setScale(4)
             )
             first.participants.values.forEach { assert(it.totalOwed.signum() >= 0) }
         }
@@ -369,7 +385,7 @@ class BillAllocationCalculatorTest {
             assertEquals(
                 BigDecimal(total).setScale(4),
                 result.participants.values.fold(result.unallocatedTotal) { sum, allocation ->
-                    sum + allocation.totalOwed
+                    sum + allocation.exactOwed()
                 }.setScale(4),
                 "seed=$seed case=$caseIndex must conserve total"
             )
@@ -499,6 +515,8 @@ class BillAllocationCalculatorTest {
             "seed=$seed case=$caseIndex amount $amount must use ${currency.name} payable units"
         )
     }
+
+    private fun BillParticipantAllocation.exactOwed(): BigDecimal = totalOwed - rounding
 
     private fun BillAllocationResult.participantTotals(): List<String> =
         participants.entries.sortedBy { it.key.toString() }.map { it.value.totalOwed.toPlainString() }

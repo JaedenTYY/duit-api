@@ -62,6 +62,8 @@ data class BillParticipant(
     @Column("tax_share") val taxShare: BigDecimal = BigDecimal("0.0000"),
     @Column("service_charge_share") val serviceChargeShare: BigDecimal = BigDecimal("0.0000"),
     @Column("total_owed") val totalOwed: BigDecimal = BigDecimal("0.0000"),
+    // Part of totalOwed: what rounding up to the next 5 sen added.
+    val rounding: BigDecimal = BigDecimal("0.0000"),
     @Column("is_paid") val isPaid: Boolean = false,
     @Column("paid_at") val paidAt: Instant? = null,
     @Column("paid_amount") val paidAmount: BigDecimal? = null,
