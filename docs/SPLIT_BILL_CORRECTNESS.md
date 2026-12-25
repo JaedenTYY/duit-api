@@ -30,9 +30,21 @@ For every result:
 - participant subtotal plus unallocated subtotal equals bill subtotal;
 - participant tax plus unallocated tax equals bill tax;
 - participant service charge plus unallocated service equals bill service;
-- participant total owed plus unallocated total equals bill grand total.
+- participant total owed, before rounding, plus unallocated total equals bill grand
+  total.
 
 There is no tolerance or epsilon.
+
+## Rounding up to 5 sen (V27)
+
+In ringgit, what each person owes is rounded up to the next 5 sen, because there is no
+smaller coin. `total_owed` includes it and `rounding` says how much it added, so
+`total_owed - rounding` still adds up to the bill exactly. Whoever paid gets the extra,
+at most 4 sen per person. Other currencies are not rounded.
+
+Rounding is the last step and never changes anyone else's share. Someone marked as paid
+keeps the rounding they paid. V27 rounds the splits that were still open; closed splits
+and people already marked as paid keep their old amounts.
 
 People marked as paid are fixed points. Their stored line amounts, subtotal, tax,
 service and total come off first, and everyone else shares what is left by what they

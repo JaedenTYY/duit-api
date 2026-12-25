@@ -279,14 +279,14 @@ class SplitGroupService(
                 status = bill.status,
                 totalAmount = bill.totalAmount.toPlainString(),
                 discountAmount = bill.discountAmount.toPlainString(),
-                claimedTotal = billParticipants.sumOf { it.totalOwed }.setScale(4).toPlainString(),
+                claimedTotal = billParticipants.sumOf { it.totalOwed - it.rounding }.setScale(4).toPlainString(),
                 paidByMemberId = bill.paidByMemberId,
                 expiresAt = bill.expiresAt,
                 createdAt = bill.createdAt,
                 viewerParticipantToken = billParticipants.firstOrNull { viewerId != null && it.groupMemberId == viewerId }?.participantToken
             )
         }
-        val unclaimed = bills.sumOf { bill -> bill.totalAmount - byBill[bill.id].orEmpty().sumOf { it.totalOwed } }
+        val unclaimed = bills.sumOf { bill -> bill.totalAmount - byBill[bill.id].orEmpty().sumOf { it.totalOwed - it.rounding } }
         return SplitGroupResponse(
             id = groupId,
             name = group.name,

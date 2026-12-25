@@ -711,9 +711,9 @@ class IntegrityConcurrencyIntegrationTest {
 
         val read = billSplitService.getOwnerBill(USER_A_UUID, UUID.fromString(BILL_A))
         val participantTotals = read.participants.sortedBy { it.joinedAt }.map { it.totalOwed }
-        assertEquals(listOf("3.3400", "3.3300", "3.3300"), participantTotals)
+        assertEquals(listOf("3.3500", "3.3500", "3.3500"), participantTotals)
         assertEquals("0.0000", read.unallocatedTotal)
-        assertEquals(BigDecimal("10.0000"), participantTotals.sumDecimal())
+        assertEquals(BigDecimal("10.0500"), participantTotals.sumDecimal())
         assertEquals(0L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
         assertEquals(
             listOf("3.3300", "3.3300", "3.3300"),
@@ -723,19 +723,19 @@ class IntegrityConcurrencyIntegrationTest {
         val paid = billSplitService.markPaid(
             USER_A_UUID,
             UUID.fromString(BILL_A),
-            MarkPaidRequest(UUID.fromString(PARTICIPANT_A), true, "3.3400")
+            MarkPaidRequest(UUID.fromString(PARTICIPANT_A), true, "3.3500")
         )
 
         assertEquals(1L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
         assertEquals(listOf("3.3400", "3.3300", "3.3300"), legacyClaimAllocations())
         assertEquals(
-            listOf("3.3400", "3.3300", "3.3300"),
+            listOf("3.3500", "3.3500", "3.3500"),
             texts("SELECT total_owed::text FROM bill_participants WHERE bill_id = '$BILL_A' ORDER BY joined_at")
         )
         assertTrue(paid.isPaid)
-        assertEquals("3.3400", paid.paidAmount)
+        assertEquals("3.3500", paid.paidAmount)
         assertEquals(1L, paid.paidAllocationVersion)
-        assertEquals("3.3400", text("SELECT paid_amount::text FROM bill_participants WHERE id = '$PARTICIPANT_A'"))
+        assertEquals("3.3500", text("SELECT paid_amount::text FROM bill_participants WHERE id = '$PARTICIPANT_A'"))
         assertEquals(1L, scalar("SELECT paid_allocation_version FROM bill_participants WHERE id = '$PARTICIPANT_A'"))
     }
 
@@ -753,7 +753,7 @@ class IntegrityConcurrencyIntegrationTest {
         assertEquals(4L, scalar("SELECT count(*) FROM bill_participants WHERE bill_id = '$BILL_A'"))
         assertEquals(listOf("3.3400", "3.3300", "3.3300"), legacyClaimAllocations())
         assertEquals(
-            listOf("3.3400", "3.3300", "3.3300", "0.0000"),
+            listOf("3.3500", "3.3500", "3.3500", "0.0000"),
             texts("SELECT total_owed::text FROM bill_participants WHERE bill_id = '$BILL_A' ORDER BY joined_at")
         )
         assertEquals("0.0000", joined.summary.totalOwed)
@@ -786,7 +786,7 @@ class IntegrityConcurrencyIntegrationTest {
         assertEquals(1L, changed.allocationVersion)
         assertEquals(PROFILE_B, text("SELECT payment_qr_profile_id::text FROM bills WHERE id = '$BILL_A'"))
         assertEquals(listOf("3.3400", "3.3300", "3.3300"), legacyClaimAllocations())
-        assertEquals(BigDecimal("10.0000"), changed.participants.map { it.totalOwed }.sumDecimal())
+        assertEquals(BigDecimal("10.0500"), changed.participants.map { it.totalOwed }.sumDecimal())
     }
 
     @Test
@@ -794,11 +794,11 @@ class IntegrityConcurrencyIntegrationTest {
         seedLegacyOldRoundedBill("legacy-selection")
 
         val same = tap("legacy-selection", "legacy-token-a", ITEM_A)
-        assertEquals("3.3400", same.totalOwed)
+        assertEquals("3.3500", same.totalOwed)
         assertEquals(0L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
 
         assertEquals("0.0000", tap("legacy-selection", "legacy-token-a", ITEM_A, shares = 0).totalOwed)
-        assertEquals("3.3400", tap("legacy-selection", "legacy-token-a", ITEM_A).totalOwed)
+        assertEquals("3.3500", tap("legacy-selection", "legacy-token-a", ITEM_A).totalOwed)
         assertEquals(2L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
         assertEquals(listOf("3.3400", "3.3300", "3.3300"), legacyClaimAllocations())
     }

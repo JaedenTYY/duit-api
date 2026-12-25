@@ -963,7 +963,8 @@ class BillSplitService(
                     subtotalShare = share.subtotalShare,
                     taxShare = share.taxShare,
                     serviceChargeShare = share.serviceChargeShare,
-                    totalOwed = share.totalOwed
+                    totalOwed = share.totalOwed,
+                    rounding = share.rounding
                 )
             }.filterNot { it in peopleBefore }.map { it.copy(updatedAt = now) }
         ).toList()
@@ -989,7 +990,7 @@ class BillSplitService(
                     BillAllocationItem(requireNotNull(it.id), it.lineTotal, it.shareCount?.toBigDecimal() ?: it.quantity)
                 },
                 participants = participants.map {
-                    val settled = BillSettledShare(it.subtotalShare, it.taxShare, it.serviceChargeShare, it.totalOwed)
+                    val settled = BillSettledShare(it.subtotalShare, it.taxShare, it.serviceChargeShare, it.totalOwed, it.rounding)
                     BillAllocationParticipant(requireNotNull(it.id), it.joinedAt, settled.takeIf { _ -> it.id in paid })
                 },
                 claims = claims.map {

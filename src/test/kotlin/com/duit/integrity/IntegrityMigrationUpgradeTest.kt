@@ -16,7 +16,7 @@ import java.util.UUID
 @Testcontainers
 class IntegrityMigrationUpgradeTest {
     @Test
-    fun `representative source data upgrades through the frozen V11 point 2 checkpoint to V26`() {
+    fun `representative source data upgrades through the frozen V11 point 2 checkpoint to V27`() {
         flyway("11").migrate()
         DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { connection ->
             connection.createStatement().use { it.execute(V11_FIXTURE) }
@@ -28,8 +28,12 @@ class IntegrityMigrationUpgradeTest {
         val frozenHistory = checkpoint.info().applied().associate { it.version.version to it.checksum }
         assertEquals(13, frozenHistory.size)
 
+        assertEquals(14, flyway("26").migrate().migrationsExecuted)
+        DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { connection ->
+            connection.createStatement().use { it.execute(V26_SPLITS) }
+        }
         val candidate = flyway()
-        assertEquals(14, candidate.migrate().migrationsExecuted)
+        assertEquals(1, candidate.migrate().migrationsExecuted)
         candidate.validate()
         val upgradedHistory = candidate.info().applied().associate { it.version.version to it.checksum }
         assertEquals(frozenHistory, upgradedHistory.filterKeys { it in frozenHistory })
@@ -41,7 +45,7 @@ class IntegrityMigrationUpgradeTest {
                     val versions = buildList {
                         while (rows.next()) add(rows.getString(1))
                     }
-                    assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26"), versions)
+                    assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27"), versions)
                 }
                 statement.executeQuery(
                     """
@@ -61,6 +65,22 @@ class IntegrityMigrationUpgradeTest {
                     assertEquals("2026-01-01T00:00:00Z", row.getTimestamp("statement_time").toInstant().toString())
                     assertEquals("2026-01-01T00:00:00Z", row.getTimestamp("gmail_time").toInstant().toString())
                     assertEquals(BILL_ID, row.getString("claim_bill"))
+                }
+                statement.executeQuery(
+                    """
+                    SELECT string_agg(p.display_name || ' ' || p.total_owed || ' ' || p.rounding || ' ' || COALESCE(t.amount::text, '-'), ', '
+                                      ORDER BY p.participant_token)
+                    FROM bill_participants p LEFT JOIN transactions t ON t.id = p.expense_id
+                    WHERE p.participant_token LIKE 'v26-%'
+                    """.trimIndent()
+                ).use { row ->
+                    assertTrue(row.next())
+                    // Open shares round up and their expense follows; paid, closed and other currencies stay.
+                    assertEquals(
+                        "Open 12.4500 0.0200 12.4500, Paid 8.0100 0.0000 -, Even 5.0500 0.0000 -, " +
+                            "Closed 3.0100 0.0000 -, Dollars 3.0100 0.0000 -",
+                        row.getString(1)
+                    )
                 }
             }
         }
@@ -87,6 +107,27 @@ class IntegrityMigrationUpgradeTest {
         private const val PARTICIPANT_ID = "a0000000-0000-4000-8000-00000000000a"
         private const val CLAIM_ID = "b0000000-0000-4000-8000-00000000000b"
         private const val UPLOAD_ID = "c0000000-0000-4000-8000-00000000000c"
+
+        private const val FRIEND_ID = "10000000-0000-4000-8000-000000000011"
+        private const val SHARE_TX_ID = "20000000-0000-4000-8000-000000000012"
+
+        private val V26_SPLITS = """
+            INSERT INTO users(id,email,password_hash,full_name) VALUES ('$FRIEND_ID','friend@example.test','hash','Friend');
+            INSERT INTO transactions(id,user_id,amount,currency,amount_myr,fx_rate,source,occurred_at)
+            VALUES ('$SHARE_TX_ID','$FRIEND_ID',12.4300,'MYR',12.4300,1.000000,'manual','2026-12-01T00:00:00Z');
+            INSERT INTO bills(id,owner_user_id,share_token,currency,subtotal,total_amount,expires_at,status,allocation_version) VALUES
+                ('80000000-0000-4000-8000-000000000021','$USER_ID','v26-open','MYR',40.0000,40.0000,'2027-01-01T00:00:00Z','active',3),
+                ('80000000-0000-4000-8000-000000000022','$USER_ID','v26-closed','MYR',40.0000,40.0000,'2027-01-01T00:00:00Z','closed',3),
+                ('80000000-0000-4000-8000-000000000023','$USER_ID','v26-sgd','SGD',40.0000,40.0000,'2027-01-01T00:00:00Z','active',3);
+            INSERT INTO bill_participants(bill_id,display_name,participant_token,total_owed,linked_user_id,expense_id,expense_occurred_at)
+            VALUES ('80000000-0000-4000-8000-000000000021','Open','v26-1',12.4300,'$FRIEND_ID','$SHARE_TX_ID','2026-12-01T00:00:00Z');
+            INSERT INTO bill_participants(bill_id,display_name,participant_token,total_owed,is_paid,paid_at,paid_amount,paid_allocation_version)
+            VALUES ('80000000-0000-4000-8000-000000000021','Paid','v26-2',8.0100,TRUE,NOW(),8.0100,3);
+            INSERT INTO bill_participants(bill_id,display_name,participant_token,total_owed) VALUES
+                ('80000000-0000-4000-8000-000000000021','Even','v26-3',5.0500),
+                ('80000000-0000-4000-8000-000000000022','Closed','v26-4',3.0100),
+                ('80000000-0000-4000-8000-000000000023','Dollars','v26-5',3.0100);
+        """.trimIndent()
 
         private val V11_FIXTURE = """
             INSERT INTO users(id,email,password_hash,full_name)
