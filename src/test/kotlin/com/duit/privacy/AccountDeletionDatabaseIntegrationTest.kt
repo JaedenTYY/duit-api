@@ -262,7 +262,9 @@ class AccountDeletionDatabaseIntegrationTest {
             PERSONAL_DATA_TABLES
                 .filter { it.lifecycle == PersonalDataLifecycle.GLOBAL_OR_SHARED }
                 .map { it.table }
-        ).containsExactlyInAnyOrder("categories", "merchants", "legal_documents")
+        ).containsExactlyInAnyOrder(
+            "categories", "merchants", "legal_documents", "system_request_counts", "system_errors"
+        )
         Unit
     }
 
@@ -574,6 +576,9 @@ class AccountDeletionDatabaseIntegrationTest {
             PersonalDataTable("user_consent_events", PersonalDataLifecycle.DIRECT_USER_OWNED, "user_id", "privacy-activity.json"),
             // The published Terms and Privacy Notice versions, the same for everyone.
             PersonalDataTable("legal_documents", PersonalDataLifecycle.GLOBAL_OR_SHARED),
+            // Request counts and errors for the owner's page. Neither says whose they were.
+            PersonalDataTable("system_request_counts", PersonalDataLifecycle.GLOBAL_OR_SHARED),
+            PersonalDataTable("system_errors", PersonalDataLifecycle.GLOBAL_OR_SHARED),
             PersonalDataTable("categories", PersonalDataLifecycle.GLOBAL_OR_SHARED),
             PersonalDataTable("merchants", PersonalDataLifecycle.GLOBAL_OR_SHARED)
         )

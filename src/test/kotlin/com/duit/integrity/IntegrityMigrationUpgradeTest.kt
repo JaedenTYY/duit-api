@@ -16,7 +16,7 @@ import java.util.UUID
 @Testcontainers
 class IntegrityMigrationUpgradeTest {
     @Test
-    fun `representative source data upgrades through the frozen V11 point 2 checkpoint to V27`() {
+    fun `representative source data upgrades through the frozen V11 point 2 checkpoint to V29`() {
         flyway("11").migrate()
         DriverManager.getConnection(postgres.jdbcUrl, postgres.username, postgres.password).use { connection ->
             connection.createStatement().use { it.execute(V11_FIXTURE) }
@@ -33,7 +33,7 @@ class IntegrityMigrationUpgradeTest {
             connection.createStatement().use { it.execute(V26_SPLITS) }
         }
         val candidate = flyway()
-        assertEquals(1, candidate.migrate().migrationsExecuted)
+        assertEquals(3, candidate.migrate().migrationsExecuted)
         candidate.validate()
         val upgradedHistory = candidate.info().applied().associate { it.version.version to it.checksum }
         assertEquals(frozenHistory, upgradedHistory.filterKeys { it in frozenHistory })
@@ -45,7 +45,7 @@ class IntegrityMigrationUpgradeTest {
                     val versions = buildList {
                         while (rows.next()) add(rows.getString(1))
                     }
-                    assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27"), versions)
+                    assertEquals((1..11).map(Int::toString) + listOf("11.1", "11.2", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29"), versions)
                 }
                 statement.executeQuery(
                     """
@@ -65,6 +65,10 @@ class IntegrityMigrationUpgradeTest {
                     assertEquals("2026-01-01T00:00:00Z", row.getTimestamp("statement_time").toInstant().toString())
                     assertEquals("2026-01-01T00:00:00Z", row.getTimestamp("gmail_time").toInstant().toString())
                     assertEquals(BILL_ID, row.getString("claim_bill"))
+                }
+                statement.executeQuery("SELECT bool_and(approved_at IS NOT NULL AND email_confirmed_at IS NULL) FROM users").use { row ->
+                    assertTrue(row.next())
+                    assertTrue(row.getBoolean(1), "people who already had an account keep it")
                 }
                 statement.executeQuery(
                     """

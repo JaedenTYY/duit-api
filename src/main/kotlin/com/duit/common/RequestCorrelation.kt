@@ -5,6 +5,7 @@ import org.slf4j.MDC
 import org.springframework.core.Ordered
 import org.springframework.core.annotation.Order
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
 import org.springframework.web.reactive.HandlerMapping
 import org.springframework.web.server.ServerWebExchange
@@ -56,10 +57,28 @@ object RequestCorrelation {
     private val NIL_UUID = UUID(0, 0)
 }
 
+data class CompletedRequest(
+    val requestId: UUID,
+    val completedAt: Instant,
+    val method: String,
+    /** The pattern, such as /bills/{id}, never the address that was opened. */
+    val route: String,
+    val status: Int,
+    val durationMs: Long,
+    val streaming: Boolean,
+    val failure: Throwable?
+)
+
+/** Told about every finished request, but not whose it was. */
+fun interface RequestObserver {
+    fun completed(request: CompletedRequest)
+}
+
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 class RequestCorrelationWebFilter(
-    private val clock: Clock
+    private val clock: Clock,
+    private val observers: List<RequestObserver> = emptyList()
 ) : WebFilter {
     private val logger = LoggerFactory.getLogger(RequestCorrelationWebFilter::class.java)
 
@@ -102,9 +121,15 @@ class RequestCorrelationWebFilter(
                 signal == SignalType.CANCEL -> CLIENT_CLOSED_REQUEST
                 else -> HttpStatus.OK.value()
             }
-        val durationMs = Duration.between(context.startedAt, clock.instant()).toMillis().coerceAtLeast(0)
+        val completedAt = clock.instant()
+        val durationMs = Duration.between(context.startedAt, completedAt).toMillis().coerceAtLeast(0)
         val route = exchange.getAttribute<Any>(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE)?.toString()
             ?: UNMATCHED_ROUTE
+        val streaming = exchange.response.headers.contentType?.isCompatibleWith(MediaType.TEXT_EVENT_STREAM) == true
+        val request = CompletedRequest(
+            context.requestId, completedAt, exchange.request.method.name(), route, status, durationMs, streaming, failure
+        )
+        observers.forEach { it.completed(request) }
         val message = "request completed requestId={} method={} route={} status={} durationMs={}"
 
         MDC.putCloseable("requestId", context.requestId.toString()).use {

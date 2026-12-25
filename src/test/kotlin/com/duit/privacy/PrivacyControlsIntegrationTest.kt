@@ -37,6 +37,7 @@ import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
+import kotlinx.coroutines.runBlocking
 import java.time.Instant
 import java.util.UUID
 import java.util.zip.ZipFile
@@ -47,12 +48,14 @@ import java.util.zip.ZipFile
 @ActiveProfiles("test")
 @AutoConfigureWebTestClient
 @ExtendWith(OutputCaptureExtension::class)
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["spring.flyway.enabled=true"])
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = ["spring.flyway.enabled=true", "app.beta.approver-emails=boss@example.test"])
 class PrivacyControlsIntegrationTest {
+    @Autowired private lateinit var users: com.duit.user.UserRepository
     @Autowired private lateinit var web: WebTestClient
     @Autowired private lateinit var db: DatabaseClient
     @Autowired private lateinit var mapper: ObjectMapper
     @Autowired private lateinit var consents: ConsentService
+    @Autowired private lateinit var systemLog: com.duit.system.SystemLog
     @Autowired private lateinit var deletion: AccountDeletionRepository
     @Autowired private lateinit var transactions: TransactionalOperator
     @Autowired private lateinit var exports: PrivacyExportService
@@ -111,7 +114,7 @@ class PrivacyControlsIntegrationTest {
             FROM user_legal_acceptances a JOIN legal_documents d ON d.id = a.document_id ORDER BY 1
             """
         )
-        assertThat(rows).containsExactly("privacy 1.2 ms acknowledged", "terms 1.0 ms accepted")
+        assertThat(rows).containsExactly("privacy 1.3 ms acknowledged", "terms 1.0 ms accepted")
         assertThat(count("user_legal_acceptances WHERE accepted_at BETWEEN '$before' AND NOW()")).isEqualTo(2)
         // Agreeing to the Terms is not permission for AI or Google.
         assertThat(count("user_consent_events")).isZero()
@@ -129,8 +132,15 @@ class PrivacyControlsIntegrationTest {
 
     @Test
     fun `an account and its confirmations are saved together or not at all`() {
-        coEvery { sessions.start(any()) } throws IllegalStateException("session store is down")
-        assertThat(register().status).isEqualTo(500)
+        // The second confirmation fails, after the account and the first one were written.
+        run("CREATE FUNCTION refuse_privacy() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF NEW.acceptance_type = ''acknowledged'' THEN RAISE EXCEPTION ''down''; END IF; RETURN NEW; END'")
+        run("CREATE TRIGGER refuse_privacy BEFORE INSERT ON user_legal_acceptances FOR EACH ROW EXECUTE FUNCTION refuse_privacy()")
+        try {
+            assertThat(register().status).isEqualTo(500)
+        } finally {
+            run("DROP TRIGGER refuse_privacy ON user_legal_acceptances")
+            run("DROP FUNCTION refuse_privacy()")
+        }
         assertThat(count("users")).isZero()
         assertThat(count("user_legal_acceptances")).isZero()
     }
@@ -163,7 +173,7 @@ class PrivacyControlsIntegrationTest {
             val updated = call(HttpMethod.GET, "/legal/status", user).data
             assertThat(updated.at("/terms/actionRequired").asBoolean()).isFalse()
             assertThat(updated.at("/privacy/actionRequired").asBoolean()).isTrue()
-            assertThat(updated.at("/privacy/confirmedVersion").asText()).isEqualTo("1.2")
+            assertThat(updated.at("/privacy/confirmedVersion").asText()).isEqualTo("1.3")
         }
     }
 
@@ -237,7 +247,7 @@ class PrivacyControlsIntegrationTest {
         val activity = call(HttpMethod.GET, "/privacy/activity", user).data
         assertThat(activity.take(3).map { it.path("type").asText() })
             .containsExactly("consent_granted", "consent_withdrawn", "consent_granted")
-        assertThat(activity.take(3).map { it.path("version").asText() }.distinct()).containsExactly("1.2")
+        assertThat(activity.take(3).map { it.path("version").asText() }.distinct()).containsExactly("1.3")
     }
 
     @Test
@@ -325,12 +335,140 @@ class PrivacyControlsIntegrationTest {
         for (type in LegalDocumentType.entries) for (language in LegalLanguage.entries) {
             val document = call(HttpMethod.GET, "/legal/documents/$type?language=$language", user = null)
             assertThat(document.status).isEqualTo(200)
-            assertThat(document.data.path("version").asText()).isEqualTo(if (type == LegalDocumentType.privacy) "1.2" else "1.0")
+            assertThat(document.data.path("version").asText()).isEqualTo(if (type == LegalDocumentType.privacy) "1.3" else "1.0")
             assertThat(document.data.path("content").asText()).startsWith("# ")
             // Not invented when the operator has not set it.
             assertThat(document.data.hasNonNull("operatorName")).isFalse()
         }
         assertThat(call(HttpMethod.GET, "/legal/status", user = null).status).isEqualTo(401)
+    }
+
+    // Joining
+
+    @Test
+    fun `nobody gets in until an approver says so`() {
+        val boss = existingUser("boss@example.test").also { run("UPDATE users SET approved_at = NOW() WHERE id = '$it'") }
+        val reply = register(email = "mei@example.test")
+        assertThat(reply.data.path("status").asText()).isEqualTo("waiting")
+        assertThat(reply.data.hasNonNull("session")).isFalse()
+        assertThat(login("mei@example.test").error).isEqualTo("ERR_AUTH_WAITING_403")
+        assertThat(login("mei@example.test", "wrong-password").error).isEqualTo("ERR_AUTH_001")
+
+        val requests = call(HttpMethod.GET, "/access-requests", boss).data
+        assertThat(requests.map { it.path("email").asText() }).containsExactly("mei@example.test")
+        val mei = requests[0].path("id").asText()
+        assertThat(call(HttpMethod.POST, "/access-requests/$mei/approve", boss).status).isEqualTo(204)
+        assertThat(login("mei@example.test").status).isEqualTo(200)
+
+        // Someone who is in can't be turned down, or approved twice.
+        assertThat(call(HttpMethod.DELETE, "/access-requests/$mei", boss).status).isEqualTo(404)
+        assertThat(call(HttpMethod.POST, "/access-requests/$mei/approve", boss).status).isEqualTo(404)
+        assertThat(count("users")).isEqualTo(2)
+    }
+
+    @Test
+    fun `turning someone down deletes their request`() {
+        val boss = existingUser("boss@example.test").also { run("UPDATE users SET approved_at = NOW() WHERE id = '$it'") }
+        register(email = "stranger@example.test")
+        val id = call(HttpMethod.GET, "/access-requests", boss).data[0].path("id").asText()
+        assertThat(call(HttpMethod.DELETE, "/access-requests/$id", boss).status).isEqualTo(204)
+        assertThat(count("users WHERE email = 'stranger@example.test'")).isZero()
+        assertThat(count("user_legal_acceptances")).isZero()
+    }
+
+    @Test
+    fun `only an approver who was let in can see or answer requests`() {
+        val member = existingUser("member@example.test").also { run("UPDATE users SET approved_at = NOW() WHERE id = '$it'") }
+        // Signing up with the approver's address is not enough.
+        val impostor = existingUser("boss@example.test")
+        for (user in listOf(member, impostor)) {
+            assertThat(call(HttpMethod.GET, "/access-requests", user).status).isEqualTo(404)
+            assertThat(call(HttpMethod.POST, "/access-requests/$impostor/approve", user).status).isEqualTo(404)
+            assertThat(call(HttpMethod.DELETE, "/access-requests/$impostor", user).status).isEqualTo(404)
+        }
+        assertThat(count("users WHERE approved_at IS NULL")).isEqualTo(1)
+        assertThat(call(HttpMethod.GET, "/access-requests", null).status).isEqualTo(401)
+    }
+
+    // The owner's dashboard
+
+    @Test
+    fun `the dashboard counts requests and errors without saying whose they are`() {
+        val boss = existingUser("boss@example.test").also { run("UPDATE users SET approved_at = NOW() WHERE id = '$it'") }
+        register(email = "mei@example.test")
+        systemLog.saveOnce().block()
+        run("TRUNCATE system_request_counts, system_errors")
+
+        repeat(2) { call(HttpMethod.GET, "/bills/$boss", boss) }
+        call(HttpMethod.GET, "/no-such-page/mei@example.test?name=Mei", boss)
+        repeat(2) { org.slf4j.LoggerFactory.getLogger("com.duit.email.AzureEmailClient").warn("Could not send {}: {}", "mei$it@example.test", "down") }
+        // Saving twice adds up instead of replacing.
+        systemLog.saveOnce().block()
+        call(HttpMethod.GET, "/bills/$boss", boss)
+        systemLog.saveOnce().block()
+
+        val reply = call(HttpMethod.GET, "/system/overview", boss)
+        assertThat(reply.status).isEqualTo(200)
+        assertThat(reply.data.at("/accounts/approved").asLong()).isEqualTo(1)
+        assertThat(reply.data.at("/accounts/waiting").asLong()).isEqualTo(1)
+        assertThat(reply.data.path("days").size()).isEqualTo(14)
+        assertThat(reply.data.path("days").last().path("requests").asLong()).isEqualTo(4)
+        assertThat(reply.data.path("days").last().path("refused").asLong()).isEqualTo(4)
+        val bills = reply.data.path("routes").first { it.path("route").asText() == "/bills/{id}" }
+        assertThat(bills.path("requests").asLong()).isEqualTo(3)
+        assertThat(reply.data.path("errors").map { it.path("message").asText() to it.path("times").asInt() }).containsExactly("Could not send …" to 2)
+        assertThat(reply.body.toString()).doesNotContain("mei", "Mei", "boss", boss.toString(), "Person")
+    }
+
+    @Test
+    fun `old counts and errors are deleted`() {
+        run("TRUNCATE system_request_counts, system_errors")
+        for ((age, kept) in listOf(89 to true, 92 to false)) {
+            run("INSERT INTO system_request_counts VALUES (CURRENT_DATE - $age, 'GET', '/$kept', 200, 1, 1)")
+        }
+        for ((age, kept) in listOf(29 to true, 31 to false)) {
+            run("INSERT INTO system_errors (occurred_at, source) VALUES (NOW() - INTERVAL '$age days', '$kept')")
+        }
+        systemLog.saveOnce().block()
+        assertThat(rows("SELECT route AS value FROM system_request_counts WHERE day < CURRENT_DATE - 1")).containsExactly("/true")
+        assertThat(rows("SELECT source AS value FROM system_errors WHERE occurred_at < NOW() - INTERVAL '1 day'")).containsExactly("true")
+    }
+
+    @Test
+    fun `counts that could not be saved are kept for the next minute`() {
+        systemLog.saveOnce().block()
+        run("TRUNCATE system_request_counts, system_errors")
+        run("ALTER TABLE system_errors RENAME TO system_errors_away")
+        try {
+            org.slf4j.LoggerFactory.getLogger("com.duit.test.Job").warn("Did not finish")
+            call(HttpMethod.GET, "/categories", null)
+            systemLog.saveOnce().block()
+            assertThat(count("system_request_counts")).isZero()
+        } finally {
+            run("ALTER TABLE system_errors_away RENAME TO system_errors")
+        }
+        systemLog.saveOnce().block()
+        assertThat(count("system_request_counts")).isEqualTo(1)
+        assertThat(rows("SELECT message AS value FROM system_errors ORDER BY id")).contains("Did not finish")
+    }
+
+    @Test
+    fun `only an approver who was let in can open the dashboard`() {
+        val member = existingUser("member@example.test").also { run("UPDATE users SET approved_at = NOW() WHERE id = '$it'") }
+        val impostor = existingUser("boss@example.test")
+        for (user in listOf(member, impostor)) assertThat(call(HttpMethod.GET, "/system/overview", user).status).isEqualTo(404)
+        assertThat(call(HttpMethod.GET, "/system/overview", null).status).isEqualTo(401)
+    }
+
+    @Test
+    fun `an address is confirmed once, and only an open Duit lets the person in for it`() = runBlocking<Unit> {
+        val first = existingUser("first@example.test")
+        assertThat(users.confirmEmail(first, approve = false)).isEqualTo(1L)
+        assertThat(users.confirmEmail(first, approve = false)).isZero()
+        assertThat(users.findById(first)!!.approvedAt).isNull()
+        val second = existingUser("second@example.test")
+        users.confirmEmail(second, approve = true)
+        assertThat(users.findById(second)!!.approvedAt).isNotNull()
     }
 
     @Test
@@ -343,7 +481,7 @@ class PrivacyControlsIntegrationTest {
     }
 
     private fun register(
-        email: String = "new@example.test", terms: String? = "1.0", privacy: String? = "1.2", language: String = "en"
+        email: String = "new@example.test", terms: String? = "1.0", privacy: String? = "1.3", language: String = "en"
     ) = call(
         HttpMethod.POST, "/auth/register", null,
         mapOf(
@@ -352,8 +490,11 @@ class PrivacyControlsIntegrationTest {
         )
     )
 
+    private fun login(email: String, password: String = PASSWORD) =
+        call(HttpMethod.POST, "/auth/login", null, mapOf("email" to email, "password" to password))
+
     private fun confirm(user: UUID) =
-        call(HttpMethod.POST, "/legal/acceptances", user, mapOf("acceptedTermsVersion" to "1.0", "acknowledgedPrivacyVersion" to "1.2"))
+        call(HttpMethod.POST, "/legal/acceptances", user, mapOf("acceptedTermsVersion" to "1.0", "acknowledgedPrivacyVersion" to "1.3"))
 
     private fun setConsent(user: UUID, purpose: String, granted: Boolean) =
         call(HttpMethod.PUT, "/privacy/consents/$purpose", user, mapOf("granted" to granted))
@@ -375,13 +516,13 @@ class PrivacyControlsIntegrationTest {
     private fun withNewerPrivacyNotice(check: () -> Unit) {
         run(
             "INSERT INTO legal_documents (document_type, version, language, content_hash, effective_at) " +
-                "SELECT 'privacy', '1.3', language, repeat('0', 64), NOW() FROM (VALUES ('en'), ('ms')) AS l(language)"
+                "SELECT 'privacy', '1.4', language, repeat('0', 64), NOW() FROM (VALUES ('en'), ('ms')) AS l(language)"
         )
         try {
             check()
         } finally {
             run("ALTER TABLE legal_documents DISABLE TRIGGER legal_documents_immutable")
-            run("DELETE FROM legal_documents WHERE version = '1.3'")
+            run("DELETE FROM legal_documents WHERE version = '1.4'")
             run("ALTER TABLE legal_documents ENABLE TRIGGER legal_documents_immutable")
         }
     }
