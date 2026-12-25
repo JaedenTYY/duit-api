@@ -91,7 +91,7 @@ class PaymentQrProfileService(
     internal fun validateQrImage(qrImageUrl: String?) {
         val value = qrImageUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return
         if (value.length > MAX_QR_IMAGE_LENGTH) throw BillValidationException("The QR image is too large")
-        if (!value.startsWith("https://") && !QR_DATA_URL.matches(value)) {
+        if (!value.startsWith("https://") && !Regex(QR_DATA_URL).matches(value)) {
             throw BillValidationException("The QR image must be a PNG, JPEG or WebP picture")
         }
     }
@@ -120,5 +120,5 @@ fun PaymentQrProfile.toGuestResponse() = GuestPaymentQrProfileResponse(
     qrPayload = qrPayload
 )
 
-private const val MAX_QR_IMAGE_LENGTH = 200_000
-private val QR_DATA_URL = Regex("^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$")
+internal const val MAX_QR_IMAGE_LENGTH = 200_000
+internal const val QR_DATA_URL = "^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$"

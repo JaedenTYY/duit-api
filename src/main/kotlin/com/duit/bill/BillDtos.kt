@@ -1,6 +1,5 @@
 package com.duit.bill
 
-import com.duit.common.validation.NoDuplicateUuids
 import com.duit.financial.StrictDecimalStringDeserializer
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import io.swagger.v3.oas.annotations.media.Schema
@@ -80,7 +79,9 @@ data class BillItemResponse(
     @field:Schema(description = "Shares of this line already taken. People sharing it equally are not counted here.")
     val claimedQuantity: String = "0.0000",
     @field:Schema(description = "How many shares the owner split this line into. Null: its own quantity counts.")
-    val shareCount: Int? = null
+    val shareCount: Int? = null,
+    @field:Schema(description = "Nobody else can pick this: every share is gone, or people marked as paid had all of it.")
+    val taken: Boolean = false
 )
 
 data class BillParticipantResponse(
@@ -151,17 +152,27 @@ data class JoinBillResponse(
     val summary: GuestBillSummaryResponse
 )
 
-data class SelectBillItemsRequest(
+data class PickBillItemRequest(
     @field:NotBlank
     @field:Size(min = 1, max = 128)
     @get:Schema(minLength = 1, maxLength = 128, description = "Opaque guest participant capability token.")
     val participantToken: String,
-    @field:NoDuplicateUuids
-    @field:Schema(description = "Complete replacement set of selected item IDs. Empty array is valid and means the participant claims no items.")
-    val itemIds: List<UUID> = emptyList(),
-    @field:Schema(description = "Optional shares per selected item, as decimal strings. An item left out takes one share when the owner set how many there are, and is otherwise shared equally with the other sharers.")
-    val quantities: Map<UUID, String> = emptyMap(),
-    val expectedAllocationVersion: Long
+    val itemId: UUID,
+    @field:Min(0) @field:Max(100)
+    @field:Schema(description = "How many shares of this item the person has now; 0 puts it back. A single dish is shared equally by everyone who picked it, so there it is 0 or 1.")
+    val shares: Int
+)
+
+/** What changes on a guest's page while people pick. The full summary, with the QR to pay, is GET .../summary. */
+data class GuestPicksResponse(
+    @field:Schema(description = "The bill as everyone with the link sees it. paymentQrProfile is always left out here.")
+    val bill: GuestBillResponse,
+    val selectedItems: List<BillParticipantItemResponse>,
+    val totalOwed: String,
+    @get:Schema(description = "Marked as paid, so this person's items can no longer change.")
+    val isPaid: Boolean,
+    @get:Schema(description = "This person is signed in to Duit and the bill is in their expenses.")
+    val inExpenses: Boolean
 )
 
 data class GuestBillSummaryResponse(
@@ -226,15 +237,17 @@ data class RecordShareRequest(
 data class MarkPaidRequest(
     val participantId: UUID,
     val isPaid: Boolean,
-    val expectedAllocationVersion: Long
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @field:Schema(description = "What this person owes on the owner's screen. Required to mark as paid, and refused if it has changed since.")
+    val amount: String? = null
 )
 
 data class AddBillParticipantRequest(
     @field:NotBlank
     @field:Size(min = 1, max = 120)
     @get:Schema(minLength = 1, maxLength = 120, description = "Name of someone without a phone. The bill's owner picks their items.")
-    val displayName: String,
-    val expectedAllocationVersion: Long
+    val displayName: String
 )
 
 data class SetBillPayerRequest(
@@ -242,9 +255,15 @@ data class SetBillPayerRequest(
     val participantId: UUID? = null
 )
 
+data class SetPayerQrRequest(
+    @field:Size(max = MAX_QR_IMAGE_LENGTH)
+    @field:Pattern(regexp = QR_DATA_URL)
+    @field:Schema(description = "PNG, JPEG or WebP picture of the payer's own QR, as a data URL. Null takes it off again.")
+    val qrImageUrl: String?
+)
+
 data class BillPaymentQrProfileRequest(
-    val paymentQrProfileId: UUID?,
-    val expectedAllocationVersion: Long
+    val paymentQrProfileId: UUID?
 )
 
 data class CreatePaymentQrProfileRequest(
@@ -299,8 +318,7 @@ data class SetBillDiscountRequest(
     @field:Pattern(regexp = BILL_DECIMAL)
     @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
     @field:Schema(description = "Taken off the whole bill after tax and service. Replaces any earlier discount; 0 removes it.")
-    val discountAmount: String,
-    val expectedAllocationVersion: Long
+    val discountAmount: String
 )
 
 data class ReviewedBillItem(
@@ -342,13 +360,19 @@ data class UpdateBillItemRequest(
     @field:Min(1) @field:Max(100)
     @field:Schema(description = "How many shares to split this line into.")
     val shareCount: Int? = null,
-    @field:Schema(description = "Replaces who has this item: shares per participant ID. Leave it out to keep everyone's picks.")
+    @field:Schema(description = "Shares per participant ID for the people whose part changes; 0 takes them off. Everyone else keeps theirs. When people have more shares than the line, it is split into that many.")
     val shares: Map<UUID, Int>? = null
+)
+
+data class AddBillItemRequest(
+    @field:NotBlank @field:Size(max = 255) val name: String,
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    val lineTotal: String
 )
 
 data class UpdateBillItemsRequest(
     @field:Valid @field:Size(min = 1, max = 200)
     @field:Schema(description = "Saved together or not at all. Anything left out of an item stays as it is.")
-    val items: List<UpdateBillItemRequest>,
-    val expectedAllocationVersion: Long
+    val items: List<UpdateBillItemRequest>
 )

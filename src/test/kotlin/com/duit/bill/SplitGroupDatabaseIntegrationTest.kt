@@ -5,6 +5,10 @@ import com.duit.transaction.TransactionService
 import com.duit.transaction.UpdateTransactionRequest
 import com.ninjasquad.springmockk.MockkBean
 import io.mockk.every
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
@@ -25,6 +29,7 @@ import org.testcontainers.utility.DockerImageName
 import reactor.core.publisher.Mono
 import java.time.Instant
 import java.util.UUID
+import kotlin.random.Random
 
 @Tag("database-integration")
 @Testcontainers
@@ -128,10 +133,10 @@ class SplitGroupDatabaseIntegrationTest {
         groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_3))
         val joined = groups.joinGuest(created.shareToken, JoinBillRequest("Alex"), "join-alex-3")
 
-        claim(groups.get(OWNER, created.id), BILL_3, ITEM_TEH, quantity = "2")
+        claim(groups.get(OWNER, created.id), BILL_3, ITEM_TEH, shares = 2)
         val alexView = groups.getGuest(created.shareToken, joined.memberToken)
-        assertThrows<BillItemOverClaimedException> { claim(alexView, BILL_3, ITEM_TEH, quantity = "2") }
-        val alex = claim(alexView, BILL_3, ITEM_TEH, quantity = "1")
+        assertThrows<BillItemOverClaimedException> { claim(alexView, BILL_3, ITEM_TEH, shares = 2) }
+        val alex = claim(alexView, BILL_3, ITEM_TEH)
 
         assertThat(alex.totalOwed).isEqualTo("3.0000")
         assertThat(alex.selectedItems.single().quantity).isEqualTo("1.0000")
@@ -148,9 +153,7 @@ class SplitGroupDatabaseIntegrationTest {
         val joined = groups.joinGuest(created.shareToken, JoinBillRequest("Alex"), "join-alex-4")
         claim(groups.get(OWNER, created.id), BILL_1, ITEM_A)
         claim(groups.getGuest(created.shareToken, joined.memberToken), BILL_1, ITEM_B)
-        suspend fun discount(amount: String, version: Long? = null) = bills.setDiscount(
-            OWNER, BILL_1, SetBillDiscountRequest(amount, version ?: bills.getOwnerBill(OWNER, BILL_1).allocationVersion)
-        )
+        suspend fun discount(amount: String) = bills.setDiscount(OWNER, BILL_1, SetBillDiscountRequest(amount))
 
         val bill = discount("25.00")
         assertThat(bill.totalAmount).isEqualTo("75.0000")
@@ -160,10 +163,9 @@ class SplitGroupDatabaseIntegrationTest {
         assertThat(spending()).isEqualTo("75.0000" to "45.0000")
 
         assertThat(discount("10.00").totalAmount).isEqualTo("90.0000") // replaces, never adds up
-        assertThrows<StaleBillException> { discount("5.00", version = 1) }
         assertThrows<BillValidationException> { discount("100.00") }
         assertThrows<BillValidationException> { discount("1.005") }
-        assertThrows<BillNotFoundException> { bills.setDiscount(UUID.randomUUID(), BILL_1, SetBillDiscountRequest("1", 1)) }
+        assertThrows<BillNotFoundException> { bills.setDiscount(UUID.randomUUID(), BILL_1, SetBillDiscountRequest("1")) }
         assertThat(discount("0").totalAmount).isEqualTo("100.0000")
         assertThat(spending()).isEqualTo("100.0000" to "60.0000")
 
@@ -178,14 +180,9 @@ class SplitGroupDatabaseIntegrationTest {
     fun `someone marked as paid blocks a later discount`() = runBlocking {
         val shareToken = "share-bill-3"
         val joined = bills.joinGuestBill(shareToken, JoinBillRequest("Mei"), "join-mei-1")
-        val picked = bills.selectGuestItems(
-            shareToken, SelectBillItemsRequest(joined.participantToken, listOf(ITEM_TEH), expectedAllocationVersion = joined.summary.allocationVersion)
-        )
-        val mei = bills.getOwnerBill(OWNER, BILL_3).participants.single()
-        val paid = bills.markPaid(OWNER, BILL_3, MarkPaidRequest(mei.id, true, picked.allocationVersion))
-        assertThrows<BillPaidAllocationConflictException> {
-            bills.setDiscount(OWNER, BILL_3, SetBillDiscountRequest("1.00", paid.allocationVersion))
-        }
+        pick(shareToken, joined.participantToken, ITEM_TEH)
+        markPaid(BILL_3, person(BILL_3, "Mei").id)
+        assertThrows<BillPaidAllocationConflictException> { bills.setDiscount(OWNER, BILL_3, SetBillDiscountRequest("1.00")) }
         assertThat(bills.getOwnerBill(OWNER, BILL_3).totalAmount).isEqualTo("9.0000")
         Unit
     }
@@ -219,7 +216,7 @@ class SplitGroupDatabaseIntegrationTest {
         val mine = people.single { it.isOwner }
         assertThat(mine.displayName).isEqualTo("Group Owner")
         assertThrows<BillValidationException> {
-            bills.markPaid(OWNER, BILL_1, MarkPaidRequest(mine.id, true, mine.allocationVersion))
+            bills.markPaid(OWNER, BILL_1, MarkPaidRequest(mine.id, true, mine.totalOwed))
         }
         assertThat(bills.listOwnerBills(OWNER).single { it.id == BILL_1 }.participantCount).isEqualTo(1)
         Unit
@@ -231,7 +228,7 @@ class SplitGroupDatabaseIntegrationTest {
         assertThrows<BillValidationException> {
             bills.recordShare(MEI, LINK_3, RecordShareRequest(anonymous.participantToken))
         }
-        pick(LINK_3, anonymous.participantToken, ITEM_TEH)
+        pick(LINK_3, anonymous.participantToken, ITEM_TEH, shares = 3)
         // Mei picked before signing up; adding the share links that same place on the bill to her account.
         val recorded = bills.recordShare(MEI, LINK_3, RecordShareRequest(anonymous.participantToken))
         assertThat(recorded.inExpenses).isTrue()
@@ -250,16 +247,15 @@ class SplitGroupDatabaseIntegrationTest {
         transactions.updateTransaction(
             MEI, id, UpdateTransactionRequest(expectedVersion = version, occurredAt = Instant.parse("2026-12-01T04:00:00Z"))
         )
-        val sharer = bills.joinGuestBill(LINK_3, JoinBillRequest("Ali"), "join-ali-1")
-        pick(LINK_3, sharer.participantToken, ITEM_TEH)
-        assertThat(expenses(MEI)).containsExactly("manual 4.5000 4.5000 2026-12-01T04:00:00Z")
+        pick(LINK_3, anonymous.participantToken, ITEM_TEH, shares = 2)
+        assertThat(expenses(MEI)).containsExactly("manual 6.0000 6.0000 2026-12-01T04:00:00Z")
 
         run("UPDATE transactions SET amount=5,amount_myr=5")
-        pick(LINK_3, sharer.participantToken)
+        pick(LINK_3, anonymous.participantToken, ITEM_TEH)
         assertThat(expenses(MEI).single()).startsWith("manual 5.0000")
 
-        run("UPDATE transactions SET amount=9,amount_myr=9")
-        pick(LINK_3, anonymous.participantToken)
+        run("UPDATE transactions SET amount=3,amount_myr=3")
+        pick(LINK_3, anonymous.participantToken, ITEM_TEH, shares = 0)
         assertThat(expenses(MEI)).isEmpty()
         assertThat(bills.getGuestSummary(LINK_3, anonymous.participantToken).inExpenses).isFalse()
 
@@ -270,7 +266,7 @@ class SplitGroupDatabaseIntegrationTest {
         val left = bills.getGuestSummary(LINK_3, anonymous.participantToken)
         assertThat(left.displayName).isEqualTo("Mei")
         assertThat(left.inExpenses).isFalse()
-        pick(LINK_3, sharer.participantToken, ITEM_TEH)
+        pick(LINK_3, anonymous.participantToken, ITEM_TEH, shares = 2)
         Unit
     }
 
@@ -323,10 +319,7 @@ class SplitGroupDatabaseIntegrationTest {
         edit(BILL_1, UpdateBillItemRequest(ITEM_A, shareCount = 3, shares = mapOf(ben to 1)))
 
         assertThat(pick(LINK_1, mei, ITEM_A).totalOwed).isEqualTo("20.0000")
-        val two = bills.selectGuestItems(
-            LINK_1, SelectBillItemsRequest(mei, listOf(ITEM_A), mapOf(ITEM_A to "2"), bills.getGuestBill(LINK_1).allocationVersion)
-        )
-        assertThat(two.totalOwed).isEqualTo("40.0000")
+        assertThat(pick(LINK_1, mei, ITEM_A, shares = 2).totalOwed).isEqualTo("40.0000")
         val item = bills.getGuestBill(LINK_1).items.single { it.id == ITEM_A }
         assertThat(item.shareCount to item.claimedQuantity).isEqualTo(3 to "3.0000")
 
@@ -338,11 +331,8 @@ class SplitGroupDatabaseIntegrationTest {
             assertThrows<BillValidationException> { edit(BILL_1, UpdateBillItemRequest(ITEM_A, shares = shares)) }
         }
         assertThrows<BillValidationException> { edit(BILL_1, UpdateBillItemRequest(ITEM_C, shareCount = 2)) }
-        assertThrows<StaleBillException> {
-            bills.updateItems(OWNER, BILL_1, UpdateBillItemsRequest(listOf(UpdateBillItemRequest(ITEM_A, shareCount = 4)), 1))
-        }
         assertThrows<BillNotFoundException> {
-            bills.updateItems(MEI, BILL_1, UpdateBillItemsRequest(listOf(UpdateBillItemRequest(ITEM_A, shareCount = 4)), 1))
+            bills.updateItems(MEI, BILL_1, UpdateBillItemsRequest(listOf(UpdateBillItemRequest(ITEM_A, shareCount = 4))))
         }
         // Both lines were saved in the same instant, and an edit must not make them swap places.
         assertThat(bill(BILL_1).items.map { it.name }).containsExactly("Nasi lemak", "Mee goreng")
@@ -456,7 +446,7 @@ class SplitGroupDatabaseIntegrationTest {
 
         assertThat(answer(MEI, mei, false).payer?.qrStatus).isEqualTo(PayerQrStatus.declined)
         assertThat(bills.getGuestSummary(LINK_1, ben).paymentQrProfile).isNull()
-        assertThrows<BillValidationException> { bills.setPaymentQrProfile(OWNER, BILL_1, BillPaymentQrProfileRequest(null, before)) }
+        assertThrows<BillValidationException> { bills.setPaymentQrProfile(OWNER, BILL_1, BillPaymentQrProfileRequest(null)) }
 
         // Changing who paid forgets the answer: the next payer is asked again.
         val back = bills.setPayer(OWNER, BILL_1, SetBillPayerRequest(person(BILL_1, "Group Owner").id))
@@ -473,7 +463,7 @@ class SplitGroupDatabaseIntegrationTest {
     @Test
     fun `when a friend paid, the owner owes too, and the payer cannot change once someone has paid them`() = runBlocking {
         val me = bills.joinAsUser(OWNER, LINK_3).participantToken
-        pick(LINK_3, me, ITEM_TEH)
+        pick(LINK_3, me, ITEM_TEH, shares = 3)
         val ben = addPerson(BILL_3, "Ben")
         val mine = person(BILL_3, "Group Owner").id
         assertThrows<BillValidationException> { markPaid(BILL_3, mine) }
@@ -569,22 +559,226 @@ class SplitGroupDatabaseIntegrationTest {
         Unit
     }
 
+    @Test
+    fun `fourteen people tapping at the same moment all keep what they tapped`() = runBlocking {
+        // The dinner that froze: 14 phones, dishes to share and drinks to count, and two people who already paid.
+        run("DELETE FROM bill_items WHERE bill_id='$BILL_1'")
+        run(
+            """
+            INSERT INTO bill_items(bill_id,name,quantity,unit_price,line_total,created_at)
+            SELECT '$BILL_1', 'Dish ' || n, CASE WHEN n > 8 THEN 20 ELSE 1 END, 8.3300, CASE WHEN n > 8 THEN 20 ELSE 1 END * 8.3300,
+                   NOW() + n * INTERVAL '1 second'
+            FROM generate_series(1, 10) AS n;
+            UPDATE bills SET subtotal=399.8400, tax_amount=23.9900, service_charge=39.9800, total_amount=463.8100 WHERE id='$BILL_1'
+            """
+        )
+        val items = bill(BILL_1).items.map { it.id }
+        val phones = List(14) { bills.joinGuestBill(LINK_1, JoinBillRequest("Friend $it"), "join-friend-$it").participantToken }
+        for (early in 0..1) {
+            pick(LINK_1, phones[early], items[early])
+            pick(LINK_1, phones[early], items[9], shares = 1 + early)
+        }
+        val paid = listOf("Friend 0", "Friend 1").map { person(BILL_1, it) }.map { markPaid(BILL_1, it.id) }
+
+        val started = System.nanoTime()
+        val tapped = coroutineScope {
+            phones.withIndex().drop(2).map { (person, phone) ->
+                async(Dispatchers.Default) {
+                    val random = Random(person)
+                    val mine = mutableMapOf<UUID, Int>()
+                    var last: GuestPicksResponse? = null
+                    repeat(20) {
+                        // The first two dishes are paid for in full; the drinks have a share for everyone.
+                        val item = items.drop(2).random(random)
+                        val shares = if (item in mine) 0 else 1
+                        last = pick(LINK_1, phone, item, shares)
+                        if (shares == 0) mine -= item else mine[item] = shares
+                        assertThat(last!!.selectedItems.map { it.itemId }).containsExactlyInAnyOrderElementsOf(mine.keys)
+                    }
+                    "Friend $person" to mine.keys.toSet()
+                }
+            }.awaitAll().toMap()
+        }
+        println("240 taps from 12 phones took ${(System.nanoTime() - started) / 1_000_000} ms")
+
+        val after = bill(BILL_1)
+        for ((name, picks) in tapped) {
+            assertThat(after.participants.single { it.displayName == name }.selectedItems.map { it.itemId }).isEqualTo(items.filter(picks::contains))
+        }
+        assertThat(paid.map { before -> after.participants.single { it.id == before.id }.totalOwed }).isEqualTo(paid.map { it.paidAmount })
+        assertThat(after.participants.sumOf { it.totalOwed.toBigDecimal() } + after.unallocatedTotal.toBigDecimal())
+            .isEqualByComparingTo("463.81")
+        // 14 joined, 4 early picks and 2 marked as paid, then every one of the 240 taps was saved.
+        assertThat(after.allocationVersion).isEqualTo(1L + 14 + 4 + 2 + 240)
+        Unit
+    }
+
+    @Test
+    fun `when everyone wants the last share, exactly one person gets it`() = runBlocking {
+        val phones = List(14) { bills.joinGuestBill(LINK_3, JoinBillRequest("Friend $it"), "join-last-$it").participantToken }
+        pick(LINK_3, phones[0], ITEM_TEH, shares = 2)
+        assertThat(bills.getGuestBill(LINK_3).items.single().taken).isFalse()
+
+        val results = coroutineScope {
+            phones.drop(1).map { async(Dispatchers.Default) { runCatching { pick(LINK_3, it, ITEM_TEH) } } }.awaitAll()
+        }
+
+        assertThat(results.count { it.isSuccess }).isEqualTo(1)
+        assertThat(results.mapNotNull { it.exceptionOrNull() }).hasSize(12).allMatch { it is BillItemOverClaimedException }
+        val winner = phones.drop(1)[results.indexOfFirst { it.isSuccess }]
+        assertThat(bills.getGuestPicks(LINK_3, winner).totalOwed).isEqualTo("3.0000")
+        assertThat(bills.getGuestPicks(LINK_3, winner).bill.items.single().taken).isTrue()
+        // Someone who puts theirs back makes room again.
+        pick(LINK_3, phones[0], ITEM_TEH)
+        assertThat(bills.getGuestBill(LINK_3).items.single().taken).isFalse()
+        Unit
+    }
+
+    @Test
+    fun `the owner taps who had an item, one more person fits on a full one, and the same tap again undoes it`() = runBlocking {
+        val (ali, ben, siti) = listOf("Ali", "Ben", "Siti").map { addPerson(BILL_1, it) }
+        suspend fun tap(person: UUID, shares: Int, item: UUID = ITEM_A) =
+            edit(BILL_1, UpdateBillItemRequest(item, shares = mapOf(person to shares))).let { bill ->
+                bill.items.single { it.id == item }.shareCount to bill.participants.map { it.totalOwed.dropLast(2) }
+            }
+
+        // A dish is shared equally by whoever is on it.
+        assertThat(tap(ali, 1)).isEqualTo(null to listOf("60.00", "0.00", "0.00"))
+        assertThat(tap(ben, 1)).isEqualTo(null to listOf("30.00", "30.00", "0.00"))
+        // Two for Ben splits it into three; one again splits it into two, and it is back to sharing equally.
+        assertThat(tap(ben, 2)).isEqualTo(3 to listOf("20.00", "40.00", "0.00"))
+        assertThat(tap(siti, 1)).isEqualTo(4 to listOf("15.00", "30.00", "15.00"))
+        assertThat(tap(siti, 0)).isEqualTo(3 to listOf("20.00", "40.00", "0.00"))
+        assertThat(tap(ben, 0)).isEqualTo(null to listOf("60.00", "0.00", "0.00"))
+        assertThat(tap(ben, 1)).isEqualTo(null to listOf("30.00", "30.00", "0.00"))
+
+        // A number the owner set stays while there is room on the line.
+        edit(BILL_1, UpdateBillItemRequest(ITEM_B, shareCount = 4))
+        assertThat(tap(ali, 1, ITEM_B).first).isEqualTo(4)
+        assertThat(tap(ali, 0, ITEM_B).first).isEqualTo(4)
+
+        // Once Ali has paid for half a dish it stays half: nobody can be added, and Ben leaving does not give it all to Ali.
+        edit(BILL_1, UpdateBillItemRequest(ITEM_A, shareCount = 2))
+        markPaid(BILL_1, ali)
+        assertThrows<BillPaidAllocationConflictException> { tap(siti, 1) }
+        assertThrows<BillPaidAllocationConflictException> { tap(ali, 0) }
+        assertThat(tap(ben, 0)).isEqualTo(2 to listOf("30.00", "0.00", "0.00"))
+        assertThat(tap(siti, 1)).isEqualTo(2 to listOf("30.00", "0.00", "30.00"))
+        // Everyone else can still be given other dishes.
+        assertThat(tap(ben, 1, ITEM_B).second).isEqualTo(listOf("30.00", "10.00", "30.00"))
+        Unit
+    }
+
+    @Test
+    fun `an item can be added or removed, and the total and the recorded expense follow`() = runBlocking {
+        recordLunchAsExpense()
+        val ben = addPerson(BILL_1, "Ben")
+        edit(BILL_1, UpdateBillItemRequest(ITEM_B, shares = mapOf(ben to 1)))
+
+        val more = bills.addItem(OWNER, BILL_1, AddBillItemRequest(" Teh ais ", "4.50"))
+        assertThat(more.items.map { it.name }).containsExactly("Nasi lemak", "Mee goreng", "Teh ais")
+        assertThat(listOf(more.subtotal, more.totalAmount, more.unallocatedTotal)).containsExactly("104.5000", "104.5000", "64.5000")
+        assertThat(spending().first).isEqualTo("104.5000")
+
+        // Ben's dish goes, and so does what he owed for it.
+        val fewer = bills.removeItem(OWNER, BILL_1, ITEM_B)
+        assertThat(fewer.items.map { it.name }).containsExactly("Nasi lemak", "Teh ais")
+        assertThat(fewer.totalAmount to fewer.participants.single().totalOwed).isEqualTo("64.5000" to "0.0000")
+        assertThat(spending().first).isEqualTo("64.5000")
+
+        edit(BILL_1, UpdateBillItemRequest(ITEM_A, shares = mapOf(ben to 1)))
+        markPaid(BILL_1, ben)
+        assertThrows<BillPaidAllocationConflictException> { bills.removeItem(OWNER, BILL_1, ITEM_A) }
+        val last = bills.removeItem(OWNER, BILL_1, fewer.items.last().id)
+        assertThat(last.participants.single().totalOwed).isEqualTo("60.0000")
+        assertThrows<BillValidationException> { bills.removeItem(OWNER, BILL_1, ITEM_A) } // the only one left
+        assertThrows<BillValidationException> { bills.removeItem(OWNER, BILL_1, ITEM_C) } // on another bill
+        assertThrows<BillNotFoundException> { bills.addItem(MEI, BILL_1, AddBillItemRequest("Tea", "1.00")) }
+        Unit
+    }
+
+    @Test
+    fun `the QR of a payer without an account is for one split, and ends with it`() = runBlocking {
+        run("UPDATE payment_qr_profiles SET is_default=true")
+        val picture = "data:image/png;base64,QUJD"
+        suspend fun add(qr: String?, user: UUID = OWNER) = bills.setPayerQr(user, BILL_1, SetPayerQrRequest(qr))
+        val ben = bills.joinGuestBill(LINK_1, JoinBillRequest("Ben"), "join-ben-qr").participantToken
+        val siti = bills.joinGuestBill(LINK_1, JoinBillRequest("Siti"), "join-siti-qr").participantToken
+        val bensId = person(BILL_1, "Ben").id
+        assertThrows<BillValidationException> { add(picture) } // the owner paid, with their own QR
+        bills.setPayer(OWNER, BILL_1, SetBillPayerRequest(bensId))
+        assertThrows<BillNotFoundException> { add(picture, MEI) }
+
+        val payer = requireNotNull(add(picture).payer)
+        assertThat(payer.qrStatus to payer.paymentQrProfile?.qrImageUrl).isEqualTo(PayerQrStatus.shown to picture)
+        assertThat(bills.getGuestSummary(LINK_1, siti).paymentQrProfile?.displayName).isEqualTo("Ben")
+        assertThat(bills.getGuestSummary(LINK_1, ben).paymentQrProfile).isNull()
+        assertThat(bills.getGuestBill(LINK_1).paymentQrProfile).isNull() // has the link, has not joined
+        assertThat(add(null).payer?.qrStatus).isEqualTo(PayerQrStatus.no_account)
+
+        // Another payer never gets Ben's QR.
+        add(picture)
+        bills.setPayer(OWNER, BILL_1, SetBillPayerRequest(person(BILL_1, "Siti").id))
+        assertThat(bill(BILL_1).payer?.paymentQrProfile).isNull()
+        bills.setPayer(OWNER, BILL_1, SetBillPayerRequest(bensId))
+        assertThat(bill(BILL_1).payer?.paymentQrProfile).isNull()
+
+        // Ben signs in: his QR stays up until he decides for himself.
+        add(picture)
+        run("UPDATE bill_participants SET linked_user_id='$MEI' WHERE id='$bensId'")
+        assertThat(bill(BILL_1).payer?.qrStatus).isEqualTo(PayerQrStatus.shown)
+        assertThrows<BillValidationException> { add(picture) }
+        assertThat(bills.answerPayerQr(MEI, LINK_1, PayerQrRequest(ben, show = false)).payer?.qrStatus).isEqualTo(PayerQrStatus.declined)
+        assertThat(count("bill_payer_qrs")).isZero()
+
+        // It stops with the link, and the hourly cleanup deletes it.
+        run("UPDATE bill_participants SET linked_user_id=NULL WHERE id='$bensId'")
+        add(picture)
+        bills.removeEndedPayerQrs()
+        assertThat(count("bill_payer_qrs")).isOne()
+        run("UPDATE bills SET expires_at=NOW() WHERE id='$BILL_1'")
+        assertThat(bill(BILL_1).payer?.paymentQrProfile).isNull()
+        bills.removeEndedPayerQrs()
+        assertThat(count("bill_payer_qrs")).isZero()
+        assertThrows<BillExpiredException> { add(picture) }
+        Unit
+    }
+
+    @Test
+    fun `a split stops at a hundred people`() = runBlocking {
+        run(
+            """
+            INSERT INTO bill_participants(bill_id,display_name,participant_token)
+            SELECT '$BILL_3', 'Friend ' || n, 'crowd-token-' || n FROM generate_series(1, 100) AS n
+            """
+        )
+        assertThrows<BillValidationException> { bills.joinGuestBill(LINK_3, JoinBillRequest("Late"), "join-late") }
+        assertThrows<BillValidationException> { addPerson(BILL_3, "Late") }
+        Unit
+    }
+
+    private suspend fun count(table: String): Long =
+        databaseClient.sql("SELECT COUNT(*) FROM $table").map { row, _ -> row.get(0, java.lang.Long::class.java)!!.toLong() }.one().awaitSingle()
+
     private suspend fun bill(id: UUID) = bills.getOwnerBill(OWNER, id)
 
     private suspend fun person(billId: UUID, name: String) = bill(billId).participants.single { it.displayName == name }
 
     private suspend fun edit(billId: UUID, vararg items: UpdateBillItemRequest) =
-        bills.updateItems(OWNER, billId, UpdateBillItemsRequest(items.toList(), bill(billId).allocationVersion))
+        bills.updateItems(OWNER, billId, UpdateBillItemsRequest(items.toList()))
 
     private suspend fun addPerson(billId: UUID, name: String): UUID =
-        bills.addNamedParticipant(OWNER, billId, AddBillParticipantRequest(name, bill(billId).allocationVersion))
+        bills.addNamedParticipant(OWNER, billId, AddBillParticipantRequest(name))
             .participants.single { it.displayName == name.trim() }.id
 
     private suspend fun removePerson(billId: UUID, participantId: UUID) =
-        bills.removeNamedParticipant(OWNER, billId, participantId, bill(billId).allocationVersion)
+        bills.removeNamedParticipant(OWNER, billId, participantId)
 
     private suspend fun markPaid(billId: UUID, participantId: UUID, isPaid: Boolean = true) =
-        bills.markPaid(OWNER, billId, MarkPaidRequest(participantId, isPaid, bill(billId).allocationVersion))
+        bills.markPaid(OWNER, billId, MarkPaidRequest(participantId, isPaid, owed(billId, participantId)))
+
+    /** What the owner's screen says this person owes. */
+    private suspend fun owed(billId: UUID, participantId: UUID) = bill(billId).participants.single { it.id == participantId }.totalOwed
 
     /** Lunch (BILL_1) as the owner's own RM 100 expense. */
     private suspend fun recordLunchAsExpense() = run(
@@ -621,24 +815,13 @@ class SplitGroupDatabaseIntegrationTest {
         ).joinToString(" ")
     }.all().collectList().awaitSingle()
 
-    private suspend fun pick(shareToken: String, participantToken: String, vararg items: UUID) = bills.selectGuestItems(
-        shareToken,
-        SelectBillItemsRequest(
-            participantToken, items.toList(), expectedAllocationVersion = bills.getGuestBill(shareToken).allocationVersion
-        )
-    )
+    /** One tap on a phone. */
+    private suspend fun pick(shareToken: String, participantToken: String, item: UUID, shares: Int = 1) =
+        bills.pickItem(shareToken, PickBillItemRequest(participantToken, item, shares))
 
-    private suspend fun claim(view: SplitGroupResponse, billId: UUID, itemId: UUID, quantity: String? = null): GuestBillSummaryResponse {
+    private suspend fun claim(view: SplitGroupResponse, billId: UUID, itemId: UUID, shares: Int = 1): GuestPicksResponse {
         val bill = view.bills.single { it.billId == billId }
-        val version = bills.getGuestBill(bill.shareToken).allocationVersion
-        return bills.selectGuestItems(
-            bill.shareToken,
-            SelectBillItemsRequest(
-                requireNotNull(bill.viewerParticipantToken), listOf(itemId),
-                quantities = quantity?.let { mapOf(itemId to it) }.orEmpty(),
-                expectedAllocationVersion = version
-            )
-        )
+        return pick(bill.shareToken, requireNotNull(bill.viewerParticipantToken), itemId, shares)
     }
 
     companion object {

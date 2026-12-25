@@ -31,7 +31,8 @@ class LegalDocumentTextTest {
         val PUBLISHED = listOf(
             Triple(LegalDocumentType.terms, "1.0", "V23__legal_documents_and_consent.sql"),
             Triple(LegalDocumentType.privacy, "1.0", "V23__legal_documents_and_consent.sql"),
-            Triple(LegalDocumentType.privacy, "1.1", "V25__privacy_notice_1_1.sql")
+            Triple(LegalDocumentType.privacy, "1.1", "V25__privacy_notice_1_1.sql"),
+            Triple(LegalDocumentType.privacy, "1.2", "V26__one_split_payer_qr.sql")
         )
     }
 }

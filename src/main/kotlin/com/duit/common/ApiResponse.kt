@@ -281,7 +281,11 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
     fun handleRefreshSessionLimit(
         @Suppress("UNUSED_PARAMETER") ex: com.duit.auth.RefreshSessionLimitException,
         exchange: ServerWebExchange
-    ) = apiError(exchange, ErrorCode.ERR_AUTH_003, "Maximum active browser sessions reached")
+    ) = apiError(
+        exchange,
+        ErrorCode.ERR_AUTH_003,
+        "You're signed in on too many devices. Sign out on one, or reset your password to sign out everywhere."
+    )
 
     @ExceptionHandler(com.duit.auth.DeletedUserSessionException::class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)

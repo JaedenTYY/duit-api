@@ -46,7 +46,8 @@ different acts, so they are stored separately.
 Migration `V23__legal_documents_and_consent.sql` adds three tables. It changes no
 existing table and creates no records for existing accounts.
 `V25__privacy_notice_1_1.sql` publishes Privacy Notice 1.1, which adds who sees what
-when a friend paid the bill.
+when a friend paid the bill. `V26__one_split_payer_qr.sql` publishes 1.2, which adds the
+QR an owner can put on one bill for a friend without an account.
 
 ![Entity relationship diagram of the new tables](pdpa/erd-legal-and-consent.png)
 
@@ -103,7 +104,7 @@ Vision and Vertex AI keep their separate credentials.
 | Before | After |
 |---|---|
 | Sign-up collected a name, email and password with no notice | Two separate, unticked confirmations with the documents one tap away |
-| No Terms or Privacy Notice | Terms 1.0 and Privacy Notice 1.1, in English and Bahasa Malaysia |
+| No Terms or Privacy Notice | Terms 1.0 and Privacy Notice 1.2, in English and Bahasa Malaysia |
 | Choosing a receipt or statement sent it to Google | Nothing is sent until the person allows that purpose, in the app and in the API |
 | Scheduled Gmail sync and weekly reviews ran when switched on | They also skip anyone without permission |
 | No record of choices | Append-only history the person can read and download |

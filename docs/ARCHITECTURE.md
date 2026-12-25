@@ -48,7 +48,7 @@ Synchronous transactional workflows are correctness boundaries. In particular:
   linkage while transaction owns ledger creation and response enrichment;
 - statement and Gmail confirmation retain source-specific identity and terminal
   semantics while sharing transaction-owned ledger creation;
-- bill allocation, paid snapshots, allocationVersion CAS, guest tokens, and
+- bill allocation, paid snapshots, the bill row lock, guest tokens, and
   exact arithmetic remain owned by the bill package.
 
 ## Frontend

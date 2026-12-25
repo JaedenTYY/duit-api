@@ -111,7 +111,7 @@ class PrivacyControlsIntegrationTest {
             FROM user_legal_acceptances a JOIN legal_documents d ON d.id = a.document_id ORDER BY 1
             """
         )
-        assertThat(rows).containsExactly("privacy 1.1 ms acknowledged", "terms 1.0 ms accepted")
+        assertThat(rows).containsExactly("privacy 1.2 ms acknowledged", "terms 1.0 ms accepted")
         assertThat(count("user_legal_acceptances WHERE accepted_at BETWEEN '$before' AND NOW()")).isEqualTo(2)
         // Agreeing to the Terms is not permission for AI or Google.
         assertThat(count("user_consent_events")).isZero()
@@ -163,7 +163,7 @@ class PrivacyControlsIntegrationTest {
             val updated = call(HttpMethod.GET, "/legal/status", user).data
             assertThat(updated.at("/terms/actionRequired").asBoolean()).isFalse()
             assertThat(updated.at("/privacy/actionRequired").asBoolean()).isTrue()
-            assertThat(updated.at("/privacy/confirmedVersion").asText()).isEqualTo("1.1")
+            assertThat(updated.at("/privacy/confirmedVersion").asText()).isEqualTo("1.2")
         }
     }
 
@@ -237,7 +237,7 @@ class PrivacyControlsIntegrationTest {
         val activity = call(HttpMethod.GET, "/privacy/activity", user).data
         assertThat(activity.take(3).map { it.path("type").asText() })
             .containsExactly("consent_granted", "consent_withdrawn", "consent_granted")
-        assertThat(activity.take(3).map { it.path("version").asText() }.distinct()).containsExactly("1.1")
+        assertThat(activity.take(3).map { it.path("version").asText() }.distinct()).containsExactly("1.2")
     }
 
     @Test
@@ -313,8 +313,8 @@ class PrivacyControlsIntegrationTest {
         assertThat(summary("dinner")).isEqualTo(200)
         assertThat(summary("karaoke")).isEqualTo(404)
         for ((bill, refusal) in mapOf("dinner" to 422, "karaoke" to 404)) {
-            val pick = mapOf("participantToken" to token, "itemIds" to listOf(otherItem), "expectedAllocationVersion" to 0)
-            assertThat(call(HttpMethod.POST, "/guest/bills/$bill/items", null, pick).status).describedAs(bill).isEqualTo(refusal)
+            val pick = mapOf("participantToken" to token, "itemId" to otherItem, "shares" to 1)
+            assertThat(call(HttpMethod.PATCH, "/guest/bills/$bill/picks", null, pick).status).describedAs(bill).isEqualTo(refusal)
         }
         assertThat(count("bill_item_claims")).isZero()
         assertThat(call(HttpMethod.GET, "/transactions", null).status).isEqualTo(401)
@@ -325,7 +325,7 @@ class PrivacyControlsIntegrationTest {
         for (type in LegalDocumentType.entries) for (language in LegalLanguage.entries) {
             val document = call(HttpMethod.GET, "/legal/documents/$type?language=$language", user = null)
             assertThat(document.status).isEqualTo(200)
-            assertThat(document.data.path("version").asText()).isEqualTo(if (type == LegalDocumentType.privacy) "1.1" else "1.0")
+            assertThat(document.data.path("version").asText()).isEqualTo(if (type == LegalDocumentType.privacy) "1.2" else "1.0")
             assertThat(document.data.path("content").asText()).startsWith("# ")
             // Not invented when the operator has not set it.
             assertThat(document.data.hasNonNull("operatorName")).isFalse()
@@ -343,7 +343,7 @@ class PrivacyControlsIntegrationTest {
     }
 
     private fun register(
-        email: String = "new@example.test", terms: String? = "1.0", privacy: String? = "1.1", language: String = "en"
+        email: String = "new@example.test", terms: String? = "1.0", privacy: String? = "1.2", language: String = "en"
     ) = call(
         HttpMethod.POST, "/auth/register", null,
         mapOf(
@@ -353,7 +353,7 @@ class PrivacyControlsIntegrationTest {
     )
 
     private fun confirm(user: UUID) =
-        call(HttpMethod.POST, "/legal/acceptances", user, mapOf("acceptedTermsVersion" to "1.0", "acknowledgedPrivacyVersion" to "1.1"))
+        call(HttpMethod.POST, "/legal/acceptances", user, mapOf("acceptedTermsVersion" to "1.0", "acknowledgedPrivacyVersion" to "1.2"))
 
     private fun setConsent(user: UUID, purpose: String, granted: Boolean) =
         call(HttpMethod.PUT, "/privacy/consents/$purpose", user, mapOf("granted" to granted))
@@ -375,13 +375,13 @@ class PrivacyControlsIntegrationTest {
     private fun withNewerPrivacyNotice(check: () -> Unit) {
         run(
             "INSERT INTO legal_documents (document_type, version, language, content_hash, effective_at) " +
-                "SELECT 'privacy', '1.2', language, repeat('0', 64), NOW() FROM (VALUES ('en'), ('ms')) AS l(language)"
+                "SELECT 'privacy', '1.3', language, repeat('0', 64), NOW() FROM (VALUES ('en'), ('ms')) AS l(language)"
         )
         try {
             check()
         } finally {
             run("ALTER TABLE legal_documents DISABLE TRIGGER legal_documents_immutable")
-            run("DELETE FROM legal_documents WHERE version = '1.2'")
+            run("DELETE FROM legal_documents WHERE version = '1.3'")
             run("ALTER TABLE legal_documents ENABLE TRIGGER legal_documents_immutable")
         }
     }

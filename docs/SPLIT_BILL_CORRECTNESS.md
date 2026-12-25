@@ -34,6 +34,11 @@ For every result:
 
 There is no tolerance or epsilon.
 
+People marked as paid are fixed points. Their stored line amounts, subtotal, tax,
+service and total come off first, and everyone else shares what is left by what they
+had. Without that, the leftover sen could move onto someone who already paid: with 14
+people and three of them paid, 27% of other people's taps were refused for that reason.
+
 Receipt differences are neutral reconciliation values:
 
 - `lineAdjustment = subtotal - sum(items)`;
@@ -56,29 +61,45 @@ usually applied in the payment app and so is not on the restaurant's receipt.
   can stack, so only the amount taken off is certain.
 - A recorded expense linked to the bill follows the new total, unless its
   amount no longer matched the bill.
-- Marked-paid people stay frozen, so a later discount returns
-  `ERR_BILL_PAID_ALLOCATION_CONFLICT_409` until they are marked unpaid.
+- A discount belongs to everyone, so it returns
+  `ERR_BILL_PAID_ALLOCATION_CONFLICT_409` while anyone is marked paid.
 
 A discount already printed on the receipt is inside the receipt's own total and
 stays part of `totalAdjustment`.
 
 ## Claim semantics
 
-A claim on an item takes a number of its shares. A line has as many shares as its
-quantity, so 3 teh ais are 3 shares (V18), unless the owner sets another number
-with `share_count` (V24). One dish for four people is then 4 shares.
+There are two kinds of line:
 
-- Each claim is charged for its own shares: 2 of 4 shares is half the line.
-  Shares nobody took stay unallocated.
-- A claim without a quantity on a line without a `share_count` means "I had some
-  of this": everyone who picked it splits the line equally.
-- A claim without a quantity on a line with a `share_count` takes one share.
-- Setting a `share_count` turns the equal claims already on that line into one
-  share each. If there are fewer shares than people already have, the edit is
-  refused with `ERR_BILL_ITEM_TAKEN_409` and nothing is saved.
+- **A single dish** (quantity 1, no `share_count`): everyone who picks it splits it
+  equally. A claim has no quantity, and the dish always has room for one more.
+- **A line counted in shares**: 3 teh ais are 3 shares (V18), or the owner sets
+  another number with `share_count` (V24). Each claim takes a number of them and is
+  charged for those: 2 of 4 shares is half the line. Shares nobody took stay
+  unallocated.
 
-Selection is a full replacement. An empty item set is valid and means the
-participant currently claims nothing.
+Setting a `share_count` turns the equal claims already on that line into one share
+each. If there are fewer shares than people already have, the edit is refused with
+`ERR_BILL_ITEM_TAKEN_409` and nothing is saved.
+
+An item is `taken` when nobody else can pick it: every share is claimed, or people
+marked as paid had all of it.
+
+## One tap is one save
+
+`PATCH /guest/bills/{shareToken}/picks` takes one item and how many shares of it this
+person has now; 0 puts it back. It answers with the items as they are and what the
+person owes, so the page has nothing to work out and there is no save button.
+
+The first version sent a person's whole selection with the bill version it was based
+on, and refused it if anyone had saved in between. With 14 friends at one table, half
+of the saves were refused (10 of 20 on 25 December 2026). Naming one person and one
+item removes the conflict: two people can only compete for the same last share, and
+then the second one is told it is taken. Sending the same tap twice changes nothing.
+
+`GET /guest/bills/{shareToken}/picks` answers the same for a page that is already open,
+and `GET /guest/bills/{shareToken}/events` tells it when to ask. An event says only
+that something changed, never what or who.
 
 The owner is not automatically a participant and does not absorb unallocated
 balances. Unallocated value remains explicit.
@@ -104,8 +125,16 @@ own expenses, and can be repeated safely:
 ## Item edits, added people and who paid (V24)
 
 `PATCH /bills/{id}/items` saves the owner's edits to several lines at once: name,
-price, number of shares, and who has how many. `shares` replaces everyone's claims
-on that line. Either all of it is saved or none of it.
+price, number of shares, and who has how many. `shares` names only the people whose
+part changes; 0 takes someone off, and everyone else keeps theirs. Either all of it is
+saved or none of it.
+
+- The owner can always add one more person: when people have more shares than the line,
+  it is split into that many. Taking that person off a full line undoes it, so a wrong
+  tap is one tap to fix.
+- `POST /bills/{id}/items` adds a line the scan missed, and `DELETE
+  /bills/{id}/items/{itemId}` removes one with everyone's picks of it. A split keeps at
+  least one line.
 
 - A new price moves the subtotal and total by the same amount. If the lines did
   not add up to the printed amounts before, the edit is fixing a misread line, so
@@ -125,7 +154,12 @@ they join as a second person.
 - The payer's saved QR belongs to them, so it is shown only after they say yes
   through `POST /bills/shared/{shareToken}/payer-qr`, and only to people who have
   joined the bill. They can stop showing it, and choosing another payer clears the
-  answer. A payer without an account has no QR to show.
+  answer.
+- A payer without an account cannot be asked, so the owner can add that friend's QR
+  with `PUT /bills/{id}/payer-qr` (V26). It belongs to that split only: people who
+  joined it can see it, it is deleted when another payer is chosen, when the payer
+  answers for themselves from an account, or within the hour after the guest link ends.
+  Duit stores and shows the picture and never makes or reads a payment code.
 - Only the bill's owner marks people paid.
 - When someone else paid, the owner's own spending is their share, and
   `transaction_spending.amount_myr` counts that share, not the whole bill.
@@ -135,20 +169,20 @@ they join as a second person.
 Every state-changing bill mutation locks the `bills` row first:
 
 - guest join;
-- guest selection replacement;
+- a guest's tap on one item;
 - owner paid/unpaid toggle;
 - owner payment QR assignment;
 - owner discount and item edits;
 - adding or removing someone by name;
-- choosing who paid, and the payer's answer about their QR.
+- choosing who paid, their QR, and the payer's answer about it.
 
 An edit that can move the recorded expense locks in the order receipt, expense,
 bill, which is the order creating a split uses.
 
-The service then validates status/expiry/revision, calculates one complete
-candidate allocation, validates paid freezes, persists complete derived state,
-increments `bills.allocation_version` once when the logical state changes, and
-commits.
+The service then validates status and expiry, calculates one complete allocation,
+saves the rows that changed, increments `bills.allocation_version` once when the
+logical state changes, and commits. The lock is held for a few milliseconds, so people
+tapping at the same moment wait for each other instead of being refused.
 
 Guest join requires `Idempotency-Key`. The raw key is never stored. The
 participant row stores SHA-256 hashes for `(bill_id, key)` and the canonical
@@ -156,11 +190,11 @@ join request. Repeating the same key and same display-name semantics returns
 the same participant token. Reusing the same key for a different canonical name
 returns `ERR_BILL_JOIN_IDEMPOTENCY_CONFLICT_409`.
 
-Selection, item edits, adding or removing someone, discounts, paid toggles and QR
-assignment require `expectedAllocationVersion`. Choosing who paid does not, because
-it changes nobody's share.
-Stale writes return `ERR_BILL_STALE_409` unless the request is an idempotent
-replay of the current state.
+No request sends the version back. Each one names exactly what it changes, so an old
+page cannot undo someone else's change by accident. The version only tells a page which
+of two answers is newer. The one place where the owner acts on an amount they saw is
+marking someone as paid: `amount` must still be what that person owes, or the request
+returns `ERR_BILL_STALE_409`.
 
 ## Paid snapshot
 
@@ -170,10 +204,16 @@ New paid rows store:
 - `paid_amount`;
 - `paid_allocation_version`.
 
-Paid participant allocations are frozen. A mutation that would change a paid
-participant's selected item IDs, per-claim amounts, subtotal share, tax share,
-service share or total owed is rejected with
-`ERR_BILL_PAID_ALLOCATION_CONFLICT_409`.
+Paid participants keep exactly these amounts while everyone else goes on picking, as
+described under allocation invariants. `ERR_BILL_PAID_ALLOCATION_CONFLICT_409` is
+returned only when a change is about them:
+
+- picking or putting back an item for someone marked as paid;
+- the price, number of shares or removal of an item they had, or adding someone to an
+  item they paid for in full;
+- a new price on a bill whose printed amounts never matched its lines, because that
+  difference is spread over everyone;
+- a discount, or another payer.
 
 Legacy `allocation_version = 0` bills are not mass-reallocated by migration. A
 legacy paid row without reliable paid snapshot metadata must be explicitly
