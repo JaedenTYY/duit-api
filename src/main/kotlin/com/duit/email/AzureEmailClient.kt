@@ -4,6 +4,8 @@ import com.duit.provider.ProviderFailure
 import com.duit.provider.ProviderFailureReason
 import com.duit.provider.ProviderHttp
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import kotlinx.coroutines.reactor.mono
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.http.MediaType
 import org.springframework.stereotype.Component
@@ -17,6 +19,14 @@ import java.util.Base64
 import java.util.Locale
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+
+private val log = LoggerFactory.getLogger(AzureEmailClient::class.java)
+
+/** For emails nobody waits for. A failure is logged without the address or the link. */
+fun inBackground(what: String, work: suspend () -> Unit) {
+    // shortcut: a restart in these few seconds loses the email; use an outbox table if that ever matters.
+    mono { work() }.subscribe({}, { log.warn("Could not send {}: {}", what, it.javaClass.simpleName) })
+}
 
 data class EmailMessage(val to: String, val subject: String, val plainText: String, val html: String)
 

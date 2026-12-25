@@ -70,6 +70,9 @@ enum class ErrorCode {
     ERR_AUTH_ORIGIN_403,
     ERR_AUTH_SESSION_SERVICE_503,
     ERR_AUTH_RESET_LINK_400,
+    ERR_AUTH_CONFIRM_LINK_400,
+    ERR_AUTH_EMAIL_UNCONFIRMED_403,
+    ERR_AUTH_WAITING_403,
     ERR_VALIDATION_001,
     ERR_BAD_REQUEST_001,
     ERR_NOT_FOUND_404,
@@ -264,6 +267,34 @@ class GlobalExceptionHandler : ResponseEntityExceptionHandler() {
         @Suppress("UNUSED_PARAMETER") ex: com.duit.auth.InvalidResetLinkException,
         exchange: ServerWebExchange
     ) = apiError(exchange, ErrorCode.ERR_AUTH_RESET_LINK_400, "This reset link has expired or was already used")
+
+    @ExceptionHandler(com.duit.auth.InvalidConfirmationLinkException::class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    fun handleInvalidConfirmationLink(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.auth.InvalidConfirmationLinkException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_AUTH_CONFIRM_LINK_400, "This link has expired")
+
+    @ExceptionHandler(com.duit.auth.EmailNotConfirmedException::class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    fun handleEmailNotConfirmed(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.auth.EmailNotConfirmedException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_AUTH_EMAIL_UNCONFIRMED_403, "Confirm your email first")
+
+    @ExceptionHandler(com.duit.auth.WaitingForApprovalException::class)
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    fun handleWaitingForApproval(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.auth.WaitingForApprovalException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_AUTH_WAITING_403, "Your request to join hasn't been approved yet")
+
+    @ExceptionHandler(com.duit.auth.AccessRequestNotFoundException::class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    fun handleAccessRequestNotFound(
+        @Suppress("UNUSED_PARAMETER") ex: com.duit.auth.AccessRequestNotFoundException,
+        exchange: ServerWebExchange
+    ) = apiError(exchange, ErrorCode.ERR_NOT_FOUND_404, "Resource not found")
 
     @ExceptionHandler(RefreshSessionUnavailableException::class)
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)

@@ -1,5 +1,6 @@
 package com.duit.auth
 
+import com.duit.email.AzureEmailClient
 import com.duit.privacy.LegalDocumentService
 import com.duit.user.User
 import com.duit.user.UserRepository
@@ -20,10 +21,13 @@ class AuthService(
     private val refreshSessionService: RefreshSessionService,
     private val passwordEncoder: PasswordEncoder,
     private val legalDocuments: LegalDocumentService,
+    private val email: AzureEmailClient,
+    private val beta: BetaAccess,
     private val clock: Clock
 ) {
+    /** Null when the person must confirm their email or wait for an approval first. */
     @Transactional
-    suspend fun register(request: RegisterRequest): RefreshSessionResult {
+    suspend fun register(request: RegisterRequest): RefreshSessionResult? {
         val normalizedEmail = EmailAddress.normalize(request.email)
         if (userRepository.existsByEmail(normalizedEmail)) {
             throw EmailAlreadyExistsException("An account with this email already exists")
@@ -34,7 +38,9 @@ class AuthService(
                 User(
                     email = normalizedEmail,
                     passwordHash = encodePassword(request.password),
-                    fullName = request.fullName.trim()
+                    fullName = request.fullName.trim(),
+                    // Only an open copy of Duit with no email to confirm through, such as a local one, lets people straight in.
+                    approvedAt = if (beta.inviteOnly || email.enabled) null else clock.instant()
                 )
             )
         } catch (ex: RuntimeException) {
@@ -46,7 +52,7 @@ class AuthService(
         // Same transaction as the account: no account without both confirmations, and none recorded without an account.
         legalDocuments.confirm(requireNotNull(user.id), request)
 
-        return refreshSessionService.start(user)
+        return if (user.approvedAt == null) null else refreshSessionService.start(user)
     }
 
     suspend fun login(request: LoginRequest): RefreshSessionResult {
@@ -60,6 +66,11 @@ class AuthService(
 
         if (!matchesPassword(request.password, user.passwordHash)) {
             throw InvalidCredentialsException("Invalid email or password")
+        }
+
+        // After the password, so only the account's own person learns that it is waiting.
+        if (user.approvedAt == null) {
+            throw if (user.emailConfirmedAt == null && email.enabled) EmailNotConfirmedException() else WaitingForApprovalException()
         }
 
         return refreshSessionService.start(user)

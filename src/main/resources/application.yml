@@ -120,6 +120,10 @@ app:
   legal:
     operator-name: ${LEGAL_OPERATOR_NAME:}
     contact-email: ${LEGAL_CONTACT_EMAIL:}
+  # Sign-up is a request that an approver answers. Approvers sign in with one of these addresses, comma separated.
+  beta:
+    invite-only: ${BETA_INVITE_ONLY:true}
+    approver-emails: ${BETA_APPROVER_EMAILS:}
   auth-session:
     key-secret: ${REFRESH_SESSION_KEY_SECRET}
     retry-encryption-key: ${REFRESH_RETRY_ENCRYPTION_KEY}

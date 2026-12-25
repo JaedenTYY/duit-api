@@ -61,6 +61,9 @@ class RefreshSessionWebFluxIntegrationTest {
     @MockkBean
     private lateinit var passwordResetService: PasswordResetService
 
+    @MockkBean(relaxUnitFun = true)
+    private lateinit var accountAccess: AccountAccessService
+
     @MockkBean
     private lateinit var jwtService: JwtService
 

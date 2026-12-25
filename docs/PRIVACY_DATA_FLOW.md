@@ -18,7 +18,8 @@ is on. Dashed arrows do not depend on a permission.
 | Email text to Gemini | Sender, subject, date and text | `gmail_import`, checked for each email | Recognised identifiers in subject and text |
 | Weekly totals to Gemini | Totals, categories, shops, largest payments, shared-bill totals | `weekly_insight` | Name, email and friends' names are never added |
 | Files to Google Drive | Receipt photos or an expense Sheet, in the person's own Drive | `drive_storage` and a Google sign-in | Nothing |
-| Password reset to Azure email | Email address and reset link | No. The person asks for it | Nothing |
+| Account emails to Azure email | Email address and the link: confirm an address, reset a password, or a request was approved | No. The person signs up or asks for it | Nothing |
+| Request to join, to the approver through Azure email | Name and email address | No. The person asks to join | Nothing |
 | Font request to Google Fonts | IP address and browser details | No | Nothing |
 
 Image processing and text processing are separate steps with separate
@@ -30,6 +31,8 @@ already received.
 - Unusual-spending checks run on Duit's server.
 - Shop matching with embeddings is switched off, and no text is sent for it.
 - Bill splitting and settlement use only the database.
+- The owner's page at `/admin` shows account totals, request counts and errors.
+  It names nobody except the people waiting to join.
 
 ## Guests
 

@@ -99,7 +99,7 @@ class RateLimitWebFilter(
                 )
             )
         }
-        if (method == HttpMethod.POST && path.startsWith("/auth/password-reset/")) {
+        if (method == HttpMethod.POST && (path.startsWith("/auth/password-reset/") || path.startsWith("/auth/email-confirmation/"))) {
             return Mono.just(
                 listOf(
                     PolicySelection(

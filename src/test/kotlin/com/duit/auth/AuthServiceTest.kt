@@ -1,5 +1,6 @@
 package com.duit.auth
 
+import com.duit.email.AzureEmailClient
 import com.duit.user.User
 import com.duit.user.UserRepository
 import com.duit.privacy.LegalDocumentService
@@ -9,7 +10,9 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder
 import java.time.Clock
 import java.time.Duration
@@ -27,14 +30,8 @@ class AuthServiceTest {
     private val refreshSessionService = mockk<RefreshSessionService>(relaxed = true)
     private val passwordEncoder = BCryptPasswordEncoder(4)
     private val legalDocuments = mockk<LegalDocumentService>(relaxed = true)
-    private val service = AuthService(
-        userRepository,
-        jwtService,
-        refreshSessionService,
-        passwordEncoder,
-        legalDocuments,
-        clock
-    )
+    private val email = mockk<AzureEmailClient> { every { enabled } returns true }
+    private val service = serviceWith(beta())
     private val testPassword = listOf("correct", "horse").joinToString("-")
 
     @Test
@@ -45,21 +42,38 @@ class AuthServiceTest {
         coEvery { userRepository.save(any()) } returns savedUser
         coEvery { refreshSessionService.start(savedUser) } returns refreshSession(issued)
 
-        val response = service.register(
-            RegisterRequest(
-                email = " Person@Example.Test ",
-                password = testPassword,
-                fullName = "Test Person",
-                acceptedTermsVersion = "1.0",
-                acknowledgedPrivacyVersion = "1.0"
-            )
-        )
+        every { email.enabled } returns false
+        val response = requireNotNull(serviceWith(beta(inviteOnly = false)).register(registration()))
 
         assertEquals(issued.token, response.auth.token)
         assertEquals(issued.expiresAt, response.auth.expiresAt)
         coVerify(exactly = 1) {
-            userRepository.save(match { it.email == "person@example.test" })
+            userRepository.save(match { it.email == "person@example.test" && it.approvedAt == now })
         }
+    }
+
+    @Test
+    fun `sign-up waits without a session when invite-only or when the email can be confirmed`() = runBlocking<Unit> {
+        coEvery { userRepository.existsByEmail(any()) } returns false
+        coEvery { userRepository.save(any()) } answers { firstArg<User>().copy(id = userId) }
+        for (inviteOnly in listOf(true, false)) for (emailOn in listOf(true, false)) {
+            if (!inviteOnly && !emailOn) continue
+            every { email.enabled } returns emailOn
+            assertNull(serviceWith(beta(inviteOnly)).register(registration()))
+        }
+        coVerify(exactly = 0) { refreshSessionService.start(any()) }
+    }
+
+    @Test
+    fun `someone waiting is told why, but only with the right password`() = runBlocking<Unit> {
+        val waiting = user(requireNotNull(passwordEncoder.encode(testPassword))).copy(approvedAt = null)
+        coEvery { userRepository.findByEmail("person@example.test") } returns waiting
+        assertThrows<EmailNotConfirmedException> { service.login(LoginRequest("person@example.test", testPassword)) }
+        assertThrows<InvalidCredentialsException> { service.login(LoginRequest("person@example.test", "wrong")) }
+
+        coEvery { userRepository.findByEmail("person@example.test") } returns waiting.copy(emailConfirmedAt = now)
+        assertThrows<WaitingForApprovalException> { service.login(LoginRequest("person@example.test", testPassword)) }
+        coVerify(exactly = 0) { refreshSessionService.start(any()) }
     }
 
     @Test
@@ -117,6 +131,8 @@ class AuthServiceTest {
             refreshSessionService,
             passwordEncoder,
             legalDocuments,
+            email,
+            beta(),
             Clock.fixed(now, ZoneOffset.UTC)
         )
 
@@ -141,6 +157,8 @@ class AuthServiceTest {
             refreshSessionService,
             passwordEncoder,
             legalDocuments,
+            email,
+            beta(),
             Clock.fixed(currentTime, ZoneOffset.UTC)
         )
         val validated = validatedToken(nominalExpiry, acceptedUntil)
@@ -152,11 +170,25 @@ class AuthServiceTest {
         }
     }
 
+    private fun beta(inviteOnly: Boolean = true) = BetaAccess(inviteOnly, "")
+
+    private fun serviceWith(beta: BetaAccess) =
+        AuthService(userRepository, jwtService, refreshSessionService, passwordEncoder, legalDocuments, email, beta, clock)
+
+    private fun registration() = RegisterRequest(
+        email = " Person@Example.Test ",
+        password = testPassword,
+        fullName = "Test Person",
+        acceptedTermsVersion = "1.0",
+        acknowledgedPrivacyVersion = "1.0"
+    )
+
     private fun user(passwordHash: String = "unused-hash") = User(
         id = userId,
         email = "person@example.test",
         passwordHash = passwordHash,
         fullName = "Test Person",
+        approvedAt = now,
         createdAt = now,
         updatedAt = now
     )
