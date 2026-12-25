@@ -70,7 +70,28 @@ data class PasswordResetRequest(
     override fun toString() = "PasswordResetRequest(redacted)"
 }
 
+data class EmailConfirmationRequest(
+    @field:NotBlank(message = "Confirmation link is required")
+    @field:Size(max = 100, message = "Confirmation link is not valid")
+    val token: String
+) {
+    override fun toString() = "EmailConfirmationRequest(redacted)"
+}
+
 // ── Response DTOs ───────────────────────────────────────────────────────────
+
+enum class RegistrationStatus { signed_in, confirm_email, waiting }
+
+data class RegistrationResponse(
+    @field:Schema(description = "What the person does next. Only signed_in comes with a session.")
+    val status: RegistrationStatus,
+    val session: AuthResponse?
+)
+
+data class EmailConfirmationResponse(
+    @field:Schema(description = "True when an approver still has to let this person in.")
+    val waiting: Boolean
+)
 
 data class AuthResponse(
     @field:Schema(description = "Short-lived JWT access token. Clients must keep it in memory only.")

@@ -393,11 +393,13 @@ operations. Confirm one trusted credentialed preflight and one rejected
 untrusted origin after restarting the API. Caddy reaches the API on the
 private Compose network. PostgreSQL, Redis and optional OCR stay private.
 
-### Password reset email
+### Account emails
 
 Create an Azure Communication Services resource with a verified, linked email
 domain, then add its endpoint, access key and sender. With all four blank, the
-request endpoint answers `503` and everything else works.
+password reset endpoint answers `503`, addresses are not confirmed, and
+everything else works. The confirmation, approval and request pages use the site
+in `PASSWORD_RESET_URL`.
 
 ```dotenv
 AZURE_EMAIL_ENDPOINT=https://NAME.asiapacific.communication.azure.com
@@ -408,11 +410,35 @@ PASSWORD_RESET_URL=https://app.example.com/reset-password
 
 See [Browser session security](SESSION_SECURITY.md#password-reset).
 
+### Who can join
+
+Sign-up is a request to join. The person confirms their email address, then an
+approver lets them in or turns them down on `/admin`, with the email and password they
+already use. The page also shows request counts and errors. The app never links to it, and
+anyone else gets "not found".
+
+```dotenv
+BETA_INVITE_ONLY=true
+BETA_APPROVER_EMAILS=owner@example.com
+```
+
+An approver needs an account that is already let in. `V28__invite_only_sign_up.sql`
+lets in every account that exists when it runs, so on an existing deployment the
+owner only sets the address. On an empty one, sign up, then let yourself in once:
+
+```sql
+UPDATE users SET approved_at = NOW() WHERE email = 'owner@example.com';
+```
+
+`BETA_INVITE_ONLY=false` opens sign-up to everyone: a confirmed address is then
+enough. See [Joining](SESSION_SECURITY.md#joining).
+
 ### Terms, Privacy Notice and permissions
 
 `V23__legal_documents_and_consent.sql` publishes version 1.0 of both documents,
-`V25__privacy_notice_1_1.sql` publishes Privacy Notice 1.1, and
-`V26__one_split_payer_qr.sql` publishes 1.2. After each release with a new notice, every
+`V25__privacy_notice_1_1.sql` publishes Privacy Notice 1.1,
+`V26__one_split_payer_qr.sql` publishes 1.2, and
+`V28__invite_only_sign_up.sql` publishes 1.3. After each release with a new notice, every
 signed-in person is asked once to read it.
 Set who runs this copy of Duit; the pages show it to everyone:
 

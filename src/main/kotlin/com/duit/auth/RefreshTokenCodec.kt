@@ -71,6 +71,8 @@ class RefreshTokenCodec(
 
     fun resetKey(token: String): String = "duit:password-reset:${hmac("password-reset\u0000$token")}"
 
+    fun confirmKey(token: String): String = "duit:email-confirmation:${hmac("email-confirmation\u0000$token")}"
+
     fun passwordFingerprint(passwordHash: String): String = hmac("password-fingerprint\u0000$passwordHash")
 
     private fun randomUrlSafe(size: Int): String =

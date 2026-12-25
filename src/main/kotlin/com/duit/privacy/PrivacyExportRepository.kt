@@ -26,7 +26,9 @@ data class ExportProfile(
     val createdAt: Instant,
     val updatedAt: Instant,
     val financialHabits: FinancialHabitsResponse? = null,
-    val weeklyInsightSchedule: InsightSchedulePreference? = null
+    val weeklyInsightSchedule: InsightSchedulePreference? = null,
+    val emailConfirmedAt: Instant? = null,
+    val approvedAt: Instant? = null
 )
 
 data class ExportTransaction(
@@ -231,6 +233,7 @@ class PrivacyExportRepository(
     fun profile(userId: UUID): Mono<ExportProfile> = databaseClient.sql(
         """
         SELECT u.id, u.email, u.full_name, u.preferred_currency, u.is_active, u.created_at, u.updated_at,
+               u.email_confirmed_at, u.approved_at,
                w.time_zone AS weekly_zone, w.enabled AS weekly_enabled
         FROM users u LEFT JOIN weekly_insight_schedules w ON w.user_id = u.id
         WHERE u.id = :userId
@@ -242,7 +245,9 @@ class PrivacyExportRepository(
             instant(row, "created_at"), instant(row, "updated_at"),
             weeklyInsightSchedule = row.get("weekly_zone", String::class.java)?.let {
                 InsightSchedulePreference(bool(row, "weekly_enabled"), it)
-            }
+            },
+            emailConfirmedAt = row.get("email_confirmed_at", Instant::class.java),
+            approvedAt = row.get("approved_at", Instant::class.java)
         )
     }.one().flatMap { profile ->
         financialHabitsRepository.findByUserId(userId)

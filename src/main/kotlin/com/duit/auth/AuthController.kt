@@ -2,6 +2,7 @@ package com.duit.auth
 
 import com.duit.common.ApiResponse
 import com.duit.common.toApiResponse
+import com.duit.email.AzureEmailClient
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.security.core.Authentication
@@ -15,6 +16,7 @@ import com.duit.ratelimit.RateLimitSubject
 import com.duit.ratelimit.RateLimitSubjectTypes
 import kotlinx.coroutines.reactor.awaitSingle
 import reactor.core.publisher.Mono
+import java.util.Optional
 import java.util.UUID
 import io.swagger.v3.oas.annotations.Operation
 import io.swagger.v3.oas.annotations.security.SecurityRequirements
@@ -26,7 +28,9 @@ class AuthController(
     private val rateLimitCoordinator: RateLimitCoordinator,
     private val clientIpResolver: ClientIpResolver,
     private val refreshCookieManager: RefreshCookieManager,
-    private val passwordResetService: PasswordResetService
+    private val passwordResetService: PasswordResetService,
+    private val accountAccess: AccountAccessService,
+    private val email: AzureEmailClient
 ) {
     @GetMapping("/csrf")
     @SecurityRequirements
@@ -50,23 +54,29 @@ class AuthController(
     @ResponseStatus(HttpStatus.CREATED)
     @SecurityRequirements
     @Operation(
-        summary = "Register and start a browser session",
-        description = "Returns a short-lived access token and sets an opaque HttpOnly refresh cookie. " +
-            "The refresh token is never returned in JSON."
+        summary = "Ask to join",
+        description = "While Duit is invite-only this makes an account that cannot sign in until the email address is " +
+            "confirmed and an approver lets the person in. Otherwise it starts a browser session like signing in does."
     )
     suspend fun register(
         @Valid @RequestBody request: RegisterRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<AuthResponse> {
+    ): ApiResponse<RegistrationResponse> {
         val subject = authIdentity(request.email, exchange)
         val session = rateLimitCoordinator.protectSuspend(
             RateLimitPolicyNames.REGISTER_IDENTITY,
             subject
         ) {
-            authService.register(request)
+            Optional.ofNullable(authService.register(request))
+        }.orElse(null)
+        if (session == null) {
+            // After the transaction, so a sign-up that failed never sends a link.
+            accountAccess.requestLink(request.email)
+            val status = if (email.enabled) RegistrationStatus.confirm_email else RegistrationStatus.waiting
+            return RegistrationResponse(status, null).toApiResponse(exchange)
         }
         refreshCookieManager.write(exchange, session)
-        return session.auth.toApiResponse(exchange)
+        return RegistrationResponse(RegistrationStatus.signed_in, session.auth).toApiResponse(exchange)
     }
 
     @PostMapping("/login")
@@ -160,6 +170,30 @@ class AuthController(
         passwordResetService.notifyChanged(passwordResetService.reset(request.token, request.password))
         return PasswordResetResponse("Password changed. Sign in with the new password").toApiResponse(exchange)
     }
+
+    @PostMapping("/email-confirmation/request")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @SecurityRequirements
+    @Operation(
+        operationId = "requestEmailConfirmation",
+        summary = "Email the confirmation link again",
+        description = "Gives the same answer whether or not the email is waiting to be confirmed."
+    )
+    suspend fun requestEmailConfirmation(@Valid @RequestBody request: PasswordResetLinkRequest) =
+        rateLimitCoordinator.protectSuspend(
+            RateLimitPolicyNames.PASSWORD_RESET_EMAIL,
+            // Its own bucket, so asking for this link never uses up someone's password resets.
+            RateLimitSubject(RateLimitSubjectTypes.EMAIL, "confirm|${EmailAddress.normalize(request.email)}")
+        ) { accountAccess.requestLink(request.email) }
+
+    @PostMapping("/email-confirmation/confirm")
+    @SecurityRequirements
+    @Operation(operationId = "confirmEmail", summary = "Confirm an email address with the link that was sent to it")
+    suspend fun confirmEmail(
+        @Valid @RequestBody request: EmailConfirmationRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<EmailConfirmationResponse> =
+        EmailConfirmationResponse(accountAccess.confirm(request.token)).toApiResponse(exchange)
 
     private fun authIdentity(email: String, exchange: ServerWebExchange) =
         RateLimitSubject(

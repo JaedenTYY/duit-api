@@ -157,6 +157,30 @@ Logout uses `auth-logout-ip`. Limiter identities are HMAC-derived; cookie
 values never appear in Redis keys, logs, metrics, or errors. These operations
 fail closed when Redis is unavailable.
 
+## Joining
+
+`POST /auth/register` starts a session only when `BETA_INVITE_ONLY` is false and
+no email service is set, such as on a local copy. Otherwise it returns no session
+and no cookie, and `users.approved_at` stays empty until the account is let in.
+
+- Signing in checks the password first, then answers `403` with
+  `ERR_AUTH_EMAIL_UNCONFIRMED_403` or `ERR_AUTH_WAITING_403`. A wrong password
+  gives the usual answer, so nobody else learns that an account is waiting.
+- The confirmation link is on the web app's site, with the code after `#`. Redis
+  keeps an HMAC of the 256-bit code and the user ID for 24 hours. Opening the
+  link twice gives the same answer.
+- The first confirmation emails everyone in `BETA_APPROVER_EMAILS`. They answer
+  through `/access-requests`. That and `/system/overview` are `404` for anyone else, and
+  the approver is looked up again on every request. An approver must be
+  let in like anyone else, so signing up with an approver's address gives nothing.
+- Declining deletes the account that is waiting. It cannot touch one that was let
+  in. The person is not told.
+- With `BETA_INVITE_ONLY=false`, confirming the address lets the person in.
+
+Known limits: sign-up still answers `409` for an address that has an account, as
+before. A request that nobody answers is kept until someone does. Guests on a
+split link need no account, so none of this applies to them.
+
 ## Password reset
 
 `POST /auth/password-reset/request` gives the same `202` for every address and

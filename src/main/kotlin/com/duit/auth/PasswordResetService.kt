@@ -2,13 +2,12 @@ package com.duit.auth
 
 import com.duit.email.AzureEmailClient
 import com.duit.email.duitEmail
+import com.duit.email.inBackground
 import com.duit.provider.ProviderFailure
 import com.duit.provider.ProviderFailureReason
 import com.duit.user.UserRepository
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
-import kotlinx.coroutines.reactor.mono
-import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate
 import org.springframework.security.crypto.password.PasswordEncoder
@@ -80,11 +79,6 @@ class PasswordResetService(
         return user.email
     }
 
-    private fun inBackground(what: String, work: suspend () -> Unit) {
-        // shortcut: a restart in these few seconds loses the email; use an outbox table if that ever matters.
-        mono { work() }.subscribe({}, { log.warn("Could not send {}: {}", what, it.javaClass.simpleName) })
-    }
-
     private fun linkEmail(to: String, link: String) = duitEmail(
         to = to,
         title = "Reset your Duit password",
@@ -103,7 +97,6 @@ class PasswordResetService(
 
     companion object {
         val LINK_TTL: Duration = Duration.ofMinutes(30)
-        private val log = LoggerFactory.getLogger(PasswordResetService::class.java)
     }
 }
 

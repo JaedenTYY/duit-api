@@ -10,7 +10,7 @@ and delete extractions" action to prevent provider replay.
 ## Scope and claims
 
 This document records the behavior implemented in Duit's database schema
-(through V26) and current application code. The controls mapped to each PDPA
+(through V29) and current application code. The controls mapped to each PDPA
 principle are in [`PDPA_IMPLEMENTATION.md`](PDPA_IMPLEMENTATION.md). It is an engineering inventory and
 operations guide. It is not a claim of GDPR or Malaysian PDPA compliance, a
 legal right-to-erasure certification, or regulatory approval. Account deletion
@@ -221,7 +221,7 @@ account deletion.
 | Qwen | Receipt, statement and Gmail JSON providers; extracted OCR/statement/eReceipt text | HTTPS WebClient with provider API key; no explicit per-request timeout is currently configured | Parsed business fields persist; provider bodies/errors are not logged |
 | Gemini | `GeminiAiExtractionProvider`; extracted receipt OCR text | HTTPS WebClient; receipt request timeout defaults to 30 seconds | Parsed receipt data persists; response/error bodies are not logged |
 | Claude | Receipt, statement and Gmail JSON providers; extracted source text | HTTPS WebClient with `x-api-key`; no explicit per-request timeout is currently configured | Parsed business fields persist; provider bodies/errors are not logged |
-| Azure Communication Services | `AzureEmailClient.send`; account email address and the password reset or password changed message | HTTPS WebClient signed with the resource key; 20 seconds, never retried | Nothing is stored by Duit. Failures are logged without the address, the link or the provider response |
+| Azure Communication Services | `AzureEmailClient.send`; account email address and the confirmation, approval, password reset or password changed message. Approvers get the name and address of each person asking to join | HTTPS WebClient signed with the resource key; 20 seconds, never retried | Nothing is stored by Duit. Failures are logged without the address, the link or the provider response |
 
 Apart from Azure Communication Services, which needs the address to deliver to,
 provider requests do not add user UUIDs, Duit account email, JWTs, refresh
@@ -258,6 +258,10 @@ legacy V1–V11 values remain personal data and are included in export/deletion.
 | Refresh family and consumed set | Configured absolute family timeout, 30 days by default |
 | Duplicate refresh retry value | 30 seconds by default, encrypted |
 | Password reset link (HMAC, user ID and password fingerprint) | 30 minutes |
+| Email confirmation link (HMAC and user ID) | 24 hours |
+| Request to join | A user row without `approved_at`, kept until it is answered. Declining deletes it with its confirmations |
+| Daily request counts (`system_request_counts`) | 90 days. No user, IP address or real path |
+| Error records (`system_errors`) | 30 days. No user, IP address, real path or error text |
 | Gmail OAuth state | 10 minutes and one-time consumption |
 | Deletion marker | Maximum of refresh absolute timeout and access-token lifetime plus skew |
 | Expired guest bill access | Guest access is denied according to `bills.expires_at`; expiry does not physically delete the bill, items, participants or claims |

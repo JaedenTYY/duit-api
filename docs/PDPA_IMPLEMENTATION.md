@@ -24,6 +24,14 @@ Related documents: [requirements and tests](PDPA_REQUIREMENTS_TRACEABILITY.md),
 | Data Integrity (s11) | The person checks extracted details before they are saved and can edit an expense later. | `ReceiptReviewStep.vue`, transaction editing |
 | Access (s12) | Download My Data returns the account's records, now with the consent history. Other corrections go to the operator. | `PrivacyExportService`, `PrivacySettingsView.vue` |
 
+The owner's page at `/admin` follows the same principles. It counts accounts and
+reads `system_request_counts` and `system_errors`, and it never opens a table that
+holds expenses, bills, receipts or statements. Those two tables have no column for a
+person, an IP address or an amount. A request is stored as its pattern, such as
+`/bills/{id}`, and an error as its class, code line and fixed wording, because an
+error's own text can quote what someone typed. The names and addresses of people
+waiting to join are the only personal data on the page. `SystemLog`, `SystemOverview`.
+
 Two amendments that matter for a real launch are operator duties, not code:
 appointing a data protection officer where the thresholds are met (s12A), and
 telling the Commissioner about a breach within 72 hours (s12B). Neither has been
@@ -48,6 +56,8 @@ existing table and creates no records for existing accounts.
 `V25__privacy_notice_1_1.sql` publishes Privacy Notice 1.1, which adds who sees what
 when a friend paid the bill. `V26__one_split_payer_qr.sql` publishes 1.2, which adds the
 QR an owner can put on one bill for a friend without an account.
+`V28__invite_only_sign_up.sql` publishes 1.3, which says who sees a request to join and
+that addresses are confirmed.
 
 ![Entity relationship diagram of the new tables](pdpa/erd-legal-and-consent.png)
 
@@ -104,7 +114,7 @@ Vision and Vertex AI keep their separate credentials.
 | Before | After |
 |---|---|
 | Sign-up collected a name, email and password with no notice | Two separate, unticked confirmations with the documents one tap away |
-| No Terms or Privacy Notice | Terms 1.0 and Privacy Notice 1.2, in English and Bahasa Malaysia |
+| No Terms or Privacy Notice | Terms 1.0 and Privacy Notice 1.3, in English and Bahasa Malaysia |
 | Choosing a receipt or statement sent it to Google | Nothing is sent until the person allows that purpose, in the app and in the API |
 | Scheduled Gmail sync and weekly reviews ran when switched on | They also skip anyone without permission |
 | No record of choices | Append-only history the person can read and download |
@@ -115,6 +125,7 @@ Vision and Vertex AI keep their separate credentials.
 
 Technical:
 
+- The owner's page is protected by a password only. There is no second sign-in step.
 - A receipt photo goes to Google Vision whole. Redaction cannot change it.
 - Redaction uses patterns. It misses names, addresses and unusual formats. Its
   effect on live AI accuracy was not measured.

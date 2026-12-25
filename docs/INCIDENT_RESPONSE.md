@@ -16,6 +16,9 @@ Use fixed public categories only: `configuration`, `busy`, `safety`,
 database URLs, Blob URLs with credentials, IDs, emails, financial data, receipt
 text and Gmail content out of incident channels.
 
+The owner's page at `/admin` lists the errors of the last 30 days. Each failed request has
+a reference, which is the `requestId` in the server log.
+
 ## Failure and threat matrix
 
 | Scenario | Prevention | Detection | Recovery | Completion evidence | Residual risk |

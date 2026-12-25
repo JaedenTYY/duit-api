@@ -19,6 +19,11 @@ data class User(
     val preferredCurrency: String = "MYR",
     @Column("is_active")
     val isActive: Boolean = true,
+    @Column("email_confirmed_at")
+    val emailConfirmedAt: Instant? = null,
+    /** Null until an approver lets this person in. Nobody signs in without it. */
+    @Column("approved_at")
+    val approvedAt: Instant? = null,
     @Column("created_at")
     val createdAt: Instant = Instant.now(),
     @Column("updated_at")

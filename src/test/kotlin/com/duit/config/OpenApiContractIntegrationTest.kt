@@ -64,6 +64,8 @@ class OpenApiContractIntegrationTest {
             "/auth/csrf" to "get",
             "/auth/register" to "post",
             "/auth/login" to "post",
+            "/auth/email-confirmation/request" to "post",
+            "/auth/email-confirmation/confirm" to "post",
             "/auth/refresh" to "post",
             "/auth/logout" to "post",
             "/gmail/callback" to "get",
@@ -90,6 +92,8 @@ class OpenApiContractIntegrationTest {
         listOf(
             "/transactions" to "get",
             "/bills/{id}" to "get",
+            "/access-requests" to "get",
+            "/access-requests/{id}/approve" to "post",
             "/privacy/export" to "post",
             "/legal/status" to "get",
             "/legal/acceptances" to "post",
