@@ -104,7 +104,7 @@ jobs:
         run: |
           docker buildx prune --all --force
           docker system df
-      - name: Run synthetic V1-V27 destructive restore drill
+      - name: Run synthetic V1-V29 destructive restore drill
         env:
           RESTORE_DRILL_RUN_ID: gha-${{ github.run_id }}-${{ github.run_attempt }}
           RESTORE_DRILL_API_IMAGE: duit-api:restore-drill
