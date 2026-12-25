@@ -148,11 +148,16 @@ Internet CIDR.
 | Account deletion user + IP | 2 / hour | — | 1 / — |
 | Gmail disconnect | 3 / hour | — | — |
 | Merchant semantic | 20 / hour | 100 | 1 / 2 |
-| Guest read IP | 120 / min | — | — |
-| Guest read token + IP | 60 / min | — | — |
-| Guest write IP | 30 / 5 min | — | — |
-| Guest write token + IP | 15 / 5 min | — | — |
-| Authenticated fallback | 120 / min | — | — |
+| Guest read IP | 2400 / min | — | — |
+| Guest read token + IP | 1200 / min | — | — |
+| Guest write IP | 1200 / 5 min | — | — |
+| Guest write token + IP | 600 / 5 min | — | — |
+| Authenticated fallback | 300 / min | — | — |
+
+The guest limits are sized for a table of friends on one Wi-Fi address: every tap
+on a split is one small write, and every open page then reads the split again, at
+most once a second. Guessing a link stays hopeless at that rate, because share
+tokens are long random values, and a split stops at 100 people.
 
 All values are configuration-backed and require tuning from production metrics.
 When rate limiting is enabled, startup validates that every built-in policy is

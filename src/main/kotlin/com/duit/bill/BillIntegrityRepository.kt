@@ -110,6 +110,36 @@ class BillIntegrityRepository(
         spec.fetch().rowsUpdated().awaitSingle()
     }
 
+    /** The QR the bill's owner added for a payer without an account. It stops with the guest link. */
+    suspend fun payerQr(payer: BillParticipant): String? =
+        databaseClient.sql(
+            """
+            SELECT qr.qr_image_url FROM bill_payer_qrs qr JOIN bills b ON b.id = qr.bill_id
+            WHERE qr.bill_id = :billId AND qr.participant_id = :participantId AND b.expires_at > NOW()
+            """.trimIndent()
+        ).bind("billId", payer.billId).bind("participantId", requireNotNull(payer.id))
+            .map { row, _ -> requireNotNull(row.get("qr_image_url", String::class.java)) }
+            .one()
+            .awaitSingleOrNull()
+
+    suspend fun addPayerQr(billId: UUID, participantId: UUID, qrImageUrl: String) {
+        databaseClient.sql(
+            "INSERT INTO bill_payer_qrs (bill_id, participant_id, qr_image_url) VALUES (:billId, :participantId, :qrImageUrl)"
+        ).bind("billId", billId).bind("participantId", participantId).bind("qrImageUrl", qrImageUrl)
+            .fetch().rowsUpdated().awaitSingle()
+    }
+
+    suspend fun removePayerQr(billId: UUID) {
+        databaseClient.sql("DELETE FROM bill_payer_qrs WHERE bill_id = :billId").bind("billId", billId)
+            .fetch().rowsUpdated().awaitSingle()
+    }
+
+    suspend fun removeEndedPayerQrs() {
+        databaseClient.sql(
+            "DELETE FROM bill_payer_qrs qr USING bills b WHERE b.id = qr.bill_id AND (b.expires_at <= NOW() OR b.status IN ('expired', 'closed'))"
+        ).fetch().rowsUpdated().awaitSingle()
+    }
+
     /** The rate its owner typed for the whole group, if any. */
     suspend fun groupFxRate(groupId: UUID): BigDecimal? =
         databaseClient.sql("SELECT fx_rate FROM split_groups WHERE id = :groupId AND fx_rate IS NOT NULL")

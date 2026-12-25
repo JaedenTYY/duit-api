@@ -35,9 +35,12 @@ class BillSecurityTest {
         val (bill, group, person) = List(3) { UUID.randomUUID() }
         for ((method, path) in listOf(
             HttpMethod.PATCH to "/bills/$bill/items",
+            HttpMethod.POST to "/bills/$bill/items",
+            HttpMethod.DELETE to "/bills/$bill/items/$person",
+            HttpMethod.PUT to "/bills/$bill/payer-qr",
             HttpMethod.PATCH to "/bills/$bill/payer",
             HttpMethod.POST to "/bills/$bill/participants",
-            HttpMethod.DELETE to "/bills/$bill/participants/$person?expectedAllocationVersion=1",
+            HttpMethod.DELETE to "/bills/$bill/participants/$person",
             HttpMethod.POST to "/bills/shared/any-link/payer-qr",
             HttpMethod.PATCH to "/split-groups/$group",
             HttpMethod.POST to "/split-groups/$group/members",

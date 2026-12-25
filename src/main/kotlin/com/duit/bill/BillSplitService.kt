@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
@@ -255,10 +256,18 @@ class BillSplitService(
         )
     }
 
-    /** The QR to pay with: the owner's own when they paid, otherwise the payer's saved one once they agreed to show it. */
-    private suspend fun shownQr(bill: Bill, payer: BillParticipant?): PaymentQrProfile? =
-        if (payer == null) bill.paymentQrProfileId?.let { paymentQrProfileRepository.findById(it) }
-        else bill.payerQrUserId?.takeIf { it == payer.linkedUserId }?.let { paymentQrProfileService.defaultOrSelectedProfile(it, null) }
+    /**
+     * The QR to pay with: the owner's own when they paid, the payer's saved one once they agreed to show it, or the
+     * one the owner added on this split for a payer who has no account.
+     */
+    private suspend fun shownQr(bill: Bill, payer: BillParticipant?): PaymentQrProfile? = when {
+        payer == null -> bill.paymentQrProfileId?.let { paymentQrProfileRepository.findById(it) }
+        payer.linkedUserId != null && payer.linkedUserId == bill.payerQrUserId ->
+            paymentQrProfileService.defaultOrSelectedProfile(payer.linkedUserId, null)
+        else -> billIntegrityRepository.payerQr(payer)?.let {
+            PaymentQrProfile(userId = bill.ownerUserId, provider = "Payment QR", displayName = payer.displayName, qrImageUrl = it)
+        }
+    }
 
     suspend fun getParticipants(ownerUserId: UUID, billId: UUID): List<BillParticipantResponse> {
         val bill = billRepository.findByIdAndOwnerUserId(billId, ownerUserId)
@@ -301,42 +310,20 @@ class BillSplitService(
         if (participant.isPaid == request.isPaid) {
             return participant.toResponse(snapshot(bill))
         }
-        ensureExpectedVersion(bill, request.expectedAllocationVersion)
-        val currentSnapshot = snapshot(bill)
-        val legacyPreparation = prepareLegacyAllocationIfRequired(bill, currentSnapshot)
-        val nextVersion = nextAllocationVersion(bill)
-        val now = billIntegrityRepository.currentTimestamp()
-        val participantAllocation = legacyPreparation.snapshot.allocation.participants[request.participantId]
-            ?: BillParticipantAllocation(zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount())
-        val updatedParticipant = if (request.isPaid) {
-            if (participantAllocation.totalOwed.signum() <= 0) {
-                throw BillValidationException("Participant total owed must be greater than zero before marking paid")
-            }
-            participant.copy(
-                isPaid = true,
-                paidAt = now,
-                paidAmount = participantAllocation.totalOwed,
-                paidAllocationVersion = nextVersion,
-                updatedAt = now
-            )
-        } else {
-            participant.copy(
-                isPaid = false,
-                paidAt = null,
-                paidAmount = null,
-                paidAllocationVersion = null,
-                updatedAt = now
-            )
+        val current = snapshot(bill)
+        val owed = current.allocation.participants.getValue(request.participantId).totalOwed
+        if (request.isPaid) {
+            if (owed.signum() <= 0) throw BillValidationException("Participant total owed must be greater than zero before marking paid")
+            // The owner confirms the amount on their screen, so it must still be that amount.
+            if (request.amount?.toBigDecimal()?.compareTo(owed) != 0) throw StaleBillException()
         }
-        persistAllocationRows(
-            participants = legacyPreparation.snapshot.participants.map {
-                if (it.id == request.participantId) updatedParticipant else it
-            },
-            candidateClaims = legacyPreparation.snapshot.claims,
-            allocation = legacyPreparation.snapshot.allocation,
-            now = now
+        val updated = participant.copy(
+            isPaid = request.isPaid,
+            paidAt = if (request.isPaid) billIntegrityRepository.currentTimestamp() else null,
+            paidAmount = owed.takeIf { request.isPaid },
+            paidAllocationVersion = nextAllocationVersion(bill).takeIf { request.isPaid }
         )
-        val savedBill = billRepository.save(bill.copy(allocationVersion = nextVersion, updatedAt = now))
+        val savedBill = reallocate(current, participants = current.participants.map { if (it.id == updated.id) updated else it })
         val savedParticipant = billParticipantRepository.findById(request.participantId)
             ?: throw ParticipantNotFoundException()
         return savedParticipant.toResponse(snapshot(savedBill))
@@ -357,33 +344,8 @@ class BillSplitService(
             paymentQrProfileRepository.findByIdAndUserId(it, ownerUserId)
                 ?: throw PaymentQrProfileNotFoundException()
         }
-        if (bill.paymentQrProfileId == qrProfile?.id) {
-            val snapshot = snapshot(bill)
-            return bill.toOwnerResponse(
-                snapshot.allocation, snapshot.items, qrProfile, participantResponses(snapshot), snapshot.inOwnerExpenses
-            )
-        }
-        ensureExpectedVersion(bill, request.expectedAllocationVersion)
-        val currentSnapshot = snapshot(bill)
-        val legacyPreparation = prepareLegacyAllocationIfRequired(bill, currentSnapshot)
-        val now = billIntegrityRepository.currentTimestamp()
-        persistAllocationRows(
-            participants = legacyPreparation.snapshot.participants,
-            candidateClaims = legacyPreparation.snapshot.claims,
-            allocation = legacyPreparation.snapshot.allocation,
-            now = now
-        )
-        val saved = billRepository.save(
-            bill.copy(
-                paymentQrProfileId = qrProfile?.id,
-                allocationVersion = nextAllocationVersion(bill),
-                updatedAt = now
-            )
-        )
-        val snapshot = snapshot(saved)
-        return saved.toOwnerResponse(
-            snapshot.allocation, snapshot.items, qrProfile, participantResponses(snapshot), snapshot.inOwnerExpenses
-        )
+        if (bill.paymentQrProfileId != qrProfile?.id) reallocate(snapshot(bill), bill.copy(paymentQrProfileId = qrProfile?.id))
+        return getOwnerBill(ownerUserId, billId)
     }
 
     /** Takes [SetBillDiscountRequest.discountAmount] off the whole bill, so the total is what was really paid. */
@@ -395,16 +357,12 @@ class BillSplitService(
         ensureOwnerMutationAllowed(bill)
         val discount = payableAmount(request.discountAmount, bill.currency, "discountAmount")
         if (bill.discountAmount.compareTo(discount) == 0) return getOwnerBill(ownerUserId, billId)
-        ensureExpectedVersion(bill, request.expectedAllocationVersion)
         val total = bill.totalAmount + bill.discountAmount - discount
         if (total.signum() <= 0) throw BillValidationException("The discount must be less than the bill total")
-
         val current = snapshot(bill)
-        prepareLegacyAllocationIfRequired(bill, current)
-        val discounted = bill.copy(totalAmount = total, discountAmount = discount)
-        val allocation = calculateCandidate(current.copy(bill = discounted), current.claims)
-        validatePaidFreeze(current, allocation, current.claims)
-        persistAllocations(discounted, current, current.claims, allocation, nextAllocationVersion(bill))
+        // A discount is for everyone, so it cannot be added around people who already paid.
+        if (current.paid.isNotEmpty()) throw BillPaidAllocationConflictException()
+        reallocate(current, bill.copy(totalAmount = total, discountAmount = discount))
         moveSourceExpense(expense, bill, total)
         return getOwnerBill(ownerUserId, billId)
     }
@@ -444,48 +402,134 @@ class BillSplitService(
 
     /** Saves the owner's edits to a bill's lines in one go: names, prices, how many shares, and who had them. */
     @Transactional
-    suspend fun updateItems(ownerUserId: UUID, billId: UUID, request: UpdateBillItemsRequest): BillResponse {
+    suspend fun updateItems(ownerUserId: UUID, billId: UUID, request: UpdateBillItemsRequest): BillResponse =
+        editItems(ownerUserId, billId) { current ->
+            val edits = request.items.associateBy { it.itemId }
+            if (edits.size != request.items.size || !current.itemsById.keys.containsAll(edits.keys)) {
+                throw BillValidationException("Each edited item must be on this bill, once")
+            }
+            val people = current.participants.map { requireNotNull(it.id) }.toSet()
+            if (!people.containsAll(edits.values.flatMap { it.shares.orEmpty().keys })) {
+                throw BillValidationException("Shares can only go to people on this bill")
+            }
+            var claims = current.claims
+            val items = current.items.map { item ->
+                val edit = edits[item.id] ?: return@map item
+                val edited = item.edited(edit, current.bill.currency)
+                if (edit.shares == null && edit.shareCount == null) return@map edited
+                val given = edit.shares.orEmpty()
+                val line = if (edit.shareCount == null) edited.splitFor(given, current) else edited
+                claims = line.share(given, claims)
+                line
+            }
+            items to claims
+        }
+
+    @Transactional
+    suspend fun addItem(ownerUserId: UUID, billId: UUID, request: AddBillItemRequest): BillResponse =
+        editItems(ownerUserId, billId) { current ->
+            val price = payableAmount(request.lineTotal, current.bill.currency, "lineTotal")
+            val item = BillItem(
+                billId = billId, name = request.name.trim(), quantity = BigDecimal.ONE, unitPrice = price, lineTotal = price
+            )
+            current.items + item to current.claims
+        }
+
+    @Transactional
+    suspend fun removeItem(ownerUserId: UUID, billId: UUID, itemId: UUID): BillResponse =
+        editItems(ownerUserId, billId) { current ->
+            if (itemId !in current.itemsById) throw BillValidationException("This item is not on this bill")
+            if (current.items.size == 1) throw BillValidationException("A split needs at least one item")
+            current.items.filterNot { it.id == itemId } to current.claims.filterNot { it.billItemId == itemId }
+        }
+
+    /** Every change to a bill's lines: works the total and everyone's share out again, and moves the recorded expense. */
+    private suspend fun editItems(
+        ownerUserId: UUID,
+        billId: UUID,
+        edit: (BillSnapshot) -> Pair<List<BillItem>, List<BillItemClaim>>
+    ): BillResponse {
         deletionGuard.ensureActiveSuspend(ownerUserId)
         val expense = lockSourceExpense(ownerUserId, billId)
         val bill = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId) ?: throw BillNotFoundException()
         ensureOwnerMutationAllowed(bill)
-        ensureExpectedVersion(bill, request.expectedAllocationVersion)
         val current = snapshot(bill)
-        prepareLegacyAllocationIfRequired(bill, current)
-
-        val edits = request.items.associateBy { it.itemId }
-        if (edits.size != request.items.size || !current.itemsById.keys.containsAll(edits.keys)) {
-            throw BillValidationException("Each edited item must be on this bill, once")
-        }
-        val people = current.participants.map { requireNotNull(it.id) }.toSet()
-        if (!people.containsAll(edits.values.flatMap { it.shares.orEmpty().keys })) {
-            throw BillValidationException("Shares can only go to people on this bill")
-        }
-        val items = current.items.map { item -> edits[item.id]?.let { item.edited(it, bill.currency) } ?: item }
-        val (replaced, kept) = current.claims.partition { edits[it.billItemId]?.shares != null }
-        val claims = kept.map { claim ->
-            // This line is counted in shares from now on, so whoever was sharing it equally has one of them.
-            if (claim.quantity == null && edits[claim.billItemId]?.shareCount != null) claim.copy(quantity = ONE_SHARE) else claim
-        } + edits.values.flatMap { edit ->
-            edit.shares.orEmpty().filterValues { it != 0 }.map { (participantId, shares) ->
-                BillItemClaim(
-                    participantId = participantId,
-                    billItemId = edit.itemId,
-                    billId = billId,
-                    quantity = shares.toBigDecimal().setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
-                )
-            }
-        }
-
+        val (edited, claims) = edit(current)
+        // A new line needs its ID before it can be shared out.
+        val items = edited.map { if (it == current.itemsById[it.id]) it else billItemRepository.save(it) }
         val priceChange = items.sumOf { it.lineTotal } - current.items.sumOf { it.lineTotal }
         val nextBill = if (priceChange.signum() == 0) bill else bill.repriced(current.allocation, priceChange)
-        val allocation = calculateCandidate(current.copy(bill = nextBill, items = items), claims)
-        validatePaidFreeze(current, allocation, claims)
-        billItemRepository.saveAll(items.filter { it.id in edits }).toList()
-        billItemClaimRepository.deleteAll(replaced)
-        persistAllocations(nextBill, current, claims, allocation, nextAllocationVersion(bill))
+        val totalFollows = nextBill.totalAmount.compareTo(bill.totalAmount + priceChange) == 0
+        ensurePaidPeopleKeepTheirs(current, items, claims, totalFollows)
+        reallocate(current, nextBill, items, claims = claims)
+        billItemRepository.deleteAll(current.items.filter { old -> items.none { it.id == old.id } })
         moveSourceExpense(expense, bill, nextBill.totalAmount)
         return getOwnerBill(ownerUserId, billId)
+    }
+
+    /**
+     * Someone marked as paid keeps the amount they paid, so other people's items can still change around them. Their own
+     * items cannot, and neither can a total that no longer follows its lines, because that is spread over everyone.
+     */
+    private fun ensurePaidPeopleKeepTheirs(
+        current: BillSnapshot,
+        items: List<BillItem>,
+        claims: List<BillItemClaim>,
+        totalFollows: Boolean
+    ) {
+        if (current.paid.isEmpty()) return
+        fun picks(from: List<BillItemClaim>) =
+            from.filter { it.participantId in current.paid }.map { Triple(it.participantId, it.billItemId, it.quantity) }.toSet()
+        val next = items.associateBy { it.id }
+        val theirLines = picks(current.claims).map { (_, itemId, _) -> itemId }.toSet()
+        val sameLines = theirLines.all { itemId ->
+            val line = current.itemsById.getValue(itemId)
+            next[itemId]?.let { it.lineTotal.compareTo(line.lineTotal) == 0 && it.shareCount == line.shareCount } == true
+        }
+        // Nothing is left on a line they paid for in full, so nobody can be added to it either.
+        val joinsPaidLine = claims.any { it.id == null && it.billItemId in theirLines && it.billItemId in current.allocation.takenItems }
+        if (!totalFollows || !sameLines || joinsPaidLine || picks(current.claims) != picks(claims)) {
+            throw BillPaidAllocationConflictException()
+        }
+    }
+
+    /**
+     * Gives people their shares of this line, 0 to take them off. Anyone not named keeps theirs. On a line that is counted
+     * in shares everyone has a number of them; a single dish is shared equally by whoever has it, until someone gets two.
+     */
+    private fun BillItem.share(given: Map<UUID, Int>, claims: List<BillItemClaim>): List<BillItemClaim> {
+        if (given.values.any { it !in 0..MAX_SHARES }) throw BillValidationException("Shares must be between 0 and $MAX_SHARES")
+        val counted = shares != null || given.values.any { it > 1 }
+        val (onLine, elsewhere) = claims.partition { it.billItemId == id }
+        val newcomers = (given.keys - onLine.map { it.participantId }.toSet())
+            .map { BillItemClaim(participantId = it, billItemId = requireNotNull(id), billId = billId) }
+        return elsewhere + (onLine + newcomers).filterNot { given[it.participantId] == 0 }.map { claim ->
+            val number = given[claim.participantId]?.toBigDecimal()?.setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
+            claim.copy(quantity = if (counted) number ?: claim.quantity ?: ONE_SHARE else null)
+        }
+    }
+
+    /**
+     * The owner can always add one more person: a line that is full is then split into one more share. Taking that person
+     * off again undoes it, unless someone already paid for their part of it.
+     */
+    private fun BillItem.splitFor(given: Map<UUID, Int>, current: BillSnapshot): BillItem {
+        val had = current.claims.filter { it.billItemId == id }.associate { it.participantId to (it.quantity ?: ONE_SHARE) }
+        val wanted = (had + given.mapValues { it.value.toBigDecimal() }).values.sumOf { it }
+        val ways = shares
+        val next = when {
+            ways == null -> if (given.values.any { it > 1 }) wanted else return this
+            wanted > ways -> wanted
+            ways > ownShares && had.values.sumOf { it } >= ways && had.keys.none { it in current.paid } -> wanted.max(ownShares)
+            else -> return this
+        }
+        return split(next.setScale(0, RoundingMode.CEILING).intValueExact())
+    }
+
+    private fun BillItem.split(ways: Int): BillItem {
+        if (ways > MAX_SHARES) throw BillValidationException("An item can have up to $MAX_SHARES shares")
+        // Its own number needs no count: one share of a single dish is just the dish, which people can still share equally.
+        return copy(shareCount = ways.takeUnless { it.toBigDecimal().compareTo(ownShares) == 0 })
     }
 
     private fun BillItem.edited(edit: UpdateBillItemRequest, currency: String): BillItem {
@@ -496,9 +540,8 @@ class BillSplitService(
             unitPrice = price?.let {
                 val unit = it.divide(quantity, FinancialDecimalPolicy.AMOUNT_SCALE, FinancialDecimalPolicy.ROUNDING_MODE)
                 FinancialDecimalPolicy.validateNonNegativeAmount(unit, "unitPrice")
-            } ?: unitPrice,
-            shareCount = edit.shareCount ?: shareCount
-        )
+            } ?: unitPrice
+        ).let { line -> edit.shareCount?.let { line.split(it) } ?: line }
     }
 
     /**
@@ -523,7 +566,6 @@ class BillSplitService(
         val bill = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId) ?: throw BillNotFoundException()
         ensureOwnerMutationAllowed(bill)
         if (bill.groupId != null) throw BillValidationException("Add people to the group, not to one of its bills")
-        ensureExpectedVersion(bill, request.expectedAllocationVersion)
         addParticipant(
             bill,
             BillParticipant(
@@ -541,11 +583,10 @@ class BillSplitService(
 
     /** Takes off someone the owner added by name. What they had is free to pick again. */
     @Transactional
-    suspend fun removeNamedParticipant(ownerUserId: UUID, billId: UUID, participantId: UUID, expectedAllocationVersion: Long): BillResponse {
+    suspend fun removeNamedParticipant(ownerUserId: UUID, billId: UUID, participantId: UUID): BillResponse {
         deletionGuard.ensureActiveSuspend(ownerUserId)
         val bill = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId) ?: throw BillNotFoundException()
         ensureOwnerMutationAllowed(bill)
-        ensureExpectedVersion(bill, expectedAllocationVersion)
         val participant = billParticipantRepository.findByIdAndBillId(participantId, billId) ?: throw ParticipantNotFoundException()
         if (!participant.isRemovableFrom(bill)) throw BillValidationException("Only someone you added, who did not pay, can be removed")
         dropParticipant(bill, participant)
@@ -556,13 +597,12 @@ class BillSplitService(
     internal suspend fun dropParticipant(bill: Bill, participant: BillParticipant) {
         if (participant.isPaid) throw BillPaidAllocationConflictException()
         val current = snapshot(bill)
-        prepareLegacyAllocationIfRequired(bill, current)
-        val others = current.copy(participants = current.participants.filterNot { it.id == participant.id })
-        val claims = current.claims.filterNot { it.participantId == participant.id }
-        val allocation = calculateCandidate(others, claims)
-        validatePaidFreeze(others, allocation, claims)
         billParticipantRepository.delete(participant)
-        persistAllocations(bill, others, claims, allocation, nextAllocationVersion(bill))
+        reallocate(
+            current,
+            participants = current.participants.filterNot { it.id == participant.id },
+            claims = current.claims.filterNot { it.participantId == participant.id }
+        )
     }
 
     /** Says who paid the whole bill. Everyone else then owes that person instead of the bill's owner. */
@@ -589,8 +629,28 @@ class BillSplitService(
                 updatedAt = billIntegrityRepository.currentTimestamp()
             )
         )
+        billIntegrityRepository.removePayerQr(billId)
         return getOwnerBill(ownerUserId, billId)
     }
+
+    /** The QR to pay a friend who has no account, for this split only. It goes away with the guest link. */
+    @Transactional
+    suspend fun setPayerQr(ownerUserId: UUID, billId: UUID, request: SetPayerQrRequest): BillResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        val bill = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId) ?: throw BillNotFoundException()
+        ensureGuestMutationAllowed(bill)
+        val payer = bill.paidByParticipantId?.let { billParticipantRepository.findByIdAndBillId(it, billId) }
+        // Someone with an account answers for themselves, in answerPayerQr.
+        if (payer == null || payer.linkedUserId != null) {
+            throw BillValidationException("A QR can only be added for someone who paid and has no Duit account")
+        }
+        billIntegrityRepository.removePayerQr(billId)
+        request.qrImageUrl?.let { billIntegrityRepository.addPayerQr(billId, requireNotNull(payer.id), it) }
+        return getOwnerBill(ownerUserId, billId)
+    }
+
+    /** Run hourly: a QR added for one split does not outlive its guest link. */
+    suspend fun removeEndedPayerQrs() = billIntegrityRepository.removeEndedPayerQrs()
 
     /** The payer's own answer to showing their saved QR on this bill. Until they say yes, nobody sees it. */
     @Transactional
@@ -610,6 +670,8 @@ class BillSplitService(
                 updatedAt = billIntegrityRepository.currentTimestamp()
             )
         )
+        // Their own answer replaces a QR the owner added before they had an account.
+        billIntegrityRepository.removePayerQr(requireNotNull(bill.id))
         return guestSummary(saved, participant)
     }
 
@@ -725,8 +787,7 @@ class BillSplitService(
 
     private suspend fun linkedParticipant(bill: Bill, participantToken: String, userId: UUID): BillParticipant {
         val billId = requireNotNull(bill.id)
-        val participant = billParticipantRepository.findByParticipantToken(participantToken)
-            ?.takeIf { it.billId == billId } ?: throw ParticipantNotFoundException()
+        val participant = participantOn(bill, participantToken)
         if (participant.linkedUserId == userId) return participant
         if (participant.linkedUserId != null) throw BillValidationException("This person is linked to another Duit account")
         if (billParticipantRepository.findByBillIdAndLinkedUserId(billId, userId) != null) {
@@ -759,98 +820,58 @@ class BillSplitService(
         linkedUserId: UUID? = null
     ): Pair<Bill, BillParticipant> {
         val now = billIntegrityRepository.currentTimestamp()
-        val currentSnapshot = snapshot(bill)
-        prepareLegacyAllocationIfRequired(bill, currentSnapshot)
+        val current = snapshot(bill)
+        if (current.participants.size >= MAX_PEOPLE) throw BillValidationException("A split can have up to $MAX_PEOPLE people")
         val saved = billParticipantRepository.save(newParticipant.copy(joinedAt = now, updatedAt = now))
         linkedUserId?.let { billIntegrityRepository.linkParticipant(requireNotNull(saved.id), it) }
         val participant = saved.copy(linkedUserId = linkedUserId)
-        val candidateParticipants = currentSnapshot.participants + participant
-        val candidate = calculateCandidate(currentSnapshot.copy(participants = candidateParticipants), currentSnapshot.claims)
-        persistAllocationRows(
-            participants = candidateParticipants,
-            candidateClaims = currentSnapshot.claims,
-            allocation = candidate,
-            now = now
-        )
-        val savedBill = billRepository.save(bill.copy(allocationVersion = nextAllocationVersion(bill), updatedAt = now))
-        return savedBill to participant
+        return reallocate(current, participants = current.participants + participant) to participant
     }
 
+    /**
+     * One tap: how many shares of one item this person has now. It names only that person and that item, so people
+     * tapping at the same time queue for the bill's row for a moment and are never refused for having an old page.
+     */
     @Transactional
-    suspend fun selectGuestItems(shareToken: String, request: SelectBillItemsRequest): GuestBillSummaryResponse {
-        val bill = billRepository.lockByShareToken(shareToken)
-            ?: throw GuestBillNotFoundException()
+    suspend fun pickItem(shareToken: String, request: PickBillItemRequest): GuestPicksResponse {
+        val bill = billRepository.lockByShareToken(shareToken) ?: throw GuestBillNotFoundException()
         ensureGuestMutationAllowed(bill)
-        val billId = requireNotNull(bill.id)
-        val participant = billParticipantRepository.findByParticipantToken(request.participantToken)
-            ?: throw ParticipantNotFoundException()
-        if (participant.billId != billId) {
-            throw ParticipantNotFoundException()
-        }
-
-        val currentSnapshot = snapshot(bill)
+        val participant = participantOn(bill, request.participantToken)
         val participantId = requireNotNull(participant.id)
-        val requestedItemIds = request.itemIds.toSet()
-        if (!currentSnapshot.itemsById.keys.containsAll(requestedItemIds)) {
-            throw BillValidationException("Selected items must belong to this bill")
-        }
-        if (!requestedItemIds.containsAll(request.quantities.keys)) {
-            throw BillValidationException("A quantity can only be given for a selected item")
-        }
-        val oneShareEach = requestedItemIds.filter { currentSnapshot.itemsById.getValue(it).shareCount != null }.associateWith { ONE_SHARE }
-        val requestedQuantities = oneShareEach + request.quantities.mapValues { (itemId, raw) ->
-            try {
-                FinancialDecimalPolicy.validateQuantity(raw.trim().toBigDecimal(), "quantities[$itemId]")
-            } catch (_: NumberFormatException) {
-                throw BillValidationException("Quantity must be a number")
-            } catch (error: FinancialValidationException) {
-                throw BillValidationException("Quantity is invalid: ${error.reason}")
-            }
-        }
-        val requestedSelection = requestedItemIds.map { it to requestedQuantities[it] }.toSet()
-        val currentSelected = currentSnapshot.claims
-            .filter { it.participantId == participantId }
-            .map { it.billItemId to it.quantity?.setScale(FinancialDecimalPolicy.AMOUNT_SCALE) }
-            .toSet()
-        if (bill.allocationVersion != request.expectedAllocationVersion) {
-            if (currentSelected == requestedSelection) {
-                return guestSummary(bill, participant)
-            }
-            throw StaleBillException()
-        }
-        if (participant.isPaid && currentSelected != requestedSelection) {
-            throw BillPaidAllocationConflictException()
-        }
-        val legacyPreparation = prepareLegacyAllocationIfRequired(bill, currentSnapshot)
-
-        val candidateClaims = currentSnapshot.claims
-            .filterNot { it.participantId == participantId } +
-            requestedItemIds.sortedBy { it.toString() }.map { itemId ->
-                BillItemClaim(
-                    participantId = participantId,
-                    billItemId = itemId,
-                    billId = billId,
-                    quantity = requestedQuantities[itemId]
-                )
-            }
-        val candidate = calculateCandidate(currentSnapshot, candidateClaims)
-        validatePaidFreeze(currentSnapshot, candidate, candidateClaims)
-        if (currentSelected == requestedSelection && !legacyPreparation.required) {
-            return guestSummary(bill, participant)
-        }
-
-        billItemClaimRepository.deleteByParticipantId(participantId)
-        persistAllocations(
-            bill = bill,
-            snapshot = currentSnapshot,
-            candidateClaims = candidateClaims,
-            allocation = candidate,
-            targetVersion = nextAllocationVersion(bill)
-        )
-        val refreshedBill = billRepository.findById(billId) ?: throw GuestBillNotFoundException()
-        val refreshedParticipant = billParticipantRepository.findById(participantId) ?: throw ParticipantNotFoundException()
-        return guestSummary(refreshedBill, refreshedParticipant)
+        val current = snapshot(bill)
+        val item = current.itemsById[request.itemId] ?: throw BillValidationException("This item is not on this bill")
+        if (request.shares > 1 && item.shares == null) throw BillValidationException("A single dish is shared equally")
+        val hasIt = current.claims.any { it.participantId == participantId && it.billItemId == item.id }
+        if (request.shares > 0 && !hasIt && item.id in current.allocation.takenItems) throw BillItemOverClaimedException()
+        val claims = item.share(mapOf(participantId to request.shares), current.claims)
+        val changed = claims.toSet() != current.claims.toSet()
+        if (changed && participant.isPaid) throw BillPaidAllocationConflictException()
+        val saved = if (changed) reallocate(current, claims = claims) else bill
+        return guestPicks(saved, participantId)
     }
+
+    /** What a guest's open page needs after someone else taps, without the QR pictures. */
+    suspend fun getGuestPicks(shareToken: String, participantToken: String): GuestPicksResponse {
+        val bill = activeGuestBill(shareToken)
+        return guestPicks(bill, requireNotNull(participantOn(bill, participantToken).id))
+    }
+
+    private suspend fun guestPicks(bill: Bill, participantId: UUID): GuestPicksResponse {
+        val snapshot = snapshot(bill)
+        val me = snapshot.participants.single { it.id == participantId }
+        val mine = me.toResponse(snapshot)
+        return GuestPicksResponse(
+            bill = bill.toGuestResponse(snapshot.allocation, snapshot.items, qrProfile = null),
+            selectedItems = mine.selectedItems,
+            totalOwed = mine.totalOwed,
+            isPaid = mine.isPaid,
+            inExpenses = me.inExpenses(bill)
+        )
+    }
+
+    private suspend fun participantOn(bill: Bill, participantToken: String): BillParticipant =
+        billParticipantRepository.findByParticipantToken(participantToken)?.takeIf { it.billId == bill.id }
+            ?: throw ParticipantNotFoundException()
 
     /**
      * Adds a group member to a bill whose row the caller already holds locked.
@@ -874,12 +895,7 @@ class BillSplitService(
 
     suspend fun getGuestSummary(shareToken: String, participantToken: String): GuestBillSummaryResponse {
         val bill = activeGuestBill(shareToken)
-        val participant = billParticipantRepository.findByParticipantToken(participantToken)
-            ?: throw ParticipantNotFoundException()
-        if (participant.billId != bill.id) {
-            throw ParticipantNotFoundException()
-        }
-        return guestSummary(bill, participant)
+        return guestSummary(bill, participantOn(bill, participantToken))
     }
 
     private suspend fun activeGuestBill(shareToken: String): Bill {
@@ -907,128 +923,81 @@ class BillSplitService(
         if (bill.status !in setOf("active", "draft", "expired")) throw BillNotFoundException()
     }
 
-    private fun ensureExpectedVersion(bill: Bill, expectedVersion: Long) {
-        if (bill.allocationVersion != expectedVersion) throw StaleBillException()
-    }
-
     private fun nextAllocationVersion(bill: Bill): Long =
         if (bill.allocationVersion == LEGACY_ALLOCATION_VERSION) INITIAL_ALLOCATION_VERSION else bill.allocationVersion + 1
 
-    private fun prepareLegacyAllocationIfRequired(bill: Bill, snapshot: BillSnapshot): LegacyAllocationPreparation {
-        if (bill.allocationVersion != LEGACY_ALLOCATION_VERSION) {
-            return LegacyAllocationPreparation(required = false, snapshot = snapshot)
-        }
-        if (snapshot.participants.any { it.isPaid }) {
+    /**
+     * Works everyone's share out again and saves the rows that changed, so a tap stays quick with many people on the bill.
+     * The caller holds the bill's row lock. The version only tells open pages which copy of the bill is newer.
+     */
+    private suspend fun reallocate(
+        current: BillSnapshot,
+        bill: Bill = current.bill,
+        items: List<BillItem> = current.items,
+        participants: List<BillParticipant> = current.participants,
+        claims: List<BillItemClaim> = current.claims
+    ): Bill {
+        if (bill.allocationVersion == LEGACY_ALLOCATION_VERSION && current.paid.isNotEmpty()) {
             throw BillReconciliationRequiredException()
         }
-        return LegacyAllocationPreparation(required = true, snapshot = snapshot)
-    }
-
-    private suspend fun persistAllocations(
-        bill: Bill,
-        snapshot: BillSnapshot,
-        candidateClaims: List<BillItemClaim>,
-        allocation: BillAllocationResult,
-        targetVersion: Long
-    ): Bill {
+        val allocation = calculateCandidate(bill, items, participants, claims)
         val now = billIntegrityRepository.currentTimestamp()
-        persistAllocationRows(
-            participants = snapshot.participants,
-            candidateClaims = candidateClaims,
-            allocation = allocation,
-            now = now
-        )
-        return billRepository.save(
-            bill.copy(
-                allocationVersion = targetVersion,
-                updatedAt = now
-            )
-        )
-    }
-
-    private suspend fun persistAllocationRows(
-        participants: List<BillParticipant>,
-        candidateClaims: List<BillItemClaim>,
-        allocation: BillAllocationResult,
-        now: Instant
-    ) {
         // Expenses before participants: deleting an expense locks in that order too.
         participants.filter { it.expenseId != null }.forEach { participant ->
-            val share = allocation.participants[participant.id]?.totalOwed ?: zeroAmount()
+            val share = allocation.participants.getValue(requireNotNull(participant.id)).totalOwed
             if (share.compareTo(participant.totalOwed) != 0) billIntegrityRepository.syncShareExpense(participant, share)
         }
+        val kept = claims.mapNotNull { it.id }.toSet()
+        billItemClaimRepository.deleteAll(current.claims.filterNot { it.id in kept })
+        val claimsBefore = current.claims.toSet()
         billItemClaimRepository.saveAll(
-            candidateClaims.map { claim ->
-                claim.copy(
-                    allocatedAmount = allocation.claimAllocations[
-                        BillAllocationClaimKey(claim.participantId, claim.billItemId)
-                    ] ?: zeroAmount()
-                )
-            }
+            claims.map {
+                it.copy(allocatedAmount = allocation.claimAllocations.getValue(BillAllocationClaimKey(it.participantId, it.billItemId)))
+            }.filterNot { it in claimsBefore }
         ).toList()
+        val peopleBefore = current.participants.toSet()
         billParticipantRepository.saveAll(
-            participants.map { participant ->
-                val participantAllocation = allocation.participants[requireNotNull(participant.id)]
-                    ?: BillParticipantAllocation(zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount(), zeroAmount())
-                participant.copy(
-                    subtotalShare = participantAllocation.subtotalShare,
-                    taxShare = participantAllocation.taxShare,
-                    serviceChargeShare = participantAllocation.serviceChargeShare,
-                    totalOwed = participantAllocation.totalOwed,
-                    updatedAt = now
+            participants.map {
+                val share = allocation.participants.getValue(requireNotNull(it.id))
+                it.copy(
+                    subtotalShare = share.subtotalShare,
+                    taxShare = share.taxShare,
+                    serviceChargeShare = share.serviceChargeShare,
+                    totalOwed = share.totalOwed
                 )
-            }
+            }.filterNot { it in peopleBefore }.map { it.copy(updatedAt = now) }
         ).toList()
+        return billRepository.save(bill.copy(allocationVersion = nextAllocationVersion(bill), updatedAt = now))
     }
 
-    private fun calculateCandidate(snapshot: BillSnapshot, candidateClaims: List<BillItemClaim>): BillAllocationResult =
-        allocationCalculator.calculate(
+    private fun calculateCandidate(
+        bill: Bill,
+        items: List<BillItem>,
+        participants: List<BillParticipant>,
+        claims: List<BillItemClaim>
+    ): BillAllocationResult {
+        // Before allocation versions existed, paid rows were not kept reliably, so those bills are worked out afresh.
+        val paid = participants.filter { it.isPaid && bill.allocationVersion != LEGACY_ALLOCATION_VERSION }.map { it.id }.toSet()
+        return allocationCalculator.calculate(
             BillAllocationInput(
-                currency = SupportedCurrency.parse(snapshot.bill.currency),
-                subtotal = snapshot.bill.subtotal,
-                taxAmount = snapshot.bill.taxAmount,
-                serviceCharge = snapshot.bill.serviceCharge,
-                totalAmount = snapshot.bill.totalAmount,
-                items = snapshot.items.map {
+                currency = SupportedCurrency.parse(bill.currency),
+                subtotal = bill.subtotal,
+                taxAmount = bill.taxAmount,
+                serviceCharge = bill.serviceCharge,
+                totalAmount = bill.totalAmount,
+                items = items.map {
                     BillAllocationItem(requireNotNull(it.id), it.lineTotal, it.shareCount?.toBigDecimal() ?: it.quantity)
                 },
-                participants = snapshot.participants.map { BillAllocationParticipant(requireNotNull(it.id), it.joinedAt) },
-                claims = candidateClaims.map { BillAllocationClaim(it.participantId, it.billItemId, it.quantity) },
-                discountAmount = snapshot.bill.discountAmount
+                participants = participants.map {
+                    val settled = BillSettledShare(it.subtotalShare, it.taxShare, it.serviceChargeShare, it.totalOwed)
+                    BillAllocationParticipant(requireNotNull(it.id), it.joinedAt, settled.takeIf { _ -> it.id in paid })
+                },
+                claims = claims.map {
+                    BillAllocationClaim(it.participantId, it.billItemId, it.quantity, it.allocatedAmount.takeIf { _ -> it.participantId in paid })
+                },
+                discountAmount = bill.discountAmount
             )
         )
-
-    private fun validatePaidFreeze(
-        current: BillSnapshot,
-        candidate: BillAllocationResult,
-        candidateClaims: List<BillItemClaim>
-    ) {
-        val candidateClaimsByParticipant = candidateClaims.groupBy { it.participantId }
-        val currentClaimsByParticipant = current.claims.groupBy { it.participantId }
-        current.participants.filter { it.isPaid }.forEach { participant ->
-            val participantId = requireNotNull(participant.id)
-            val candidateAllocation = candidate.participants[participantId] ?: return@forEach
-            val currentClaimKeys = currentClaimsByParticipant[participantId].orEmpty()
-                .map { it.billItemId to it.allocatedAmount }
-                .sortedBy { it.first.toString() }
-            val candidateClaimKeys = candidateClaimsByParticipant[participantId].orEmpty()
-                .map {
-                    val allocation = candidate.claimAllocations[BillAllocationClaimKey(it.participantId, it.billItemId)] ?: zeroAmount()
-                    it.billItemId to allocation
-                }
-                .sortedBy { it.first.toString() }
-            if (currentClaimKeys != candidateClaimKeys ||
-                participant.subtotalShare != candidateAllocation.subtotalShare ||
-                participant.taxShare != candidateAllocation.taxShare ||
-                participant.serviceChargeShare != candidateAllocation.serviceChargeShare ||
-                participant.totalOwed != candidateAllocation.totalOwed
-            ) {
-                if (participant.paidAmount == null || participant.paidAllocationVersion == null || participant.paidAt == null) {
-                    throw BillReconciliationRequiredException()
-                }
-                throw BillPaidAllocationConflictException()
-            }
-        }
     }
 
     private suspend fun snapshot(bill: Bill, knownItems: List<BillItem>? = null): BillSnapshot {
@@ -1036,18 +1005,7 @@ class BillSplitService(
         val items = knownItems ?: billItemRepository.findByBillIdOrderByCreatedAtAsc(billId).toList()
         val participants = billParticipantRepository.findByBillIdOrderByJoinedAtAsc(billId).toList()
         val claims = billItemClaimRepository.findByBillId(billId).toList()
-        val allocation = calculateCandidate(
-            BillSnapshot(
-                bill = bill,
-                items = items,
-                participants = participants,
-                claims = claims,
-                allocation = emptyAllocation(),
-                itemsById = items.associateBy { requireNotNull(it.id) },
-                claimsByParticipant = claims.groupBy { it.participantId }
-            ),
-            claims
-        )
+        val allocation = calculateCandidate(bill, items, participants, claims)
         return BillSnapshot(
             bill = bill,
             items = items,
@@ -1098,18 +1056,6 @@ class BillSplitService(
         .digest(value.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 
-    private fun emptyAllocation() = BillAllocationResult(
-        claimAllocations = emptyMap(),
-        participants = emptyMap(),
-        itemClaimantCounts = emptyMap(),
-        lineAdjustment = zeroAmount(),
-        totalAdjustment = zeroAmount(),
-        unallocatedSubtotal = zeroAmount(),
-        unallocatedTax = zeroAmount(),
-        unallocatedServiceCharge = zeroAmount(),
-        unallocatedTotal = zeroAmount()
-    )
-
     private data class DraftBillItem(
         val name: String,
         val quantity: BigDecimal,
@@ -1128,6 +1074,9 @@ class BillSplitService(
     private companion object {
         const val INITIAL_ALLOCATION_VERSION: Long = 1
         const val MAX_NAME = 120
+        const val MAX_SHARES = 100
+        // Every tap works out everyone's share, so a link passed around cannot grow a bill without end.
+        const val MAX_PEOPLE = 100
         val ONE_SHARE: BigDecimal = BigDecimal("1.0000")
         val JOIN_KEY_PATTERN = Regex("^[A-Za-z0-9._:-]{1,128}$")
     }
@@ -1144,8 +1093,9 @@ private data class BillSnapshot(
     val itemsById: Map<UUID, BillItem>,
     val claimsByParticipant: Map<UUID, List<BillItemClaim>>
 ) {
-    val projectsLegacyAllocation: Boolean =
-        bill.allocationVersion == LEGACY_ALLOCATION_VERSION && participants.none { it.isPaid }
+    val paid: Set<UUID?> = participants.filter { it.isPaid }.map { it.id }.toSet()
+
+    val projectsLegacyAllocation: Boolean = bill.allocationVersion == LEGACY_ALLOCATION_VERSION && paid.isEmpty()
 
     /** Who paid, when it was not the bill's owner. */
     val payer: BillParticipant? = bill.paidByParticipantId?.let { id -> participants.firstOrNull { it.id == id } }
@@ -1154,11 +1104,6 @@ private data class BillSnapshot(
     val inOwnerExpenses: Boolean =
         bill.sourceTransactionId != null || participants.any { it.linkedUserId == bill.ownerUserId && it.expenseId != null }
 }
-
-private data class LegacyAllocationPreparation(
-    val required: Boolean,
-    val snapshot: BillSnapshot
-)
 
 private fun zeroAmount(): BigDecimal = BigDecimal.ZERO.setScale(FinancialDecimalPolicy.AMOUNT_SCALE)
 
@@ -1169,8 +1114,8 @@ private fun Bill.wasPaidBy(participant: BillParticipant): Boolean = when {
 }
 
 private fun Bill.payerQrStatus(payer: BillParticipant, shownQr: PaymentQrProfile?): PayerQrStatus = when {
-    payer.linkedUserId == null -> PayerQrStatus.no_account
     shownQr != null -> PayerQrStatus.shown
+    payer.linkedUserId == null -> PayerQrStatus.no_account
     payerQrDeclined -> PayerQrStatus.declined
     else -> PayerQrStatus.waiting
 }
@@ -1178,6 +1123,17 @@ private fun Bill.payerQrStatus(payer: BillParticipant, shownQr: PaymentQrProfile
 /** Someone the owner added by name: they never joined on their own phone or account, and are not a group's member. */
 private fun BillParticipant.isRemovableFrom(bill: Bill): Boolean =
     joinKeyHash == null && linkedUserId == null && groupMemberId == null && id != bill.paidByParticipantId
+
+/** How many shares this line is counted in. Null: a single dish, shared equally by whoever picks it. */
+private val BillItem.shares: BigDecimal?
+    get() = shareCount?.toBigDecimal() ?: ownShares.takeIf { it > BigDecimal.ONE }
+
+/** What the receipt says: "3 Teh Ais" is three shares. Anything weighed or bought once is one. */
+private val BillItem.ownShares: BigDecimal
+    get() = quantity.takeIf { it.stripTrailingZeros().scale() <= 0 } ?: BigDecimal.ONE
+
+private fun BillParticipant.inExpenses(bill: Bill): Boolean =
+    linkedUserId != null && (expenseId != null || (linkedUserId == bill.ownerUserId && bill.sourceTransactionId != null))
 
 private fun Bill.toOwnerResponse(
     allocation: BillAllocationResult,
@@ -1248,7 +1204,8 @@ private fun BillItem.toResponse(allocation: BillAllocationResult) = BillItemResp
     lineTotal = lineTotal.toPlainString(),
     claimantCount = allocation.itemClaimantCounts[requireNotNull(id)] ?: 0,
     claimedQuantity = (allocation.itemClaimedQuantities[requireNotNull(id)] ?: zeroAmount()).toPlainString(),
-    shareCount = shareCount
+    shareCount = shareCount,
+    taken = id in allocation.takenItems
 )
 
 private fun BillParticipant.toResponse(snapshot: BillSnapshot): BillParticipantResponse {
@@ -1335,8 +1292,7 @@ private fun BillParticipant.toGuestSummary(
         // Nobody pays themselves back.
         paymentQrProfile = qrProfile?.takeIf { !bill.wasPaidBy(this) }?.toGuestResponse(),
         selectedItems = response.selectedItems,
-        inExpenses = linkedUserId != null &&
-            (expenseId != null || (response.isOwner && bill.sourceTransactionId != null)),
+        inExpenses = inExpenses(bill),
         payer = snapshot.payer?.let { payer ->
             if (payer.id != id) return@let GuestBillPayerResponse(payer.displayName, isYou = false)
             GuestBillPayerResponse(

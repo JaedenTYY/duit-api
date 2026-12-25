@@ -23,12 +23,19 @@ class BillLiveUpdates(
     private val subscriptions = lazy { ReactiveRedisMessageListenerContainer(connectionFactory) }
 
     fun ownerEvents(userId: UUID, billId: UUID): Flux<ServerSentEvent<String>> =
-        mono { bills.findByIdAndOwnerUserId(billId, userId) ?: throw BillNotFoundException() }
-            .then(
+        events(mono { if (bills.findByIdAndOwnerUserId(billId, userId) == null) throw BillNotFoundException() else billId })
+
+    /** For everyone with the link. An event says only that something changed; the page asks for the bill itself. */
+    fun guestEvents(shareToken: String): Flux<ServerSentEvent<String>> =
+        events(mono { bills.findByShareToken(shareToken)?.id ?: throw GuestBillNotFoundException() })
+
+    private fun events(allowedBill: Mono<UUID>): Flux<ServerSentEvent<String>> =
+        allowedBill
+            .flatMap { billId ->
                 Mono.fromCallable { subscriptions.value }
                     .subscribeOn(Schedulers.boundedElastic())
                     .flatMap { it.receiveLater(topic(billId)) }
-            )
+            }
             .flatMapMany { messages ->
                 val refresh = ServerSentEvent.builder("refresh").event("bill-updated").build()
                 messages.map { refresh }.startWith(refresh)

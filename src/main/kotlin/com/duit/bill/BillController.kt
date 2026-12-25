@@ -15,10 +15,10 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PatchMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
-import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RequestPart
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
@@ -206,6 +206,37 @@ class BillController(
         return bill.toApiResponse(exchange)
     }
 
+    @PostMapping("/{id}/items")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(
+        operationId = "addBillItem",
+        summary = "Add an item the scan missed",
+        description = "The total goes up by its price, unless the items did not add up to the printed total before."
+    )
+    suspend fun addItem(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: AddBillItemRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<BillResponse> {
+        val bill = billSplitService.addItem(userId, id, request)
+        liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
+        return bill.toApiResponse(exchange)
+    }
+
+    @DeleteMapping("/{id}/items/{itemId}")
+    @Operation(operationId = "removeBillItem", summary = "Take an item off a split, along with everyone's picks of it")
+    suspend fun removeItem(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @PathVariable itemId: UUID,
+        exchange: ServerWebExchange
+    ): ApiResponse<BillResponse> {
+        val bill = billSplitService.removeItem(userId, id, itemId)
+        liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
+        return bill.toApiResponse(exchange)
+    }
+
     @PostMapping("/{id}/participants")
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(operationId = "addBillParticipant", summary = "Add someone by name, such as a friend without a phone")
@@ -226,10 +257,9 @@ class BillController(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
         @PathVariable participantId: UUID,
-        @RequestParam expectedAllocationVersion: Long,
         exchange: ServerWebExchange
     ): ApiResponse<BillResponse> {
-        val bill = billSplitService.removeNamedParticipant(userId, id, participantId, expectedAllocationVersion)
+        val bill = billSplitService.removeNamedParticipant(userId, id, participantId)
         liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
         return bill.toApiResponse(exchange)
     }
@@ -247,6 +277,23 @@ class BillController(
         exchange: ServerWebExchange
     ): ApiResponse<BillResponse> {
         val bill = billSplitService.setPayer(userId, id, request)
+        liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
+        return bill.toApiResponse(exchange)
+    }
+
+    @PutMapping("/{id}/payer-qr")
+    @Operation(
+        operationId = "setPayerQr",
+        summary = "Add the QR of a payer who has no Duit account, for this split only",
+        description = "Shown to people who joined this split and deleted when its guest link ends or another payer is chosen."
+    )
+    suspend fun setPayerQr(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: SetPayerQrRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<BillResponse> {
+        val bill = billSplitService.setPayerQr(userId, id, request)
         liveUpdates.afterOwnerMutation(id).awaitSingleOrNull()
         return bill.toApiResponse(exchange)
     }
@@ -339,15 +386,43 @@ class GuestBillController(
         return joined.toApiResponse(exchange)
     }
 
-    @PostMapping("/{shareToken}/items")
-    suspend fun selectItems(
+    @PatchMapping("/{shareToken}/picks")
+    @Operation(
+        operationId = "pickBillItem",
+        summary = "Pick one item, change how many shares of it, or put it back",
+        description = "Saved straight away. Only this person's part of this item changes, so people can tap at the same time."
+    )
+    suspend fun pickItem(
         @PathVariable shareToken: String,
-        @Valid @RequestBody request: SelectBillItemsRequest,
+        @Valid @RequestBody request: PickBillItemRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<GuestBillSummaryResponse> {
-        val summary = billSplitService.selectGuestItems(shareToken, request)
+    ): ApiResponse<GuestPicksResponse> {
+        val picks = billSplitService.pickItem(shareToken, request)
         liveUpdates.afterGuestMutation(shareToken).awaitSingleOrNull()
-        return summary.toApiResponse(exchange)
+        return picks.toApiResponse(exchange)
+    }
+
+    @GetMapping("/{shareToken}/picks")
+    @Operation(operationId = "getGuestPicks", summary = "The items as they are now, and what this person has picked")
+    suspend fun picks(
+        @PathVariable shareToken: String,
+        @RequestHeader("X-Participant-Token")
+        @Size(min = 1, max = 128)
+        @Parameter(
+            `in` = ParameterIn.HEADER,
+            description = "Required opaque guest participant capability token. Treat it as sensitive bearer material.",
+            schema = Schema(minLength = 1, maxLength = 128)
+        )
+        participantToken: String,
+        exchange: ServerWebExchange
+    ): ApiResponse<GuestPicksResponse> =
+        billSplitService.getGuestPicks(shareToken, participantToken).toApiResponse(exchange)
+
+    @GetMapping("/{shareToken}/events", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
+    @Operation(operationId = "guestBillEvents", summary = "Hear when something on a shared bill changes")
+    fun guestBillEvents(@PathVariable shareToken: String, exchange: ServerWebExchange): Flux<ServerSentEvent<String>> {
+        exchange.response.headers.cacheControl = "no-store"
+        return liveUpdates.guestEvents(shareToken)
     }
 
     @GetMapping("/{shareToken}/summary")

@@ -71,7 +71,9 @@ class OpenApiContractIntegrationTest {
             "/legal/documents/{type}" to "get",
             "/guest/bills/{shareToken}" to "get",
             "/guest/bills/{shareToken}/join" to "post",
-            "/guest/bills/{shareToken}/items" to "post",
+            "/guest/bills/{shareToken}/picks" to "patch",
+            "/guest/bills/{shareToken}/picks" to "get",
+            "/guest/bills/{shareToken}/events" to "get",
             "/guest/bills/{shareToken}/summary" to "get",
             "/api/ping" to "get"
         ).forEach { (path, method) ->
@@ -152,9 +154,9 @@ class OpenApiContractIntegrationTest {
         )
 
         assertThat(required("UpdateTransactionRequest")).contains("expectedVersion")
-        assertThat(required("SelectBillItemsRequest")).contains("expectedAllocationVersion")
-        assertThat(required("MarkPaidRequest")).contains("expectedAllocationVersion")
-        assertThat(required("BillPaymentQrProfileRequest")).contains("expectedAllocationVersion")
+        assertThat(required("PickBillItemRequest")).containsExactlyInAnyOrder("participantToken", "itemId", "shares")
+        // A split has no such field any more: a request names what it changes instead of the page it was based on.
+        assertThat(api.toString()).doesNotContain("expectedAllocationVersion")
     }
 
     @Test

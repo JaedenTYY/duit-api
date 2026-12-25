@@ -173,12 +173,13 @@ class OpenApiConfig {
             "429" to "Rate limit exceeded"
         )
         add(
-            "/guest/bills/{shareToken}/items",
-            "post",
+            "/guest/bills/{shareToken}/picks",
+            "patch",
             "400" to "Malformed request or validation failed",
             "404" to "Bill or participant not found",
-            "409" to "Bill version is stale or a settled participant would change",
-            "410" to "Bill is expired or closed"
+            "409" to "No share of this item is left, or this person is marked as paid",
+            "410" to "Bill is expired or closed",
+            "429" to "Rate limit exceeded"
         )
         add(
             "/bills/{id}/mark-paid",
@@ -186,7 +187,7 @@ class OpenApiConfig {
             "400" to "Malformed request or validation failed",
             "401" to "Authentication required",
             "404" to "Bill, participant, or profile not found",
-            "409" to "Bill version is stale, reconciliation is required, or paid allocation conflicts",
+            "409" to "The amount changed since the owner saw it, or reconciliation is required",
             "410" to "Bill is closed"
         )
         add(
@@ -195,7 +196,7 @@ class OpenApiConfig {
             "400" to "Malformed request or validation failed",
             "401" to "Authentication required",
             "404" to "Bill or payment QR profile not found",
-            "409" to "Bill version is stale or reconciliation is required",
+            "409" to "Reconciliation is required",
             "410" to "Bill is closed"
         )
         add(
@@ -247,6 +248,7 @@ class OpenApiConfig {
             "/receipt/upload" to "post",
             "/statements/upload" to "post",
             "/guest/bills/{shareToken}/join" to "post",
+            "/guest/bills/{shareToken}/picks" to "patch",
             "/gmail/sync" to "post",
             "/insights/generate" to "post",
             "/privacy/export" to "post",

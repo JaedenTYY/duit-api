@@ -1,13 +1,15 @@
 package com.duit.integrity
 
 import com.duit.bill.CreatePaymentQrProfileRequest
+import com.duit.bill.BillItemOverClaimedException
 import com.duit.bill.BillPaidAllocationConflictException
 import com.duit.bill.BillPaymentQrProfileRequest
 import com.duit.bill.BillSplitService
 import com.duit.bill.JoinBillRequest
 import com.duit.bill.MarkPaidRequest
-import com.duit.bill.SelectBillItemsRequest
+import com.duit.bill.PickBillItemRequest
 import com.duit.bill.PaymentQrProfileService
+import com.duit.bill.StaleBillException
 import com.duit.anomaly.AnomalyConflictException
 import com.duit.anomaly.AnomalyDetectionService
 import com.duit.anomaly.AnomalyStatus
@@ -660,107 +662,44 @@ class IntegrityConcurrencyIntegrationTest {
     }
 
     @Test
-    fun `selection stale replay is accepted only for the same complete item set`() = runBlocking {
-        seedSplitBill("selection-replay", listOf(ITEM_A to "10.0000"))
-        val joined = billSplitService.joinGuestBill(
-            "selection-replay",
-            JoinBillRequest("Participant"),
-            "selection-join-key"
-        )
+    fun `the same tap twice changes nothing`() = runBlocking {
+        seedSplitBill("tap-replay", listOf(ITEM_A to "10.0000"))
+        val joined = billSplitService.joinGuestBill("tap-replay", JoinBillRequest("Participant"), "tap-join-key")
 
-        val selected = billSplitService.selectGuestItems(
-            "selection-replay",
-            SelectBillItemsRequest(
-                participantToken = joined.participantToken,
-                itemIds = listOf(UUID.fromString(ITEM_A)),
-                expectedAllocationVersion = joined.summary.allocationVersion
-            )
-        )
-        assertEquals(2L, selected.allocationVersion)
-
-        val replay = billSplitService.selectGuestItems(
-            "selection-replay",
-            SelectBillItemsRequest(
-                participantToken = joined.participantToken,
-                itemIds = listOf(UUID.fromString(ITEM_A)),
-                expectedAllocationVersion = joined.summary.allocationVersion
-            )
-        )
-        assertEquals(selected, replay)
+        val picked = tap("tap-replay", joined.participantToken, ITEM_A)
+        assertEquals(2L, picked.bill.allocationVersion)
+        assertEquals(picked, tap("tap-replay", joined.participantToken, ITEM_A))
         assertEquals(2L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
 
-        assertThrows(com.duit.bill.StaleBillException::class.java) {
-            runBlocking {
-                billSplitService.selectGuestItems(
-                    "selection-replay",
-                    SelectBillItemsRequest(
-                        participantToken = joined.participantToken,
-                        itemIds = emptyList(),
-                        expectedAllocationVersion = joined.summary.allocationVersion
-                    )
-                )
-            }
-        }
+        assertEquals("0.0000", tap("tap-replay", joined.participantToken, ITEM_A, shares = 0).totalOwed)
+        assertEquals(0L, scalar("SELECT count(*) FROM bill_item_claims"))
     }
 
     @Test
     fun `paid participant allocation is frozen while unrelated unpaid allocation can proceed`() = runBlocking {
         seedSplitBill("paid-freeze", listOf(ITEM_A to "10.0000", ITEM_B to "10.0000"))
-        val first = billSplitService.joinGuestBill(
-            "paid-freeze",
-            JoinBillRequest("Paid Participant"),
-            "paid-join-key"
-        )
-        val firstSelection = billSplitService.selectGuestItems(
-            "paid-freeze",
-            SelectBillItemsRequest(
-                participantToken = first.participantToken,
-                itemIds = listOf(UUID.fromString(ITEM_A)),
-                expectedAllocationVersion = first.summary.allocationVersion
-            )
-        )
+        val first = billSplitService.joinGuestBill("paid-freeze", JoinBillRequest("Paid Participant"), "paid-join-key")
+        tap("paid-freeze", first.participantToken, ITEM_A)
         val firstId = uuid("SELECT id FROM bill_participants WHERE participant_token = '${first.participantToken}'")
-        val paid = billSplitService.markPaid(
-            USER_A_UUID,
-            UUID.fromString(BILL_A),
-            com.duit.bill.MarkPaidRequest(
-                participantId = firstId,
-                isPaid = true,
-                expectedAllocationVersion = firstSelection.allocationVersion
-            )
-        )
+        assertThrows(StaleBillException::class.java) {
+            runBlocking { billSplitService.markPaid(USER_A_UUID, UUID.fromString(BILL_A), MarkPaidRequest(firstId, true, "9.99")) }
+        }
+        val paid = billSplitService.markPaid(USER_A_UUID, UUID.fromString(BILL_A), MarkPaidRequest(firstId, true, "10"))
         assertTrue(paid.isPaid)
         assertEquals("10.0000", paid.paidAmount)
         assertNotNull(paid.paidAt)
         assertEquals(paid.allocationVersion, paid.paidAllocationVersion)
 
-        val second = billSplitService.joinGuestBill(
-            "paid-freeze",
-            JoinBillRequest("Unpaid Participant"),
-            "unpaid-join-key"
-        )
-        val unaffected = billSplitService.selectGuestItems(
-            "paid-freeze",
-            SelectBillItemsRequest(
-                participantToken = second.participantToken,
-                itemIds = listOf(UUID.fromString(ITEM_B)),
-                expectedAllocationVersion = second.summary.allocationVersion
-            )
-        )
+        val second = billSplitService.joinGuestBill("paid-freeze", JoinBillRequest("Unpaid Participant"), "unpaid-join-key")
+        val unaffected = tap("paid-freeze", second.participantToken, ITEM_B)
         assertEquals("10.0000", unaffected.totalOwed)
-        assertEquals(5L, unaffected.allocationVersion)
+        assertEquals(5L, unaffected.bill.allocationVersion)
 
+        // Nothing is left of a dish someone paid for in full, and what they paid for cannot be put back either.
+        assertEquals(listOf(ITEM_A), unaffected.bill.items.filter { it.taken }.map { it.id.toString() })
+        assertThrows(BillItemOverClaimedException::class.java) { runBlocking { tap("paid-freeze", second.participantToken, ITEM_A) } }
         assertThrows(BillPaidAllocationConflictException::class.java) {
-            runBlocking {
-                billSplitService.selectGuestItems(
-                    "paid-freeze",
-                    SelectBillItemsRequest(
-                        participantToken = second.participantToken,
-                        itemIds = listOf(UUID.fromString(ITEM_A), UUID.fromString(ITEM_B)),
-                        expectedAllocationVersion = unaffected.allocationVersion
-                    )
-                )
-            }
+            runBlocking { tap("paid-freeze", first.participantToken, ITEM_A, shares = 0) }
         }
         assertEquals(1L, scalar("SELECT count(*) FROM bill_item_claims WHERE bill_item_id = '$ITEM_A'"))
         assertEquals("10.0000", text("SELECT total_owed::text FROM bill_participants WHERE id = '$firstId'"))
@@ -784,7 +723,7 @@ class IntegrityConcurrencyIntegrationTest {
         val paid = billSplitService.markPaid(
             USER_A_UUID,
             UUID.fromString(BILL_A),
-            MarkPaidRequest(UUID.fromString(PARTICIPANT_A), true, 0)
+            MarkPaidRequest(UUID.fromString(PARTICIPANT_A), true, "3.3400")
         )
 
         assertEquals(1L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
@@ -830,7 +769,7 @@ class IntegrityConcurrencyIntegrationTest {
         val replay = billSplitService.setPaymentQrProfile(
             USER_A_UUID,
             UUID.fromString(BILL_A),
-            BillPaymentQrProfileRequest(UUID.fromString(PROFILE_A), 0)
+            BillPaymentQrProfileRequest(UUID.fromString(PROFILE_A))
         )
         assertEquals(0L, replay.allocationVersion)
         assertEquals(0L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
@@ -842,7 +781,7 @@ class IntegrityConcurrencyIntegrationTest {
         val changed = billSplitService.setPaymentQrProfile(
             USER_A_UUID,
             UUID.fromString(BILL_A),
-            BillPaymentQrProfileRequest(UUID.fromString(PROFILE_B), 0)
+            BillPaymentQrProfileRequest(UUID.fromString(PROFILE_B))
         )
         assertEquals(1L, changed.allocationVersion)
         assertEquals(PROFILE_B, text("SELECT payment_qr_profile_id::text FROM bills WHERE id = '$BILL_A'"))
@@ -851,35 +790,17 @@ class IntegrityConcurrencyIntegrationTest {
     }
 
     @Test
-    fun `legacy same selection upgrades allocation and stale same-selection retry replays current state`() = runBlocking {
+    fun `a legacy bill is upgraded by the first tap that changes something`() = runBlocking {
         seedLegacyOldRoundedBill("legacy-selection")
 
-        val upgraded = billSplitService.selectGuestItems(
-            "legacy-selection",
-            SelectBillItemsRequest(
-                participantToken = "legacy-token-a",
-                itemIds = listOf(UUID.fromString(ITEM_A)),
-                expectedAllocationVersion = 0
-            )
-        )
+        val same = tap("legacy-selection", "legacy-token-a", ITEM_A)
+        assertEquals("3.3400", same.totalOwed)
+        assertEquals(0L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
 
-        assertEquals(1L, upgraded.allocationVersion)
-        assertEquals("3.3400", upgraded.totalOwed)
+        assertEquals("0.0000", tap("legacy-selection", "legacy-token-a", ITEM_A, shares = 0).totalOwed)
+        assertEquals("3.3400", tap("legacy-selection", "legacy-token-a", ITEM_A).totalOwed)
+        assertEquals(2L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
         assertEquals(listOf("3.3400", "3.3300", "3.3300"), legacyClaimAllocations())
-        assertEquals(1L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
-
-        val replay = billSplitService.selectGuestItems(
-            "legacy-selection",
-            SelectBillItemsRequest(
-                participantToken = "legacy-token-a",
-                itemIds = listOf(UUID.fromString(ITEM_A)),
-                expectedAllocationVersion = 0
-            )
-        )
-
-        assertEquals(1L, replay.allocationVersion)
-        assertEquals(upgraded, replay)
-        assertEquals(1L, scalar("SELECT allocation_version FROM bills WHERE id = '$BILL_A'"))
     }
 
     @Test
@@ -1365,6 +1286,9 @@ class IntegrityConcurrencyIntegrationTest {
         items.joinToString(",") { (id, value) ->
             "('$id','$BILL_A','Item $id',1.0000,$value,$value)"
         }
+
+    private suspend fun tap(shareToken: String, participantToken: String, item: String, shares: Int = 1) =
+        billSplitService.pickItem(shareToken, PickBillItemRequest(participantToken, UUID.fromString(item), shares))
 
     private suspend fun seedLegacyOldRoundedBill(shareToken: String) {
         databaseClient.sql(

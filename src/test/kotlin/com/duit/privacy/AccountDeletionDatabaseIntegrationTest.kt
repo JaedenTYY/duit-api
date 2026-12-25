@@ -1,5 +1,6 @@
 package com.duit.privacy
 
+import com.duit.bill.BillSplitService
 import com.duit.ratelimit.ConcurrencyDecision
 import com.duit.ratelimit.RateLimitIdentityHasher
 import com.duit.ratelimit.RateLimitProperties
@@ -47,6 +48,9 @@ class AccountDeletionDatabaseIntegrationTest {
 
     @Autowired
     private lateinit var transaction: TransactionalOperator
+
+    @Autowired
+    private lateinit var bills: BillSplitService
 
     @BeforeEach
     fun seed() = runBlocking {
@@ -121,10 +125,12 @@ class AccountDeletionDatabaseIntegrationTest {
     }
 
     @Test
-    fun `expired owner bill survives privacy lifecycle cleanup`() = runBlocking {
+    fun `expired owner bill survives privacy lifecycle cleanup without the QR added for its payer`() = runBlocking {
         databaseClient.sql(
             "UPDATE bills SET status = 'expired', expires_at = '2020-01-01T00:00:00Z' WHERE id = '71000000-0000-0000-0000-000000000011'"
         ).fetch().rowsUpdated().awaitSingle()
+        databaseClient.sql("UPDATE bills SET expires_at = '2099-01-01T00:00:00Z' WHERE owner_user_id = '$USER_B'")
+            .fetch().rowsUpdated().awaitSingle()
         val before = userOwnedFingerprints(USER_A)
         val exportService = mockk<PrivacyExportService>()
         val store = mockk<RateLimitStore>()
@@ -139,6 +145,7 @@ class AccountDeletionDatabaseIntegrationTest {
         )
         val scheduler = PrivacyLifecycleScheduler(
             exportService,
+            bills,
             store,
             RateLimitIdentityHasher(rateLimitProperties),
             PrivacyProperties()
@@ -146,7 +153,8 @@ class AccountDeletionDatabaseIntegrationTest {
 
         scheduler.cleanupOnce().awaitSingleOrNull()
 
-        assertThat(userOwnedFingerprints(USER_A)).isEqualTo(before)
+        assertThat(userOwnedFingerprints(USER_A)).isEqualTo(before + ("bill_payer_qrs" to emptyList()))
+        assertThat(userOwnedCounts(USER_B)).containsEntry("bill_payer_qrs", 1L) // that split is still open
         assertThat(scalar("SELECT COUNT(*) FROM bills WHERE id = '71000000-0000-0000-0000-000000000011'"))
             .isEqualTo(1)
         assertThat(scalar("SELECT COUNT(*) FROM bill_items WHERE bill_id = '71000000-0000-0000-0000-000000000011'"))
@@ -273,6 +281,7 @@ class AccountDeletionDatabaseIntegrationTest {
         "bill_items" to scalar("SELECT COUNT(*) FROM bill_items i JOIN bills b ON b.id=i.bill_id WHERE b.owner_user_id = '$userId'"),
         "bill_participants" to scalar("SELECT COUNT(*) FROM bill_participants p JOIN bills b ON b.id=p.bill_id WHERE b.owner_user_id = '$userId'"),
         "bill_item_claims" to scalar("SELECT COUNT(*) FROM bill_item_claims c JOIN bill_participants p ON p.id=c.participant_id JOIN bills b ON b.id=p.bill_id WHERE b.owner_user_id = '$userId'"),
+        "bill_payer_qrs" to scalar("SELECT COUNT(*) FROM bill_payer_qrs q JOIN bills b ON b.id=q.bill_id WHERE b.owner_user_id = '$userId'"),
         "anomaly_models" to scalar("SELECT COUNT(*) FROM anomaly_models WHERE user_id = '$userId'"),
         "gmail_source_tombstones" to scalar("SELECT COUNT(*) FROM gmail_source_tombstones WHERE user_id = '$userId'"),
         "financial_idempotency_records" to scalar("SELECT COUNT(*) FROM financial_idempotency_records WHERE user_id = '$userId'"),
@@ -300,6 +309,7 @@ class AccountDeletionDatabaseIntegrationTest {
         "bill_items" to fingerprints("SELECT i.* FROM bill_items i JOIN bills b ON b.id=i.bill_id WHERE b.owner_user_id = '$userId'"),
         "bill_participants" to fingerprints("SELECT p.* FROM bill_participants p JOIN bills b ON b.id=p.bill_id WHERE b.owner_user_id = '$userId'"),
         "bill_item_claims" to fingerprints("SELECT c.* FROM bill_item_claims c JOIN bill_participants p ON p.id=c.participant_id JOIN bills b ON b.id=p.bill_id WHERE b.owner_user_id = '$userId'"),
+        "bill_payer_qrs" to fingerprints("SELECT q.* FROM bill_payer_qrs q JOIN bills b ON b.id=q.bill_id WHERE b.owner_user_id = '$userId'"),
         "anomaly_models" to fingerprints("SELECT * FROM anomaly_models WHERE user_id = '$userId'"),
         "gmail_source_tombstones" to fingerprints("SELECT * FROM gmail_source_tombstones WHERE user_id = '$userId'"),
         "financial_idempotency_records" to fingerprints("SELECT * FROM financial_idempotency_records WHERE user_id = '$userId'"),
@@ -436,6 +446,9 @@ class AccountDeletionDatabaseIntegrationTest {
               INSERT INTO bill_item_claims(id,bill_id,participant_id,bill_item_id,allocated_amount) VALUES
                 ('77000000-0000-0000-0000-000000000017','71000000-0000-0000-0000-000000000011','75000000-0000-0000-0000-000000000015','73000000-0000-0000-0000-000000000013',10),
                 ('78000000-0000-0000-0000-000000000018','72000000-0000-0000-0000-000000000012','76000000-0000-0000-0000-000000000016','74000000-0000-0000-0000-000000000014',20);
+              INSERT INTO bill_payer_qrs(bill_id,participant_id,qr_image_url) VALUES
+                ('71000000-0000-0000-0000-000000000011','75000000-0000-0000-0000-000000000015','data:image/png;base64,QQ=='),
+                ('72000000-0000-0000-0000-000000000012','76000000-0000-0000-0000-000000000016','data:image/png;base64,Qg==');
               INSERT INTO weekly_insight_schedules(user_id,time_zone,enabled) VALUES
                 ('$USER_A','Asia/Kuala_Lumpur',true),('$USER_B','Asia/Jakarta',false);
               INSERT INTO anomaly_models(user_id,state) VALUES ('$USER_A','{}'),('$USER_B','{}');
@@ -543,6 +556,8 @@ class AccountDeletionDatabaseIntegrationTest {
             PersonalDataTable("bill_items", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-items.json"),
             PersonalDataTable("bill_participants", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-participants.json"),
             PersonalDataTable("bill_item_claims", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "bill-item-claims.json"),
+            // A friend's QR, not the owner's own data, so it is not in the owner's export.
+            PersonalDataTable("bill_payer_qrs", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED),
             PersonalDataTable("split_groups", PersonalDataLifecycle.DIRECT_USER_OWNED, "owner_user_id", "split-groups.json"),
             PersonalDataTable(
                 "split_group_members",

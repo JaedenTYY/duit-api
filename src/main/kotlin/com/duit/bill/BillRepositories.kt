@@ -45,18 +45,12 @@ interface BillParticipantRepository : CoroutineCrudRepository<BillParticipant, U
 }
 
 interface BillItemClaimRepository : CoroutineCrudRepository<BillItemClaim, UUID> {
-    fun findByParticipantId(participantId: UUID): Flow<BillItemClaim>
-
     @Query("""
         SELECT bic.* FROM bill_item_claims bic
         JOIN bill_participants bp ON bp.id = bic.participant_id
         WHERE bp.bill_id = :billId
     """)
     fun findByBillId(billId: UUID): Flow<BillItemClaim>
-
-    @Query("DELETE FROM bill_item_claims WHERE participant_id = :participantId")
-    @Modifying
-    suspend fun deleteByParticipantId(participantId: UUID)
 }
 
 interface PaymentQrProfileRepository : CoroutineCrudRepository<PaymentQrProfile, UUID> {

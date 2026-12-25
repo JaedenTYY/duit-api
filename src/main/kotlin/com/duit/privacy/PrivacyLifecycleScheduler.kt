@@ -1,9 +1,11 @@
 package com.duit.privacy
 
+import com.duit.bill.BillSplitService
 import com.duit.ratelimit.RateLimitIdentityHasher
 import com.duit.ratelimit.RateLimitStore
 import com.duit.ratelimit.RateLimitSubject
 import com.duit.ratelimit.RateLimitSubjectTypes
+import kotlinx.coroutines.reactor.mono
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
@@ -15,6 +17,7 @@ import java.util.UUID
 @ConditionalOnProperty(prefix = "app.rate-limit", name = ["enabled"], havingValue = "true")
 class PrivacyLifecycleScheduler(
     private val exportService: PrivacyExportService,
+    private val bills: BillSplitService,
     private val rateLimitStore: RateLimitStore,
     identityHasher: RateLimitIdentityHasher,
     private val properties: PrivacyProperties
@@ -37,7 +40,7 @@ class PrivacyLifecycleScheduler(
                 if (!lease.acquired) Mono.empty()
                 else Mono.usingWhen(
                     Mono.just(owner),
-                    { exportService.cleanupStaleFiles().then() },
+                    { mono { bills.removeEndedPayerQrs() }.then(exportService.cleanupStaleFiles()).then() },
                     { rateLimitStore.releaseLease(leaseKey, it).then() },
                     { token, _ -> rateLimitStore.releaseLease(leaseKey, token).then() },
                     { rateLimitStore.releaseLease(leaseKey, it).then() }

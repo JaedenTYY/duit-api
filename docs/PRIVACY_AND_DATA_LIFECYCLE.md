@@ -10,7 +10,7 @@ and delete extractions" action to prevent provider replay.
 ## Scope and claims
 
 This document records the behavior implemented in Duit's database schema
-(through V25) and current application code. The controls mapped to each PDPA
+(through V26) and current application code. The controls mapped to each PDPA
 principle are in [`PDPA_IMPLEMENTATION.md`](PDPA_IMPLEMENTATION.md). It is an engineering inventory and
 operations guide. It is not a claim of GDPR or Malaysian PDPA compliance, a
 legal right-to-erasure certification, or regulatory approval. Account deletion
@@ -28,6 +28,7 @@ external provider under that provider's terms.
 | Receipt extraction | `receipt_extractions.user_id`; `receipt_items.receipt_extraction_id` | Account deletion; item rows cascade from extraction |
 | Bill split | `bills.owner_user_id`; items, participants, claims through the bill | Explicit bill deletion where supported or account deletion; expiry restricts guest access but does not erase owner history |
 | Payment QR profile | `payment_qr_profiles.user_id` | Account deletion; payload/image reference is sensitive configuration, not a generated payment instruction. Shown on someone else's bill only after its owner says yes (`bills.payer_qr_user_id`) |
+| QR of a payer without an account | `bill_payer_qrs`, through the bill (V26) | Added by the bill's owner for that bill only. Deleted within the hour after the guest link ends, or sooner when it is taken off, another payer is chosen, the payer answers from their own account, or the bill or its owner's account is deleted. Not in the owner's export: it is the friend's, not theirs |
 | Anomaly model | `anomaly_models.user_id` | Account deletion; serialized state is never exported |
 | Statement import | `statement_uploads.user_id`; rows through the upload | User upload deletion or account deletion |
 | Gmail connection | `gmail_connections.user_id` | Disconnect clears the encrypted refresh token; account deletion removes the row |
@@ -110,8 +111,9 @@ detached subscriptions. A deletion failure emits only a generic log and the
 low-cardinality `duit_privacy_export_cleanup_failures_total` metric, removes the
 file from the active registry, and leaves it eligible for stale-cleanup retry.
 Scheduled cleanup only matches regular `duit-privacy-*.zip` files directly
-under the configured root; it never recursively empties that directory and
-never deletes bills or other PostgreSQL records.
+under the configured root; it never recursively empties that directory. The same
+hourly run deletes the QRs in `bill_payer_qrs` whose split has ended. It never
+deletes bills or other PostgreSQL records.
 
 ## Account deletion state machine
 

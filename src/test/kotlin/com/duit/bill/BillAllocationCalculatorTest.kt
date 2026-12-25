@@ -69,6 +69,98 @@ class BillAllocationCalculatorTest {
     }
 
     @Test
+    fun `an item is taken when every share is claimed or people who paid had all of it`() {
+        val (alice, bob) = listOf(UUID(0L, 1L), UUID(0L, 2L))
+        val (teh, rice, water) = listOf(UUID(1L, 1L), UUID(1L, 2L), UUID(1L, 3L))
+        fun taken(aliceHasPaid: Boolean, vararg claims: BillAllocationClaim) = calculator.calculate(
+            BillAllocationInput(
+                currency = SupportedCurrency.MYR,
+                subtotal = BigDecimal("15.0000"), taxAmount = BigDecimal.ZERO, serviceCharge = BigDecimal.ZERO,
+                totalAmount = BigDecimal("15.0000"),
+                items = listOf(
+                    BillAllocationItem(teh, BigDecimal("6.0000"), BigDecimal("2.0000")),
+                    BillAllocationItem(rice, BigDecimal("9.0000")),
+                    BillAllocationItem(water, BigDecimal.ZERO)
+                ),
+                participants = listOf(
+                    BillAllocationParticipant(
+                        alice, Instant.EPOCH,
+                        BigDecimal("9.0000").let { BillSettledShare(it, BigDecimal.ZERO, BigDecimal.ZERO, it) }.takeIf { aliceHasPaid }
+                    ),
+                    BillAllocationParticipant(bob, Instant.EPOCH)
+                ),
+                claims = claims.toList()
+            )
+        ).takenItems
+
+        assertEquals(emptySet<UUID>(), taken(false, BillAllocationClaim(alice, teh, BigDecimal.ONE), BillAllocationClaim(alice, rice)))
+        assertEquals(
+            setOf(teh), taken(false, BillAllocationClaim(alice, teh, BigDecimal.ONE), BillAllocationClaim(bob, teh, BigDecimal.ONE))
+        )
+        // A dish can always be shared with one more person, until someone has paid for all of it.
+        assertEquals(
+            setOf(rice),
+            taken(
+                true,
+                BillAllocationClaim(alice, rice, settledAmount = BigDecimal("9.0000")),
+                BillAllocationClaim(alice, water, settledAmount = BigDecimal.ZERO)
+            )
+        )
+    }
+
+    @Test
+    fun `people marked as paid keep their exact amounts while everyone else goes on picking`() {
+        val random = Random(20261225)
+        var taps = 0
+        repeat(400) { case ->
+            val people = List(random.nextInt(2, 15)) { UUID(0L, it + 1L) }
+            val lines = List(random.nextInt(1, 10)) {
+                BillAllocationItem(UUID(1L, it + 1L), BigDecimal(random.nextInt(100, 5_000)).movePointLeft(2), BigDecimal(random.nextInt(1, 5)))
+            }
+            val subtotal = lines.sumOf { it.lineTotal }
+            val (tax, service) = List(2) { BigDecimal(random.nextInt(0, 800)).movePointLeft(2) }
+            // Printed totals are often a few sen away from their parts.
+            val total = subtotal + tax + service + BigDecimal(random.nextInt(-2, 3)).movePointLeft(2)
+            val picks = mutableMapOf<BillAllocationClaimKey, BigDecimal?>()
+            val settled = mutableMapOf<UUID, BillSettledShare>()
+            val settledLines = mutableMapOf<BillAllocationClaimKey, BigDecimal>()
+            fun split() = calculator.calculate(
+                BillAllocationInput(
+                    SupportedCurrency.MYR, subtotal, tax, service, total, lines,
+                    people.map { BillAllocationParticipant(it, Instant.EPOCH, settled[it]) },
+                    picks.map { (key, shares) -> BillAllocationClaim(key.participantId, key.itemId, shares, settledLines[key]) }
+                )
+            )
+
+            var now = split()
+            repeat(40) {
+                val person = people.random(random)
+                if (person in settled) return@repeat
+                val share = now.participants.getValue(person)
+                if (random.nextInt(8) == 0 && share.totalOwed.signum() > 0) {
+                    settled[person] = BillSettledShare(share.subtotalShare, share.taxShare, share.serviceChargeShare, share.totalOwed)
+                    settledLines += now.claimAllocations.filterKeys { it.participantId == person }
+                } else {
+                    val line = lines.random(random)
+                    val key = BillAllocationClaimKey(person, line.id)
+                    if (key in picks) picks -= key
+                    else if (line.id in now.takenItems) return@repeat
+                    else picks[key] = BigDecimal.ONE.takeIf { line.quantity > BigDecimal.ONE }
+                    taps++
+                }
+                now = split()
+                settled.forEach { (id, paid) ->
+                    val kept = now.participants.getValue(id)
+                    assertEquals(paid, BillSettledShare(kept.subtotalShare, kept.taxShare, kept.serviceChargeShare, kept.totalOwed), "case $case")
+                }
+                assertEquals(settledLines, now.claimAllocations.filterKeys { it in settledLines }, "case $case")
+                assertEquals(0, total.compareTo(now.participants.values.sumOf { it.totalOwed } + now.unallocatedTotal), "case $case")
+            }
+        }
+        assertTrue(taps > 5_000, "only $taps taps were tried")
+    }
+
+    @Test
     fun `fully allocated subtotal and tax conserve grand total`() {
         val result = calculate(
             subtotal = "100.0000",

@@ -253,33 +253,34 @@ app:
         concurrency-lease-duration: ${RATE_LIMIT_DRIVE_RECEIPT_LEASE:2m}
         failure-mode: FAIL_CLOSED
         identity-strategy: USER
+      # A table of friends shares one address. Every tap is saved, and every open page then reads the split again.
       guest-read-ip:
-        capacity: ${RATE_LIMIT_GUEST_READ_IP_CAPACITY:120}
-        refill-tokens: ${RATE_LIMIT_GUEST_READ_IP_REFILL_TOKENS:120}
+        capacity: ${RATE_LIMIT_GUEST_READ_IP_CAPACITY:2400}
+        refill-tokens: ${RATE_LIMIT_GUEST_READ_IP_REFILL_TOKENS:2400}
         refill-period: ${RATE_LIMIT_GUEST_READ_IP_REFILL_PERIOD:1m}
         failure-mode: FAIL_OPEN
         identity-strategy: IP
       guest-read-token-ip:
-        capacity: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_CAPACITY:60}
-        refill-tokens: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_REFILL_TOKENS:60}
+        capacity: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_CAPACITY:1200}
+        refill-tokens: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_REFILL_TOKENS:1200}
         refill-period: ${RATE_LIMIT_GUEST_READ_TOKEN_IP_REFILL_PERIOD:1m}
         failure-mode: FAIL_OPEN
         identity-strategy: GUEST_TOKEN_AND_IP
       guest-write-ip:
-        capacity: ${RATE_LIMIT_GUEST_WRITE_IP_CAPACITY:30}
-        refill-tokens: ${RATE_LIMIT_GUEST_WRITE_IP_REFILL_TOKENS:30}
+        capacity: ${RATE_LIMIT_GUEST_WRITE_IP_CAPACITY:1200}
+        refill-tokens: ${RATE_LIMIT_GUEST_WRITE_IP_REFILL_TOKENS:1200}
         refill-period: ${RATE_LIMIT_GUEST_WRITE_IP_REFILL_PERIOD:5m}
         failure-mode: FAIL_CLOSED
         identity-strategy: IP
       guest-write-token-ip:
-        capacity: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_CAPACITY:15}
-        refill-tokens: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_REFILL_TOKENS:15}
+        capacity: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_CAPACITY:600}
+        refill-tokens: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_REFILL_TOKENS:600}
         refill-period: ${RATE_LIMIT_GUEST_WRITE_TOKEN_IP_REFILL_PERIOD:5m}
         failure-mode: FAIL_CLOSED
         identity-strategy: GUEST_TOKEN_AND_IP
       authenticated-fallback:
-        capacity: ${RATE_LIMIT_AUTHENTICATED_CAPACITY:120}
-        refill-tokens: ${RATE_LIMIT_AUTHENTICATED_REFILL_TOKENS:120}
+        capacity: ${RATE_LIMIT_AUTHENTICATED_CAPACITY:300}
+        refill-tokens: ${RATE_LIMIT_AUTHENTICATED_REFILL_TOKENS:300}
         refill-period: ${RATE_LIMIT_AUTHENTICATED_REFILL_PERIOD:1m}
         failure-mode: FAIL_OPEN
         identity-strategy: USER

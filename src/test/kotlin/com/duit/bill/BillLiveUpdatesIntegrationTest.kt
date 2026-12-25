@@ -1,6 +1,7 @@
 package com.duit.bill
 
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -20,7 +21,7 @@ import java.util.UUID
 @Testcontainers(disabledWithoutDocker = false)
 class BillLiveUpdatesIntegrationTest {
     @Test
-    fun `owner receives initial snapshot signal and updates across instances within two seconds`() {
+    fun `owner and guests receive initial snapshot signal and updates across instances within two seconds`() {
         val user = UUID.randomUUID()
         val bill = UUID.randomUUID()
         val other = UUID.randomUUID()
@@ -45,6 +46,19 @@ class BillLiveUpdatesIntegrationTest {
                 .verify(Duration.ofSeconds(2))
             StepVerifier.create(listener.ownerEvents(user, bill).next())
                 .expectNextMatches { it.data() == "refresh" }
+                .expectComplete()
+                .verify(Duration.ofSeconds(2))
+
+            // Guests hear about each other's taps through the link, and a wrong link hears nothing.
+            coEvery { repository.findByShareToken("link") } returns mockk { every { id } returns bill }
+            coEvery { repository.findByShareToken("wrong") } returns null
+            StepVerifier.create(listener.guestEvents("wrong"))
+                .expectError(GuestBillNotFoundException::class.java)
+                .verify(Duration.ofSeconds(2))
+            val guests = listener.guestEvents("link").take(2).publish().refCount(2)
+            val tapped = guests.next().then(publisher.afterGuestMutation("link"))
+            StepVerifier.create(Flux.merge(guests, tapped.thenMany(Flux.empty<ServerSentEvent<String>>())))
+                .expectNextCount(2)
                 .expectComplete()
                 .verify(Duration.ofSeconds(2))
         } finally {

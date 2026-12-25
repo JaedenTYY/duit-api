@@ -140,9 +140,11 @@ Do not document guest join as a 24-hour idempotency record.
 
 Transactions expose `version`. PATCH requires `expectedVersion` in the body. DELETE requires `expectedVersion` in the query. Stale writes return `ERR_TX_STALE_409`.
 
-Split bills expose `allocationVersion`. Selection, paid/unpaid, and payment QR mutations require `expectedAllocationVersion`. Stale writes return `ERR_BILL_STALE_409`.
+Split bills expose `allocationVersion` so a page can ignore an answer older than the one it shows. Requests do not send it back: each names one person's part of one item, or the exact thing to change, and the bill's row lock puts them in order. Marking someone as paid sends the `amount` the owner saw; if it has changed, `ERR_BILL_STALE_409`.
 
 Clients must refetch and ask the user to review stale state; they must not auto-merge financial mutations.
+
+`GET /bills/{id}/events` and `GET /guest/bills/{shareToken}/events` are Server-Sent Events. They carry no data beyond "something changed"; the client then asks for the current state.
 
 ## Guest capability headers
 
