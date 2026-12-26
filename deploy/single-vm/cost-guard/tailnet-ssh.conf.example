@@ -1,0 +1,14 @@
+Host duit-azure-staging
+    HostName replace-with-vm-tailnet-ip.invalid
+    HostKeyAlias 13.70.26.213
+    StrictHostKeyChecking yes
+    IdentityFile ~/.ssh/duit-azure-staging
+    IdentitiesOnly yes
+    BatchMode yes
+    ForwardAgent no
+    ClearAllForwardings yes
+    UpdateHostKeys no
+    ControlPath none
+    ConnectTimeout 5
+    ServerAliveInterval 5
+    ServerAliveCountMax 2
