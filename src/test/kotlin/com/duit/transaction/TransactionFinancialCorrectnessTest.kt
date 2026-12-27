@@ -15,6 +15,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import reactor.core.publisher.Mono
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -38,7 +39,8 @@ class TransactionFinancialCorrectnessTest {
         ),
         responseAssembler = TransactionResponseAssembler(
             com.duit.category.CategoryService(mockk<CategoryRepository>()),
-            mockk<MerchantService>()
+            mockk<MerchantService>(),
+            mockk { every { personalAmounts(any()) } returns Mono.just(emptyMap()) }
         )
     )
 

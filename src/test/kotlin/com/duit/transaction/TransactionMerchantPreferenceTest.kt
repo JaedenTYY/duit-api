@@ -16,6 +16,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import reactor.core.publisher.Mono
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -45,7 +46,8 @@ class TransactionMerchantPreferenceTest {
         ),
         responseAssembler = TransactionResponseAssembler(
             com.duit.category.CategoryService(categoryRepository),
-            merchantService
+            merchantService,
+            mockk { every { personalAmounts(any()) } returns Mono.just(emptyMap()) }
         )
     )
 

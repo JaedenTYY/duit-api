@@ -10,7 +10,7 @@ and delete extractions" action to prevent provider replay.
 ## Scope and claims
 
 This document records the behavior implemented in Duit's database schema
-(through V29) and current application code. The controls mapped to each PDPA
+(through V30) and current application code. The controls mapped to each PDPA
 principle are in [`PDPA_IMPLEMENTATION.md`](PDPA_IMPLEMENTATION.md). It is an engineering inventory and
 operations guide. It is not a claim of GDPR or Malaysian PDPA compliance, a
 legal right-to-erasure certification, or regulatory approval. Account deletion
@@ -78,6 +78,7 @@ allowlist is:
 | `bill-item-claims.json` | Claim, bill, participant and item relationship IDs, shares taken, exact allocated amount and selection time |
 | `split-groups.json` | Group ID, name, status, currency, exchange rate and timestamps; never the group share token |
 | `split-group-members.json` | Member/group relationship IDs, display name, owner flag and join time; never member tokens |
+| `split-group-payments.json` | Payment/group relationship IDs, who paid whom (member IDs), exact amount and time |
 | `insights.json` | Persisted content and period metadata |
 | `anomaly-data.json` | User-facing score results with threshold, decision, cold-start, algorithm/version, title, explanation, processing and linked alert state; plus allowlisted legacy alert score/threshold/status/timestamp records |
 | `merchant-preferences.json` | Merchant/category display values, source and timestamps |

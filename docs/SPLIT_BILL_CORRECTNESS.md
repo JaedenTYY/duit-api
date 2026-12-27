@@ -263,13 +263,26 @@ A split group collects several bills, and each bill records which member paid it
   claimed on bills they paid minus what they claimed themselves. Unclaimed value
   is credited to nobody, so nets always sum to exactly zero and the unclaimed
   total is reported separately.
+- Rounding up to 5 sen goes to whoever paid, so a member's `owed` leaves it out on
+  bills they paid (never below zero). `paid - owed` is then exactly what they are
+  still owed, and `owed` is what reaches their own spending.
+- The owner records a payment between two members in `split_group_payments` (V30),
+  on an open or closed group. It must match a transfer the group suggests at that
+  moment, checked under the group's row lock, so tapping twice records it once.
+  Nets take payments off, and undoing a payment deletes its row. If a share changes
+  later, the difference comes back as a new transfer.
+- `POST /split-groups/shared/{shareToken}/expenses` adds every share the signed-in
+  member has not recorded yet to their own expenses, in one transaction.
+- `POST /bills/from-reviewed-receipt` takes an optional `groupId`: the split and its
+  place in the group are saved in the same transaction.
+- `GET /split-groups/{id}/events` and `GET /guest/split-groups/{shareToken}/events`
+  say when the group or any of its bills changes.
 - Transfers come from greedy matching (largest debtor pays largest creditor),
   which needs at most `members - 1` transfers.
-- Lock order is group row, then bill row, in every group mutation.
+- Lock order is group, receipt, expense, then bill, in every group mutation.
 - Closing a group moves its active bills to `closed`, which freezes claims
   through the existing bill status checks; reopening moves them back.
-- Owner mark-paid is refused on group bills until repayments are recorded on
-  the group.
+- Owner mark-paid is refused on group bills: payments are recorded on the group.
 
 ## Read-only preflight before production migration
 

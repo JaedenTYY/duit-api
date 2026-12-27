@@ -50,8 +50,9 @@ readonly DUIT_FLYWAY_V22_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15,16
 readonly DUIT_FLYWAY_V23_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15,16,17,18,19,20,21,22,23'
 readonly DUIT_FLYWAY_V25_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15,16,17,18,19,20,21,22,23,24,25'
 readonly DUIT_FLYWAY_V27_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27'
-readonly DUIT_FLYWAY_CURRENT_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29'
-readonly DUIT_FLYWAY_CURRENT_LEVEL=29
+readonly DUIT_FLYWAY_V29_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29'
+readonly DUIT_FLYWAY_CURRENT_VERSIONS='1,2,3,4,5,6,7,8,9,10,11,11.1,11.2,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30'
+readonly DUIT_FLYWAY_CURRENT_LEVEL=30
 
 DUIT_RECOVERY_LOCK_OWNED=0
 DUIT_RECOVERY_LOCK_FILE=
@@ -542,6 +543,7 @@ verify_artifact_set() {
         --arg v23_versions "${DUIT_FLYWAY_V23_VERSIONS}" \
         --arg v25_versions "${DUIT_FLYWAY_V25_VERSIONS}" \
         --arg v27_versions "${DUIT_FLYWAY_V27_VERSIONS}" \
+        --arg v29_versions "${DUIT_FLYWAY_V29_VERSIONS}" \
         --arg current_versions "${DUIT_FLYWAY_CURRENT_VERSIONS}" \
         --argjson current_level "${DUIT_FLYWAY_CURRENT_LEVEL}" \
         --arg jq_binary_sha256 "${JQ_BINARY_SHA256}" '
@@ -573,6 +575,7 @@ verify_artifact_set() {
        ($versions == ($v25_versions | split(",")) and .database.flyway_required_level == 25) or
        # Backups of V27 made before V29 existed were labelled 26 by mistake.
        ($versions == ($v27_versions | split(",")) and (.database.flyway_required_level == 27 or .database.flyway_required_level == 26)) or
+       ($versions == ($v29_versions | split(",")) and .database.flyway_required_level == 29) or
        ($versions == ($current_versions | split(",")) and .database.flyway_required_level == $current_level)) and
       all(.database.flyway_history[]; .success == true) and
       (.database.required_extensions | has("pgcrypto") and has("timescaledb") and has("vector")) and

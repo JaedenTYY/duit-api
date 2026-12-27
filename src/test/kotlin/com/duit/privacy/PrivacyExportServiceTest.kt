@@ -93,6 +93,7 @@ class PrivacyExportServiceTest {
         every { repository.merchantPreferences(userId) } returns Flux.empty()
         every { repository.splitGroups(userId) } returns Flux.empty()
         every { repository.splitGroupMembers(userId) } returns Flux.empty()
+        every { repository.splitGroupPayments(userId) } returns Flux.empty()
         every { repository.paymentQrProfiles(userId) } returns Flux.just(
             ExportPaymentQrProfile(UUID.randomUUID(), "bank", "Primary", null, "sensitive-qr-payload", true, now)
         )
@@ -127,6 +128,7 @@ class PrivacyExportServiceTest {
                 "bill-item-claims.json",
                 "split-groups.json",
                 "split-group-members.json",
+                "split-group-payments.json",
                 "insights.json",
                 "anomaly-data.json",
                 "merchant-preferences.json",
@@ -226,6 +228,7 @@ class PrivacyExportServiceTest {
         every { repository.merchantPreferences(userId) } returns Flux.empty()
         every { repository.splitGroups(userId) } returns Flux.empty()
         every { repository.splitGroupMembers(userId) } returns Flux.empty()
+        every { repository.splitGroupPayments(userId) } returns Flux.empty()
         every { repository.paymentQrProfiles(userId) } returns Flux.empty()
         val service = PrivacyExportService(
             repository,
@@ -440,6 +443,7 @@ class PrivacyExportServiceTest {
             every { repository.merchantPreferences(userId) } returns Flux.empty()
             every { repository.splitGroups(userId) } returns Flux.empty()
             every { repository.splitGroupMembers(userId) } returns Flux.empty()
+        every { repository.splitGroupPayments(userId) } returns Flux.empty()
             every { repository.paymentQrProfiles(userId) } returns Flux.empty()
         }
 

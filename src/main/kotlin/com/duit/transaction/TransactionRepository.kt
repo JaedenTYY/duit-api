@@ -245,6 +245,26 @@ data class MonthlyCategoryAggregate(
 
 @Repository
 class TransactionSummaryRepository(private val databaseClient: DatabaseClient) {
+    /** Your own part of each of these expenses in ringgit. One that is not spending, such as a transfer, is left out. */
+    fun personalAmounts(transactions: List<Transaction>): Mono<Map<UUID, BigDecimal>> {
+        if (transactions.isEmpty()) return Mono.just(emptyMap())
+        return databaseClient.sql(
+            """
+            SELECT id, personal_amount_myr FROM transaction_spending
+            WHERE user_id = :userId AND id IN (:ids) AND occurred_at BETWEEN :from AND :to
+            """.trimIndent()
+        )
+            .bind("userId", transactions.first().userId)
+            .bind("ids", transactions.map { requireNotNull(it.id) })
+            .bind("from", transactions.minOf { it.occurredAt })
+            .bind("to", transactions.maxOf { it.occurredAt })
+            .map { row, _ ->
+                requireNotNull(row.get("id", UUID::class.java)) to requireNotNull(row.get("personal_amount_myr", BigDecimal::class.java))
+            }
+            .all()
+            .collectMap({ it.first }, { it.second })
+    }
+
     fun total(userId: UUID, from: Instant, to: Instant): Mono<MonthlyTotalAggregate> =
         databaseClient.sql(
             """

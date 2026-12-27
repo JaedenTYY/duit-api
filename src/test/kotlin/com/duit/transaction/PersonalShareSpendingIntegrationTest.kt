@@ -28,6 +28,7 @@ import java.util.UUID
 class PersonalShareSpendingIntegrationTest {
     @Autowired private lateinit var databaseClient: DatabaseClient
     @Autowired private lateinit var summaries: TransactionSummaryRepository
+    @Autowired private lateinit var transactions: TransactionService
     @Autowired private lateinit var insights: TransactionInsightAggregationRepository
 
     @BeforeEach
@@ -53,6 +54,18 @@ class PersonalShareSpendingIntegrationTest {
         val byCategory = summaries.categoryTotals(USER, Instant.parse("2026-12-01T00:00:00Z"), Instant.parse("2027-01-01T00:00:00Z"))
             .collectList().awaitSingle()
         assertThat(byCategory.sumOf { it.total }).isEqualByComparingTo(BigDecimal("178.2000"))
+        Unit
+    }
+
+    @Test
+    fun `each expense shows your own part in its own currency`() = runBlocking {
+        val page = transactions.getTransactions(USER, 20, null, null).transactions
+        assertThat(page.associate { it.description to it.personalAmount }).isEqualTo(
+            mapOf(
+                "Dinner" to "50.0000", "Trip lunch" to "50.0000", "Trip taxi" to "25.0000", "Coffee" to "10.0000",
+                "Online" to "6.0000", "Supper" to "15.0000"
+            )
+        )
         Unit
     }
 

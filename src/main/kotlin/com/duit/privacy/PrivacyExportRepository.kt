@@ -178,6 +178,15 @@ data class ExportSplitGroupMember(
     val joinedAt: Instant
 )
 
+data class ExportSplitGroupPayment(
+    val id: UUID,
+    val groupId: UUID,
+    val fromMemberId: UUID,
+    val toMemberId: UUID,
+    val amount: BigDecimal,
+    val createdAt: Instant
+)
+
 data class ExportInsight(
     val periodStart: LocalDate,
     val periodEnd: LocalDate,
@@ -482,6 +491,20 @@ class PrivacyExportRepository(
         ExportSplitGroupMember(
             uuid(row, "id"), uuid(row, "group_id"), text(row, "display_name"),
             bool(row, "is_owner"), instant(row, "joined_at")
+        )
+    }.all()
+
+    fun splitGroupPayments(userId: UUID): Flux<ExportSplitGroupPayment> = databaseClient.sql(
+        """
+        SELECT p.id, p.group_id, p.from_member_id, p.to_member_id, p.amount, p.created_at
+        FROM split_group_payments p JOIN split_groups g ON g.id = p.group_id
+        WHERE g.owner_user_id = :userId
+        ORDER BY p.created_at ASC, p.id ASC
+        """.trimIndent()
+    ).bind("userId", userId).fetchSized().map { row, _ ->
+        ExportSplitGroupPayment(
+            uuid(row, "id"), uuid(row, "group_id"), uuid(row, "from_member_id"), uuid(row, "to_member_id"),
+            decimal(row, "amount"), instant(row, "created_at")
         )
     }.all()
 

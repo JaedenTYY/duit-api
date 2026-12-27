@@ -302,7 +302,6 @@ class BillSplitService(
         val bill = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId)
             ?: throw BillNotFoundException()
         ensureOwnerMutationAllowed(bill)
-        // shortcut: group repayments go through settle-up; recording them per payment arrives with A3.
         if (bill.groupId != null) throw BillValidationException("Group bills are settled on the group")
         val participant = billParticipantRepository.findByIdAndBillId(request.participantId, billId)
             ?: throw ParticipantNotFoundException()
@@ -751,38 +750,49 @@ class BillSplitService(
     suspend fun recordShare(userId: UUID, shareToken: String, request: RecordShareRequest): GuestBillSummaryResponse {
         deletionGuard.ensureActiveSuspend(userId)
         val unlocked = billRepository.findByShareToken(shareToken) ?: throw GuestBillNotFoundException()
+        ensureSignedInMutationAllowed(unlocked, userId)
+        val (bill, participant) = recordOwnShare(userId, unlocked, request.participantToken, request.fxRate)
+        return guestSummary(bill, participant)
+    }
+
+    /** [recordShare] without the check that the split is still open: a share can go into expenses after its group closes. */
+    internal suspend fun recordOwnShare(
+        userId: UUID,
+        unlocked: Bill,
+        participantToken: String,
+        fxRate: String?
+    ): Pair<Bill, BillParticipant> {
         val ownsBill = unlocked.ownerUserId == userId
         // Same lock order as creating a split: receipt, then bill.
         val receipt = unlocked.sourceReceiptId?.takeIf { ownsBill }?.let {
             receiptService.lockReceiptForSplit(userId, it).awaitSingleOrNull()
         }
-        val bill = billRepository.lockByShareToken(shareToken) ?: throw GuestBillNotFoundException()
-        ensureSignedInMutationAllowed(bill, userId)
-        val participant = linkedParticipant(bill, request.participantToken, userId)
+        val bill = billRepository.lockByShareToken(unlocked.shareToken) ?: throw GuestBillNotFoundException()
+        val participant = linkedParticipant(bill, participantToken, userId)
         val participantId = requireNotNull(participant.id)
         val recorded = participant.expenseId != null || (ownsBill && bill.sourceTransactionId != null)
-        if (recorded) return guestSummary(bill, participant)
+        if (recorded) return bill to participant
 
         val paidByUser = ownsBill && bill.wasPaidBy(participant)
         if (ownsBill && (paidByUser || receipt?.status == "confirmed")) {
             val expense = if (receipt?.status in setOf("pending", "confirmed")) {
                 receiptService.confirmForSplit(
-                    userId, requireNotNull(receipt), bill.merchantName, bill.totalAmount, bill.currency, bill.createdAt, request.fxRate
+                    userId, requireNotNull(receipt), bill.merchantName, bill.totalAmount, bill.currency, bill.createdAt, fxRate
                 )
             } else {
-                transactions.createTransaction(userId, bill.asExpense(bill.totalAmount, "Split bill", request.fxRate))
+                transactions.createTransaction(userId, bill.asExpense(bill.totalAmount, "Split bill", fxRate))
             }
             val saved = billRepository.save(
                 bill.copy(sourceTransactionId = expense.id, sourceTransactionOccurredAt = expense.occurredAt)
             )
-            return guestSummary(saved, participant)
+            return saved to participant
         }
         if (participant.totalOwed.signum() == 0) throw BillValidationException("Pick at least one item first")
         val expense = transactions.createTransaction(
-            userId, bill.asExpense(participant.totalOwed, "My share of a split bill", request.fxRate)
+            userId, bill.asExpense(participant.totalOwed, "My share of a split bill", fxRate)
         )
         billIntegrityRepository.setShareExpense(participantId, expense.id, expense.occurredAt)
-        return guestSummary(bill, billParticipantRepository.findById(participantId) ?: throw ParticipantNotFoundException())
+        return bill to (billParticipantRepository.findById(participantId) ?: throw ParticipantNotFoundException())
     }
 
     private suspend fun linkedParticipant(bill: Bill, participantToken: String, userId: UUID): BillParticipant {
@@ -1133,7 +1143,7 @@ private val BillItem.shares: BigDecimal?
 private val BillItem.ownShares: BigDecimal
     get() = quantity.takeIf { it.stripTrailingZeros().scale() <= 0 } ?: BigDecimal.ONE
 
-private fun BillParticipant.inExpenses(bill: Bill): Boolean =
+internal fun BillParticipant.inExpenses(bill: Bill): Boolean =
     linkedUserId != null && (expenseId != null || (linkedUserId == bill.ownerUserId && bill.sourceTransactionId != null))
 
 private fun Bill.toOwnerResponse(
