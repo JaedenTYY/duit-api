@@ -1,0 +1,56 @@
+name: "Deployment or operational task"
+description: "Plan a controlled operational change and its recovery path."
+labels: ["devops", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic data and redact sensitive details. Follow the [private security reporting instructions](https://github.com/JaedenTYY/duit-api/security/policy) for suspected vulnerabilities."
+  - type: textarea
+    id: environment
+    attributes:
+      label: "Target environment"
+      description: "Identify the environment without posting access details."
+    validations:
+      required: true
+  - type: textarea
+    id: preconditions
+    attributes:
+      label: "Preconditions"
+      description: "List approvals, release pins, dependencies and readiness checks."
+    validations:
+      required: true
+  - type: textarea
+    id: implementation
+    attributes:
+      label: "Implementation steps"
+      description: "List ordered steps without credentials or private commands."
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: "Security considerations"
+      description: "Describe data boundaries and privileges. Keep sensitive details private."
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: "Verification procedure"
+      description: "State the evidence and expected outcomes."
+    validations:
+      required: true
+  - type: textarea
+    id: rollback
+    attributes:
+      label: "Rollback procedure"
+      description: "Describe conditions, actions and recovery checks."
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "Acceptance criteria"
+      description: "List measurable completion criteria."
+    validations:
+      required: true
