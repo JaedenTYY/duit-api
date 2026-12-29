@@ -160,7 +160,10 @@ data class PickBillItemRequest(
     val itemId: UUID,
     @field:Min(0) @field:Max(100)
     @field:Schema(description = "How many shares of this item the person has now; 0 puts it back. A single dish is shared equally by everyone who picked it, so there it is 0 or 1.")
-    val shares: Int
+    val shares: Int,
+    @field:Min(1) @field:Max(100)
+    @field:Schema(description = "How many ways to split this item, for someone who has it. Never fewer than the shares people have. Left out, it stays as it is.")
+    val shareCount: Int? = null
 )
 
 /** What changes on a guest's page while people pick. The full summary, with the QR to pay, is GET .../summary. */
@@ -312,7 +315,7 @@ data class GuestPaymentQrProfileResponse(
     val qrPayload: String?
 )
 
-private const val BILL_DECIMAL = "^[0-9]{1,8}([.][0-9]{1,4})?$"
+internal const val BILL_DECIMAL = "^[0-9]{1,8}([.][0-9]{1,4})?$"
 
 data class SetBillDiscountRequest(
     @field:Pattern(regexp = BILL_DECIMAL)
@@ -347,7 +350,9 @@ data class ReviewedBillRequest(
     @field:Pattern(regexp = BILL_DECIMAL)
     @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
     val total: String,
-    @field:Valid @field:Size(min = 1, max = 200) val items: List<ReviewedBillItem>
+    @field:Valid @field:Size(min = 1, max = 200) val items: List<ReviewedBillItem>,
+    @field:Schema(description = "Group to put the new split in, in the same step.")
+    val groupId: UUID? = null
 )
 
 data class UpdateBillItemRequest(

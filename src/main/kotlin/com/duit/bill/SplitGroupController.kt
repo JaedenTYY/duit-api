@@ -10,7 +10,10 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements
 import jakarta.validation.Valid
 import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.http.codec.ServerSentEvent
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.validation.annotation.Validated
 import org.springframework.web.bind.annotation.DeleteMapping
@@ -24,12 +27,16 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ServerWebExchange
+import reactor.core.publisher.Flux
 import java.util.UUID
 
 @RestController
 @RequestMapping("/split-groups")
 @Validated
-class SplitGroupController(private val service: SplitGroupService) {
+class SplitGroupController(
+    private val service: SplitGroupService,
+    private val liveUpdates: BillLiveUpdates
+) {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -63,7 +70,7 @@ class SplitGroupController(private val service: SplitGroupService) {
         @PathVariable id: UUID,
         @Valid @RequestBody request: UpdateSplitGroupRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<SplitGroupResponse> = service.update(userId, id, request).toApiResponse(exchange)
+    ): ApiResponse<SplitGroupResponse> = service.update(userId, id, request).announced().toApiResponse(exchange)
 
     @PostMapping("/{id}/members")
     @ResponseStatus(HttpStatus.CREATED)
@@ -73,7 +80,7 @@ class SplitGroupController(private val service: SplitGroupService) {
         @PathVariable id: UUID,
         @Valid @RequestBody request: AddSplitGroupMemberRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<SplitGroupResponse> = service.addNamedMember(userId, id, request).toApiResponse(exchange)
+    ): ApiResponse<SplitGroupResponse> = service.addNamedMember(userId, id, request).announced().toApiResponse(exchange)
 
     @DeleteMapping("/{id}/members/{memberId}")
     @Operation(operationId = "removeSplitGroupMember", summary = "Remove someone you added by name")
@@ -82,7 +89,7 @@ class SplitGroupController(private val service: SplitGroupService) {
         @PathVariable id: UUID,
         @PathVariable memberId: UUID,
         exchange: ServerWebExchange
-    ): ApiResponse<SplitGroupResponse> = service.removeNamedMember(userId, id, memberId).toApiResponse(exchange)
+    ): ApiResponse<SplitGroupResponse> = service.removeNamedMember(userId, id, memberId).announced().toApiResponse(exchange)
 
     @PostMapping("/{id}/bills")
     suspend fun addSplitGroupBill(
@@ -90,7 +97,7 @@ class SplitGroupController(private val service: SplitGroupService) {
         @PathVariable id: UUID,
         @Valid @RequestBody request: AddGroupBillRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<SplitGroupResponse> = service.addBill(userId, id, request).toApiResponse(exchange)
+    ): ApiResponse<SplitGroupResponse> = service.addBill(userId, id, request).announced().toApiResponse(exchange)
 
     @PatchMapping("/{id}/bills/{billId}")
     suspend fun setSplitGroupBillPayer(
@@ -99,21 +106,67 @@ class SplitGroupController(private val service: SplitGroupService) {
         @PathVariable billId: UUID,
         @Valid @RequestBody request: SetGroupBillPayerRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<SplitGroupResponse> = service.setPayer(userId, id, billId, request).toApiResponse(exchange)
+    ): ApiResponse<SplitGroupResponse> = service.setPayer(userId, id, billId, request).announced().toApiResponse(exchange)
+
+    @PostMapping("/{id}/payments")
+    @Operation(
+        operationId = "recordSplitGroupPayment",
+        summary = "Record that one member paid another",
+        description = "Takes one of the group's current transfers. Works on a closed group too."
+    )
+    suspend fun recordPayment(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @Valid @RequestBody request: RecordGroupPaymentRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<SplitGroupResponse> = service.recordPayment(userId, id, request).announced().toApiResponse(exchange)
+
+    @DeleteMapping("/{id}/payments/{paymentId}")
+    @Operation(operationId = "undoSplitGroupPayment", summary = "Undo a recorded payment")
+    suspend fun undoPayment(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        @PathVariable paymentId: UUID,
+        exchange: ServerWebExchange
+    ): ApiResponse<SplitGroupResponse> = service.undoPayment(userId, id, paymentId).announced().toApiResponse(exchange)
+
+    @GetMapping("/{id}/events", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
+    @Operation(operationId = "splitGroupEvents", summary = "Hear when something in your group changes")
+    fun groupEvents(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        exchange: ServerWebExchange
+    ): Flux<ServerSentEvent<String>> {
+        exchange.response.headers.cacheControl = "no-store"
+        return liveUpdates.groupOwnerEvents(userId, id)
+    }
 
     @PostMapping("/{id}/close")
     suspend fun closeSplitGroup(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
         exchange: ServerWebExchange
-    ): ApiResponse<SplitGroupResponse> = service.setOpen(userId, id, open = false).toApiResponse(exchange)
+    ): ApiResponse<SplitGroupResponse> = service.setOpen(userId, id, open = false).announced().toApiResponse(exchange)
 
     @PostMapping("/{id}/reopen")
     suspend fun reopenSplitGroup(
         @AuthenticationPrincipal userId: UUID,
         @PathVariable id: UUID,
         exchange: ServerWebExchange
-    ): ApiResponse<SplitGroupResponse> = service.setOpen(userId, id, open = true).toApiResponse(exchange)
+    ): ApiResponse<SplitGroupResponse> = service.setOpen(userId, id, open = true).announced().toApiResponse(exchange)
+
+    @PostMapping("/shared/{shareToken}/expenses")
+    @Operation(
+        operationId = "recordSplitGroupShares",
+        summary = "Add the signed-in member's shares to their expenses",
+        description = "Every receipt whose share is not there yet, in one step. Safe to repeat, and works on a closed group."
+    )
+    suspend fun recordShares(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable shareToken: String,
+        @Valid @RequestBody request: RecordGroupSharesRequest,
+        exchange: ServerWebExchange
+    ): ApiResponse<SplitGroupResponse> = service.recordShares(userId, shareToken, request).toApiResponse(exchange)
 
     @PostMapping("/shared/{shareToken}/join")
     @Operation(
@@ -125,14 +178,20 @@ class SplitGroupController(private val service: SplitGroupService) {
         @AuthenticationPrincipal userId: UUID,
         @PathVariable shareToken: String,
         exchange: ServerWebExchange
-    ): ApiResponse<JoinSplitGroupResponse> = service.joinAsUser(userId, shareToken).toApiResponse(exchange)
+    ): ApiResponse<JoinSplitGroupResponse> =
+        service.joinAsUser(userId, shareToken).also { liveUpdates.afterGroupMutation(it.group.id).awaitSingleOrNull() }.toApiResponse(exchange)
+
+    private suspend fun SplitGroupResponse.announced() = also { liveUpdates.afterGroupMutation(it.id).awaitSingleOrNull() }
 }
 
 @RestController
 @RequestMapping("/guest/split-groups")
 @Validated
 @SecurityRequirements
-class GuestSplitGroupController(private val service: SplitGroupService) {
+class GuestSplitGroupController(
+    private val service: SplitGroupService,
+    private val liveUpdates: BillLiveUpdates
+) {
 
     @GetMapping("/{shareToken}")
     suspend fun getGuestSplitGroup(
@@ -147,6 +206,13 @@ class GuestSplitGroupController(private val service: SplitGroupService) {
         memberToken: String?,
         exchange: ServerWebExchange
     ): ApiResponse<SplitGroupResponse> = service.getGuest(shareToken, memberToken).toApiResponse(exchange)
+
+    @GetMapping("/{shareToken}/events", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
+    @Operation(operationId = "guestSplitGroupEvents", summary = "Hear when something in a shared group changes")
+    fun guestGroupEvents(@PathVariable shareToken: String, exchange: ServerWebExchange): Flux<ServerSentEvent<String>> {
+        exchange.response.headers.cacheControl = "no-store"
+        return liveUpdates.groupGuestEvents(shareToken)
+    }
 
     @PostMapping("/{shareToken}/join")
     @ResponseStatus(HttpStatus.CREATED)
@@ -163,5 +229,6 @@ class GuestSplitGroupController(private val service: SplitGroupService) {
         idempotencyKey: String,
         @Valid @RequestBody request: JoinBillRequest,
         exchange: ServerWebExchange
-    ): ApiResponse<JoinSplitGroupResponse> = service.joinGuest(shareToken, request, idempotencyKey).toApiResponse(exchange)
+    ): ApiResponse<JoinSplitGroupResponse> =
+        service.joinGuest(shareToken, request, idempotencyKey).also { liveUpdates.afterGroupMutation(it.group.id).awaitSingleOrNull() }.toApiResponse(exchange)
 }

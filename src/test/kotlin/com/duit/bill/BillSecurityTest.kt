@@ -44,7 +44,11 @@ class BillSecurityTest {
             HttpMethod.POST to "/bills/shared/any-link/payer-qr",
             HttpMethod.PATCH to "/split-groups/$group",
             HttpMethod.POST to "/split-groups/$group/members",
-            HttpMethod.DELETE to "/split-groups/$group/members/$person"
+            HttpMethod.DELETE to "/split-groups/$group/members/$person",
+            HttpMethod.POST to "/split-groups/$group/payments",
+            HttpMethod.DELETE to "/split-groups/$group/payments/$person",
+            HttpMethod.GET to "/split-groups/$group/events",
+            HttpMethod.POST to "/split-groups/shared/any-link/expenses"
         )) {
             webTestClient.method(method).uri(path).exchange().expectStatus().isUnauthorized
         }

@@ -167,6 +167,7 @@ class PrivacyExportService(
             .then(array(BILL_ITEM_CLAIMS, repository.billItemClaims(userId)))
             .then(array(SPLIT_GROUPS, repository.splitGroups(userId)))
             .then(array(SPLIT_GROUP_MEMBERS, repository.splitGroupMembers(userId)))
+            .then(array(SPLIT_GROUP_PAYMENTS, repository.splitGroupPayments(userId)))
             .then(array(INSIGHTS, repository.insights(userId)))
             .then(writeAnomalyData(context, userId, counts, files))
             .then(array(PREFERENCES, repository.merchantPreferences(userId)))
@@ -427,6 +428,7 @@ class PrivacyExportService(
         private const val BILL_ITEM_CLAIMS = "bill-item-claims.json"
         private const val SPLIT_GROUPS = "split-groups.json"
         private const val SPLIT_GROUP_MEMBERS = "split-group-members.json"
+        private const val SPLIT_GROUP_PAYMENTS = "split-group-payments.json"
         private const val INSIGHTS = "insights.json"
         private const val ANOMALIES = "anomaly-data.json"
         private const val PREFERENCES = "merchant-preferences.json"

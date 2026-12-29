@@ -290,6 +290,99 @@ class SplitGroupDatabaseIntegrationTest {
     }
 
     @Test
+    fun `a payment is taken off once, can be undone, and works after the group closes`() = runBlocking {
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Trip", memberNames = listOf("Ben")))
+        val (owner, ben) = created.members.map { it.id }
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
+        edit(BILL_1, UpdateBillItemRequest(ITEM_A, shares = mapOf(person(BILL_1, "Ben").id to 1)))
+        groups.setOpen(OWNER, created.id, open = false)
+        suspend fun pay(amount: String) = groups.recordPayment(OWNER, created.id, RecordGroupPaymentRequest(ben, owner, amount))
+
+        assertThrows<StaleBillException> { pay("59.99") }
+        val results = coroutineScope { List(4) { async(Dispatchers.IO) { runCatching { pay("60.00") } } }.awaitAll() }
+        assertThat(results.count { it.isSuccess }).isEqualTo(1)
+        val paid = groups.get(OWNER, created.id)
+        assertThat(paid.transfers).isEmpty()
+        assertThat(paid.balances.map { it.net }).containsOnly("0.0000")
+        assertThat(paid.payments.single().let { Triple(it.fromMemberId, it.toMemberId, it.amount) }).isEqualTo(Triple(ben, owner, "60.0000"))
+
+        // Someone who took part in a payment stays in the group, and only the owner can undo it.
+        groups.setOpen(OWNER, created.id, open = true)
+        groups.setPayer(OWNER, created.id, BILL_1, SetGroupBillPayerRequest(owner))
+        assertThrows<BillValidationException> { groups.removeNamedMember(OWNER, created.id, ben) }
+        assertThrows<BillNotFoundException> { groups.undoPayment(MEI, created.id, paid.payments.single().id) }
+        val undone = groups.undoPayment(OWNER, created.id, paid.payments.single().id)
+        assertThat(undone.payments).isEmpty()
+        assertThat(undone.transfers.single().amount).isEqualTo("60.0000")
+
+        // Deleting the account takes the group and its payments with it.
+        pay("60.00")
+        run("DELETE FROM users WHERE id='$OWNER'")
+        assertThat(count("split_group_payments")).isZero()
+        Unit
+    }
+
+    @Test
+    fun `one tap puts every share not yet recorded into expenses, even after the group closes`() = runBlocking {
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Trip", memberNames = listOf("Ben")))
+        val (owner, ben) = created.members.map { it.id }
+        // RM 9 as three teh for the owner, RM 30 ride paid by Ben, and a lunch the owner had nothing from.
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_3))
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_2, paidByMemberId = ben))
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1, paidByMemberId = ben))
+        val view = groups.get(OWNER, created.id)
+        assertThat(view.viewerUnrecordedShare).isEqualTo("0.0000")
+        claim(view, BILL_3, ITEM_TEH, shares = 3)
+        claim(view, BILL_2, ITEM_C)
+        assertThat(groups.setOpen(OWNER, created.id, open = false).viewerUnrecordedShare).isEqualTo("39.0000")
+
+        repeat(2) {
+            assertThat(groups.recordShares(OWNER, created.shareToken, RecordGroupSharesRequest()).viewerUnrecordedShare).isEqualTo("0.0000")
+        }
+        assertThat(expenses(OWNER).map { it.substringBeforeLast(' ') })
+            .containsExactlyInAnyOrder("manual 9.0000 9.0000", "manual 30.0000 30.0000")
+        assertThrows<ParticipantNotFoundException> { groups.recordShares(MEI, created.shareToken, RecordGroupSharesRequest()) }
+        assertThat(owner).isNotEqualTo(ben)
+        Unit
+    }
+
+    @Test
+    fun `a member's share leaves out the rounding they collect, so it matches their spending`() = runBlocking {
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Trip", memberNames = listOf("Ben", "Siti")))
+        groups.addBill(OWNER, created.id, AddGroupBillRequest(BILL_1))
+        edit(BILL_1, UpdateBillItemRequest(ITEM_A, lineTotal = "10.00", shares = bill(BILL_1).participants.associate { it.id to 1 }))
+        edit(BILL_1, UpdateBillItemRequest(ITEM_B, lineTotal = "0.00"))
+        val view = groups.get(OWNER, created.id)
+        val mine = view.balances.single { balance -> view.members.single { it.isOwner }.id == balance.memberId }
+        assertThat(Triple(mine.paid, mine.owed, mine.net)).isEqualTo(Triple("10.0000", "3.3000", "6.7000"))
+        assertThat(view.viewerUnrecordedShare).isEqualTo("3.3000")
+        groups.recordShares(OWNER, created.shareToken, RecordGroupSharesRequest())
+        assertThat(expenses(OWNER).single()).startsWith("manual 10.0000 3.3000")
+        Unit
+    }
+
+    @Test
+    fun `a reviewed receipt is saved with its group in one step, or not at all`() = runBlocking {
+        val receipt = UUID.randomUUID()
+        run("INSERT INTO receipt_extractions(id,user_id,raw_ocr_text,extracted_data,confidence) VALUES ('$receipt','$OWNER','','{}','high')")
+        fun request(groupId: UUID, currency: String = "MYR") = ReviewedBillRequest(
+            receipt, "Kopitiam", currency, "10.00", "0", "0", "10.00", listOf(ReviewedBillItem("Laksa", "1", "10.00")), groupId
+        )
+        val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Trip", memberNames = listOf("Ben")))
+        val before = count("bills")
+        assertThrows<BillValidationException> { groups.createBill(OWNER, created.id, request(created.id, "THB")) }
+        assertThrows<BillNotFoundException> { groups.createBill(MEI, created.id, request(created.id)) }
+        assertThat(count("bills")).isEqualTo(before)
+
+        val saved = List(2) { groups.createBill(OWNER, created.id, request(created.id)) }
+        assertThat(saved.map { it.id }.toSet()).hasSize(1)
+        assertThat(saved.first().groupId).isEqualTo(created.id)
+        assertThat(saved.first().participants).hasSize(2)
+        assertThat(count("bills")).isEqualTo(before + 1)
+        Unit
+    }
+
+    @Test
     fun `signing in on a group link finds the person already there instead of adding them twice`() = runBlocking {
         val created = groups.create(OWNER, CreateSplitGroupRequest(name = "Trip", ownerDisplayName = "Jae"))
         assertThat(groups.joinAsUser(OWNER, created.shareToken).group.members.single().isOwner).isTrue()
@@ -341,6 +434,39 @@ class SplitGroupDatabaseIntegrationTest {
         // The owner can move shares between people: none for Ben, all three for Mei.
         val moved = edit(BILL_1, UpdateBillItemRequest(ITEM_A, shares = mapOf(ben to 0, person(BILL_1, "Mei").id to 3)))
         assertThat(moved.participants.associate { it.displayName to it.totalOwed }).isEqualTo(mapOf("Mei" to "60.0000", "Ben" to "0.0000"))
+        Unit
+    }
+
+    @Test
+    fun `a friend splits a dish they had, but never takes a friend's share or changes what someone paid`() = runBlocking {
+        val (mei, ben) = listOf("Mei", "Ben").map { bills.joinGuestBill(LINK_1, JoinBillRequest(it), "join-$it-split").participantToken }
+        suspend fun split(token: String, ways: Int, shares: Int = 1) =
+            bills.pickItem(LINK_1, PickBillItemRequest(token, ITEM_A, shares, shareCount = ways))
+        suspend fun ways() = bills.getGuestBill(LINK_1).items.single { it.id == ITEM_A }.shareCount
+
+        assertThrows<BillValidationException> { split(mei, 3, shares = 0) }
+        assertThat(split(mei, 3).totalOwed).isEqualTo("20.0000")
+        assertThat(ways()).isEqualTo(3)
+        // The same tap sent twice changes nothing.
+        val version = bills.getGuestBill(LINK_1).allocationVersion
+        assertThat(split(mei, 3).bill.allocationVersion).isEqualTo(version)
+
+        assertThat(pick(LINK_1, ben, ITEM_A, shares = 2).totalOwed).isEqualTo("40.0000")
+        for (tooFew in 1..2) assertThrows<BillItemOverClaimedException> { split(mei, tooFew) }
+        assertThat(ways()).isEqualTo(3)
+        assertThat(bills.getGuestPicks(LINK_1, ben).totalOwed).isEqualTo("40.0000")
+
+        // One way is just the dish again.
+        pick(LINK_1, ben, ITEM_A, shares = 0)
+        assertThat(split(mei, 1).totalOwed).isEqualTo("60.0000")
+        assertThat(ways()).isNull()
+
+        split(mei, 2)
+        pick(LINK_1, ben, ITEM_A)
+        markPaid(BILL_1, person(BILL_1, "Ben").id)
+        assertThrows<BillPaidAllocationConflictException> { split(mei, 3) }
+        assertThrows<BillPaidAllocationConflictException> { split(ben, 3) }
+        assertThat(bill(BILL_1).participants.map { it.totalOwed }).containsExactly("30.0000", "30.0000")
         Unit
     }
 

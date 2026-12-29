@@ -525,6 +525,7 @@ class AccountDeletionDatabaseIntegrationTest {
             "bill-item-claims.json",
             "split-groups.json",
             "split-group-members.json",
+            "split-group-payments.json",
             "insights.json",
             "anomaly-data.json",
             "merchant-preferences.json",
@@ -566,6 +567,7 @@ class AccountDeletionDatabaseIntegrationTest {
                 PersonalDataLifecycle.INDIRECT_CASCADE_OWNED,
                 exportEntry = "split-group-members.json"
             ),
+            PersonalDataTable("split_group_payments", PersonalDataLifecycle.INDIRECT_CASCADE_OWNED, exportEntry = "split-group-payments.json"),
             PersonalDataTable(
                 "user_merchant_category_preferences",
                 PersonalDataLifecycle.DIRECT_USER_OWNED,

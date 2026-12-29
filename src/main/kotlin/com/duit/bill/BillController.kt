@@ -48,6 +48,7 @@ import reactor.core.publisher.Mono
 @Validated
 class BillController(
     private val billSplitService: BillSplitService,
+    private val splitGroupService: SplitGroupService,
     private val receiptUploadReader: ReceiptUploadReader,
     private val liveUpdates: BillLiveUpdates,
     private val rateLimitCoordinator: RateLimitCoordinator
@@ -101,7 +102,12 @@ class BillController(
         @Valid @RequestBody request: ReviewedBillRequest,
         exchange: ServerWebExchange
     ): Mono<ApiResponse<BillResponse>> =
-        mono { billSplitService.createFromReviewedReceipt(userId, request).toApiResponse(exchange) }
+        mono {
+            val groupId = request.groupId
+            val bill = if (groupId == null) billSplitService.createFromReviewedReceipt(userId, request)
+            else splitGroupService.createBill(userId, groupId, request).also { liveUpdates.afterGroupMutation(groupId).awaitSingleOrNull() }
+            bill.toApiResponse(exchange)
+        }
 
     @GetMapping
     @Operation(summary = "List your split bills outside groups, newest first (at most 50)")

@@ -99,7 +99,12 @@ data class TransactionResponse(
     val suggestedCategoryName: String? = null,
     val similarityScore: Double? = null,
     val categorisationConfidence: String? = null,
-    val categorisationMessage: String? = null
+    val categorisationMessage: String? = null,
+    @field:Schema(
+        description = "Your own part of amount, in the same currency: friends' shares of a bill you paid are left out.",
+        requiredMode = Schema.RequiredMode.REQUIRED
+    )
+    val personalAmount: String = amount
 )
 
 data class TransactionPageResponse(

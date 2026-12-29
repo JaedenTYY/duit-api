@@ -70,6 +70,30 @@ class SettlementCalculatorTest {
     }
 
     @Test
+    fun `payments come off what is owed, and paying too much is owed back`() {
+        fun after(paid: String) = SettlementCalculator.settle(
+            members, listOf(even(jae, "30.0000")), listOf(SettlementTransfer(alex, jae, BigDecimal(paid)))
+        ).transfers
+
+        assertThat(after("30.0000")).containsExactly(SettlementTransfer(sarah, jae, BigDecimal("30.0000")))
+        assertThat(after("40.0000")).containsExactly(
+            SettlementTransfer(sarah, jae, BigDecimal("20.0000")), SettlementTransfer(sarah, alex, BigDecimal("10.0000"))
+        )
+    }
+
+    @Test
+    fun `rounding goes to the payer, so paid minus share is what they are owed`() {
+        // RM 10 between three: Alex and Sarah owe 3.35 each, and 3.30 is left for Jae, who paid.
+        val balance = SettlementCalculator.settle(
+            members, listOf(even(jae, "3.3500").copy(roundingKept = BigDecimal("0.0500")))
+        ).balances.first()
+
+        assertThat(balance.paid).isEqualByComparingTo("10")
+        assertThat(balance.owed).isEqualByComparingTo("3.30")
+        assertThat(balance.net).isEqualByComparingTo("6.70")
+    }
+
+    @Test
     fun `payer outside the group is rejected`() {
         assertThrows<IllegalArgumentException> {
             SettlementCalculator.settle(listOf(jae), listOf(SettlementBill(alex, emptyMap())))

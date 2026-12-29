@@ -4,6 +4,7 @@ import com.duit.financial.StrictDecimalStringDeserializer
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import io.swagger.v3.oas.annotations.media.Schema
 import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.Pattern
 import jakarta.validation.constraints.Size
 import java.time.Instant
 import java.util.UUID
@@ -50,6 +51,21 @@ data class AddGroupBillRequest(
 
 data class SetGroupBillPayerRequest(val paidByMemberId: UUID)
 
+data class RecordGroupPaymentRequest(
+    val fromMemberId: UUID,
+    val toMemberId: UUID,
+    @field:Pattern(regexp = BILL_DECIMAL)
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @field:Schema(description = "The amount the owner saw. It must match one of the group's current transfers.")
+    val amount: String
+)
+
+data class RecordGroupSharesRequest(
+    @field:JsonDeserialize(using = StrictDecimalStringDeserializer::class)
+    @field:Schema(description = "MYR per unit of the group's currency. Needed when it is not MYR and the owner gave no rate.")
+    val fxRate: String? = null
+)
+
 data class SplitGroupSummaryResponse(
     val id: UUID,
     val name: String,
@@ -90,11 +106,19 @@ data class SplitGroupBalanceResponse(
     val memberId: UUID,
     val paid: String,
     val owed: String,
-    @get:Schema(description = "Positive: the group owes this member. Negative: this member owes the group.")
+    @get:Schema(description = "Paid minus owed, after payments already made. Positive: the group owes this member. Negative: this member owes the group.")
     val net: String
 )
 
 data class SplitGroupTransferResponse(val fromMemberId: UUID, val toMemberId: UUID, val amount: String)
+
+data class SplitGroupPaymentResponse(
+    val id: UUID,
+    val fromMemberId: UUID,
+    val toMemberId: UUID,
+    val amount: String,
+    val createdAt: Instant
+)
 
 data class SplitGroupResponse(
     val id: UUID,
@@ -108,6 +132,10 @@ data class SplitGroupResponse(
     val bills: List<SplitGroupBillResponse>,
     val balances: List<SplitGroupBalanceResponse>,
     val transfers: List<SplitGroupTransferResponse>,
+    @get:Schema(description = "What members have already paid each other, oldest first. Transfers leave these out.")
+    val payments: List<SplitGroupPaymentResponse>,
+    @get:Schema(description = "The viewer's shares that are not in their own expenses yet. Zero for someone without an account.")
+    val viewerUnrecordedShare: String,
     @get:Schema(description = "Sum of every bill total not yet claimed by anyone. Settle-up ignores it until it is claimed.")
     val unclaimedTotal: String
 )

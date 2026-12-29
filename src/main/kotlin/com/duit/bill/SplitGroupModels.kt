@@ -37,6 +37,20 @@ data class SplitGroupMember(
     @Column("joined_at") val joinedAt: Instant = Instant.now()
 )
 
+@Table("split_group_payments")
+data class SplitGroupPayment(
+    @Id val id: UUID? = null,
+    @Column("group_id") val groupId: UUID,
+    @Column("from_member_id") val fromMemberId: UUID,
+    @Column("to_member_id") val toMemberId: UUID,
+    val amount: BigDecimal,
+    @Column("created_at") val createdAt: Instant = Instant.now()
+)
+
+interface SplitGroupPaymentRepository : CoroutineCrudRepository<SplitGroupPayment, UUID> {
+    fun findByGroupIdOrderByCreatedAtAsc(groupId: UUID): Flow<SplitGroupPayment>
+}
+
 interface SplitGroupRepository : CoroutineCrudRepository<SplitGroup, UUID> {
     fun findByOwnerUserIdOrderByCreatedAtDesc(ownerUserId: UUID): Flow<SplitGroup>
     suspend fun findByIdAndOwnerUserId(id: UUID, ownerUserId: UUID): SplitGroup?

@@ -85,8 +85,8 @@ There are two kinds of line:
 
 - **A single dish** (quantity 1, no `share_count`): everyone who picks it splits it
   equally. A claim has no quantity, and the dish always has room for one more.
-- **A line counted in shares**: 3 teh ais are 3 shares (V18), or the owner sets
-  another number with `share_count` (V24). Each claim takes a number of them and is
+- **A line counted in shares**: 3 teh ais are 3 shares (V18), or the owner
+  or someone who has it sets another number with `share_count` (V24). Each claim takes a number of them and is
   charged for those: 2 of 4 shares is half the line. Shares nobody took stay
   unallocated.
 
@@ -108,6 +108,11 @@ on, and refused it if anyone had saved in between. With 14 friends at one table,
 of the saves were refused (10 of 20 on 25 December 2026). Naming one person and one
 item removes the conflict: two people can only compete for the same last share, and
 then the second one is told it is taken. Sending the same tap twice changes nothing.
+
+The same request can carry `shareCount`, so a friend can say "we split this three ways"
+without waiting for the owner. Only someone who has the item can set it, and never to
+fewer shares than people already have (`ERR_BILL_ITEM_TAKEN_409`) or on an item someone
+marked as paid had. Shares nobody took stay unallocated and the owner sees them.
 
 `GET /guest/bills/{shareToken}/picks` answers the same for a page that is already open,
 and `GET /guest/bills/{shareToken}/events` tells it when to ask. An event says only
@@ -263,13 +268,26 @@ A split group collects several bills, and each bill records which member paid it
   claimed on bills they paid minus what they claimed themselves. Unclaimed value
   is credited to nobody, so nets always sum to exactly zero and the unclaimed
   total is reported separately.
+- Rounding up to 5 sen goes to whoever paid, so a member's `owed` leaves it out on
+  bills they paid (never below zero). `paid - owed` is then exactly what they are
+  still owed, and `owed` is what reaches their own spending.
+- The owner records a payment between two members in `split_group_payments` (V30),
+  on an open or closed group. It must match a transfer the group suggests at that
+  moment, checked under the group's row lock, so tapping twice records it once.
+  Nets take payments off, and undoing a payment deletes its row. If a share changes
+  later, the difference comes back as a new transfer.
+- `POST /split-groups/shared/{shareToken}/expenses` adds every share the signed-in
+  member has not recorded yet to their own expenses, in one transaction.
+- `POST /bills/from-reviewed-receipt` takes an optional `groupId`: the split and its
+  place in the group are saved in the same transaction.
+- `GET /split-groups/{id}/events` and `GET /guest/split-groups/{shareToken}/events`
+  say when the group or any of its bills changes.
 - Transfers come from greedy matching (largest debtor pays largest creditor),
   which needs at most `members - 1` transfers.
-- Lock order is group row, then bill row, in every group mutation.
+- Lock order is group, receipt, expense, then bill, in every group mutation.
 - Closing a group moves its active bills to `closed`, which freezes claims
   through the existing bill status checks; reopening moves them back.
-- Owner mark-paid is refused on group bills until repayments are recorded on
-  the group.
+- Owner mark-paid is refused on group bills: payments are recorded on the group.
 
 ## Read-only preflight before production migration
 

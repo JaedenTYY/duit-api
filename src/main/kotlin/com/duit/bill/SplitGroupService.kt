@@ -20,6 +20,7 @@ class SplitGroupService(
     private val groups: SplitGroupRepository,
     private val members: SplitGroupMemberRepository,
     private val groupBills: SplitGroupBillRepository,
+    private val payments: SplitGroupPaymentRepository,
     private val billRepository: BillRepository,
     private val billParticipantRepository: BillParticipantRepository,
     private val billSplitService: BillSplitService,
@@ -101,7 +102,9 @@ class SplitGroupService(
         if (group.status != "open") throw BillClosedException()
         val member = members.findById(memberId)?.takeIf { it.groupId == groupId } ?: throw ParticipantNotFoundException()
         val bills = groupBills.findByGroupIdOrderByCreatedAtAsc(groupId).toList()
-        if (!member.isRemovable(bills)) throw BillValidationException("Only someone you added, who paid for nothing, can be removed")
+        if (!member.isRemovable(bills, payments.findByGroupIdOrderByCreatedAtAsc(groupId).toList())) {
+            throw BillValidationException("Only someone you added, who paid for nothing, can be removed")
+        }
         for (bill in bills) {
             val billId = requireNotNull(bill.id)
             val locked = billRepository.lockByIdAndOwnerUserId(billId, ownerUserId) ?: continue
@@ -111,9 +114,10 @@ class SplitGroupService(
         return view(group, viewerUserId = ownerUserId)
     }
 
-    /** Someone the owner added by name: they never joined on their own phone or account, and no receipt says they paid. */
-    private fun SplitGroupMember.isRemovable(bills: List<Bill>): Boolean =
-        joinKeyHash == null && linkedUserId == null && bills.none { it.paidByMemberId == id }
+    /** Someone the owner added by name: they never joined on their own phone or account, and no money says otherwise. */
+    private fun SplitGroupMember.isRemovable(bills: List<Bill>, paid: List<SplitGroupPayment>): Boolean =
+        joinKeyHash == null && linkedUserId == null && bills.none { it.paidByMemberId == id } &&
+            paid.none { it.fromMemberId == id || it.toMemberId == id }
 
     suspend fun list(ownerUserId: UUID): List<SplitGroupSummaryResponse> =
         groups.findByOwnerUserIdOrderByCreatedAtDesc(ownerUserId).toList().map { group ->
@@ -132,6 +136,16 @@ class SplitGroupService(
     suspend fun get(ownerUserId: UUID, groupId: UUID): SplitGroupResponse {
         val group = groups.findByIdAndOwnerUserId(groupId, ownerUserId) ?: throw BillNotFoundException()
         return view(group, viewerUserId = ownerUserId)
+    }
+
+    /** A reviewed receipt becomes a split already in its group, so an app closed half-way never leaves it outside. */
+    @Transactional
+    suspend fun createBill(ownerUserId: UUID, groupId: UUID, request: ReviewedBillRequest): BillResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        groups.lockByIdAndOwnerUserId(groupId, ownerUserId) ?: throw BillNotFoundException()
+        val billId = billSplitService.createFromReviewedReceipt(ownerUserId, request).id
+        addBill(ownerUserId, groupId, AddGroupBillRequest(billId))
+        return billSplitService.getOwnerBill(ownerUserId, billId)
     }
 
     @Transactional
@@ -170,6 +184,49 @@ class SplitGroupService(
             billRepository.save(bill.copy(paidByMemberId = request.paidByMemberId))
         }
         return view(group, viewerUserId = ownerUserId)
+    }
+
+    /**
+     * Records that one member paid another. Only a transfer Settle Up suggests right now can be recorded, so a second
+     * tap or an old page changes nothing. A closed group can still be settled.
+     */
+    @Transactional
+    suspend fun recordPayment(ownerUserId: UUID, groupId: UUID, request: RecordGroupPaymentRequest): SplitGroupResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        val group = groups.lockByIdAndOwnerUserId(groupId, ownerUserId) ?: throw BillNotFoundException()
+        val amount = request.amount.toBigDecimal()
+        val owed = view(group, viewerUserId = ownerUserId).transfers.any {
+            it.fromMemberId == request.fromMemberId && it.toMemberId == request.toMemberId && it.amount.toBigDecimal().compareTo(amount) == 0
+        }
+        if (!owed) throw StaleBillException()
+        payments.save(
+            SplitGroupPayment(groupId = groupId, fromMemberId = request.fromMemberId, toMemberId = request.toMemberId, amount = amount)
+        )
+        return view(group, viewerUserId = ownerUserId)
+    }
+
+    @Transactional
+    suspend fun undoPayment(ownerUserId: UUID, groupId: UUID, paymentId: UUID): SplitGroupResponse {
+        deletionGuard.ensureActiveSuspend(ownerUserId)
+        val group = groups.lockByIdAndOwnerUserId(groupId, ownerUserId) ?: throw BillNotFoundException()
+        payments.findById(paymentId)?.takeIf { it.groupId == groupId }?.let { payments.delete(it) }
+        return view(group, viewerUserId = ownerUserId)
+    }
+
+    /** Puts every share the signed-in member has not recorded yet into their expenses, whether or not the group is closed. */
+    @Transactional
+    suspend fun recordShares(userId: UUID, shareToken: String, request: RecordGroupSharesRequest): SplitGroupResponse {
+        deletionGuard.ensureActiveSuspend(userId)
+        val group = groups.lockByShareToken(shareToken) ?: throw GuestBillNotFoundException()
+        val groupId = requireNotNull(group.id)
+        val member = members.findByGroupIdAndLinkedUserId(groupId, userId) ?: throw ParticipantNotFoundException()
+        val shares = groupBills.findGroupParticipants(groupId).toList()
+            .filter { it.groupMemberId == member.id && it.totalOwed.signum() > 0 }.associateBy { it.billId }
+        for (bill in groupBills.findByGroupIdOrderByCreatedAtAsc(groupId).toList()) {
+            val share = shares[bill.id] ?: continue
+            billSplitService.recordOwnShare(userId, bill, share.participantToken, request.fxRate ?: group.fxRate?.toPlainString())
+        }
+        return view(group, viewerMemberId = member.id)
     }
 
     @Transactional
@@ -262,14 +319,27 @@ class SplitGroupService(
         val viewerId = viewerMemberId ?: groupMembers.firstOrNull { viewerUserId != null && it.linkedUserId == viewerUserId }?.id
         val memberIds = groupMembers.map { requireNotNull(it.id) }
         val byBill = participants.groupBy { it.billId }
+        val paid = payments.findByGroupIdOrderByCreatedAtAsc(groupId).toList()
+        val viewer = groupMembers.firstOrNull { it.id == viewerId }
+        /** Rounding goes to whoever paid. It lowers their own share, never below nothing. */
+        fun roundingKept(bill: Bill): BigDecimal {
+            val people = byBill[bill.id].orEmpty()
+            val payersShare = people.firstOrNull { it.groupMemberId == bill.paidByMemberId }?.totalOwed ?: BigDecimal.ZERO
+            return people.sumOf { it.rounding }.min(payersShare)
+        }
 
         val settlement = SettlementCalculator.settle(
             memberIds,
             bills.mapNotNull { bill ->
                 val payer = bill.paidByMemberId ?: return@mapNotNull null
-                SettlementBill(payer, byBill[bill.id].orEmpty().associate { requireNotNull(it.groupMemberId) to it.totalOwed })
-            }
+                SettlementBill(payer, byBill[bill.id].orEmpty().associate { requireNotNull(it.groupMemberId) to it.totalOwed }, roundingKept(bill))
+            },
+            paid.map { SettlementTransfer(it.fromMemberId, it.toMemberId, it.amount) }
         )
+        val unrecorded = bills.filter { viewer?.linkedUserId != null }.sumOf { bill ->
+            val share = byBill[bill.id].orEmpty().firstOrNull { it.groupMemberId == viewerId && !it.inExpenses(bill) }
+            (share?.totalOwed ?: BigDecimal.ZERO) - if (share != null && bill.paidByMemberId == viewerId) roundingKept(bill) else BigDecimal.ZERO
+        }
         val billResponses = bills.map { bill ->
             val billParticipants = byBill[bill.id].orEmpty()
             SplitGroupBillResponse(
@@ -300,7 +370,7 @@ class SplitGroupService(
                     displayName = it.displayName,
                     isOwner = it.linkedUserId == group.ownerUserId,
                     isViewer = it.id == viewerId,
-                    removable = it.isRemovable(bills)
+                    removable = it.isRemovable(bills, paid)
                 )
             },
             bills = billResponses,
@@ -310,6 +380,10 @@ class SplitGroupService(
             transfers = settlement.transfers.map {
                 SplitGroupTransferResponse(it.fromMemberId, it.toMemberId, it.amount.toPlainString())
             },
+            payments = paid.map {
+                SplitGroupPaymentResponse(requireNotNull(it.id), it.fromMemberId, it.toMemberId, it.amount.toPlainString(), it.createdAt)
+            },
+            viewerUnrecordedShare = unrecorded.setScale(4).toPlainString(),
             unclaimedTotal = unclaimed.max(BigDecimal.ZERO).setScale(4).toPlainString()
         )
     }

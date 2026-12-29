@@ -17,6 +17,7 @@ import java.util.UUID
 @Service
 class BillLiveUpdates(
     private val bills: BillRepository,
+    private val groups: SplitGroupRepository,
     private val redis: ReactiveStringRedisTemplate,
     connectionFactory: ReactiveRedisConnectionFactory
 ) {
@@ -29,12 +30,19 @@ class BillLiveUpdates(
     fun guestEvents(shareToken: String): Flux<ServerSentEvent<String>> =
         events(mono { bills.findByShareToken(shareToken)?.id ?: throw GuestBillNotFoundException() })
 
-    private fun events(allowedBill: Mono<UUID>): Flux<ServerSentEvent<String>> =
-        allowedBill
-            .flatMap { billId ->
+    /** A group's page hears about every change to the group and to each of its bills. */
+    fun groupOwnerEvents(userId: UUID, groupId: UUID): Flux<ServerSentEvent<String>> =
+        events(mono { if (groups.findByIdAndOwnerUserId(groupId, userId) == null) throw BillNotFoundException() else groupId })
+
+    fun groupGuestEvents(shareToken: String): Flux<ServerSentEvent<String>> =
+        events(mono { groups.findByShareToken(shareToken)?.id ?: throw GuestBillNotFoundException() })
+
+    private fun events(allowed: Mono<UUID>): Flux<ServerSentEvent<String>> =
+        allowed
+            .flatMap { id ->
                 Mono.fromCallable { subscriptions.value }
                     .subscribeOn(Schedulers.boundedElastic())
-                    .flatMap { it.receiveLater(topic(billId)) }
+                    .flatMap { it.receiveLater(topic(id)) }
             }
             .flatMapMany { messages ->
                 val refresh = ServerSentEvent.builder("refresh").event("bill-updated").build()
@@ -44,14 +52,24 @@ class BillLiveUpdates(
             .take(Duration.ofSeconds(25))
 
     fun afterGuestMutation(shareToken: String): Mono<Void> =
-        mono { bills.findByShareToken(shareToken)?.id }
-            .flatMap(::afterOwnerMutation)
+        mono { bills.findByShareToken(shareToken) }
+            .flatMap { bill -> publish(requireNotNull(bill.id)).then(Mono.justOrEmpty(bill.groupId).flatMap(::publish)) }
             .timeout(Duration.ofMillis(750))
             .onErrorComplete()
             .then()
 
     fun afterOwnerMutation(billId: UUID): Mono<Void> =
-        redis.convertAndSend(topic(billId).topic, "refresh")
+        publish(billId).then(
+            mono { bills.findById(billId)?.groupId }
+                .flatMap(::publish)
+                .timeout(Duration.ofMillis(750))
+                .onErrorComplete()
+        )
+
+    fun afterGroupMutation(groupId: UUID): Mono<Void> = publish(groupId)
+
+    private fun publish(id: UUID): Mono<Void> =
+        redis.convertAndSend(topic(id).topic, "refresh")
             .timeout(Duration.ofMillis(500))
             .onErrorComplete()
             .then()
@@ -61,5 +79,5 @@ class BillLiveUpdates(
         if (subscriptions.isInitialized()) subscriptions.value.destroy()
     }
 
-    private fun topic(billId: UUID) = ChannelTopic("duit:bill:updates:$billId")
+    private fun topic(id: UUID) = ChannelTopic("duit:bill:updates:$id")
 }

@@ -14,6 +14,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import reactor.core.publisher.Mono
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -21,7 +22,9 @@ import java.util.UUID
 class TransactionResponseAssemblerTest {
     private val categoryRepository = mockk<CategoryRepository>()
     private val merchantService = mockk<MerchantService>()
-    private val assembler = TransactionResponseAssembler(CategoryService(categoryRepository), merchantService)
+    private val assembler = TransactionResponseAssembler(
+        CategoryService(categoryRepository), merchantService, mockk { every { personalAmounts(any()) } returns Mono.just(emptyMap()) }
+    )
 
     @Test
     fun `shared assembler gives equivalent overlapping fields for manual and receipt transactions`() = runBlocking {
