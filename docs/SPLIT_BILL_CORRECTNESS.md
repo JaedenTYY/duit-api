@@ -85,8 +85,8 @@ There are two kinds of line:
 
 - **A single dish** (quantity 1, no `share_count`): everyone who picks it splits it
   equally. A claim has no quantity, and the dish always has room for one more.
-- **A line counted in shares**: 3 teh ais are 3 shares (V18), or the owner sets
-  another number with `share_count` (V24). Each claim takes a number of them and is
+- **A line counted in shares**: 3 teh ais are 3 shares (V18), or the owner
+  or someone who has it sets another number with `share_count` (V24). Each claim takes a number of them and is
   charged for those: 2 of 4 shares is half the line. Shares nobody took stay
   unallocated.
 
@@ -108,6 +108,11 @@ on, and refused it if anyone had saved in between. With 14 friends at one table,
 of the saves were refused (10 of 20 on 25 December 2026). Naming one person and one
 item removes the conflict: two people can only compete for the same last share, and
 then the second one is told it is taken. Sending the same tap twice changes nothing.
+
+The same request can carry `shareCount`, so a friend can say "we split this three ways"
+without waiting for the owner. Only someone who has the item can set it, and never to
+fewer shares than people already have (`ERR_BILL_ITEM_TAKEN_409`) or on an item someone
+marked as paid had. Shares nobody took stay unallocated and the owner sees them.
 
 `GET /guest/bills/{shareToken}/picks` answers the same for a page that is already open,
 and `GET /guest/bills/{shareToken}/events` tells it when to ask. An event says only

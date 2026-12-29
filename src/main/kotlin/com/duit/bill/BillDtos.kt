@@ -160,7 +160,10 @@ data class PickBillItemRequest(
     val itemId: UUID,
     @field:Min(0) @field:Max(100)
     @field:Schema(description = "How many shares of this item the person has now; 0 puts it back. A single dish is shared equally by everyone who picked it, so there it is 0 or 1.")
-    val shares: Int
+    val shares: Int,
+    @field:Min(1) @field:Max(100)
+    @field:Schema(description = "How many ways to split this item, for someone who has it. Never fewer than the shares people have. Left out, it stays as it is.")
+    val shareCount: Int? = null
 )
 
 /** What changes on a guest's page while people pick. The full summary, with the QR to pay, is GET .../summary. */

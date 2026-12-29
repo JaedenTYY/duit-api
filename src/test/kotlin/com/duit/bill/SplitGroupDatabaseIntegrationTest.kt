@@ -438,6 +438,39 @@ class SplitGroupDatabaseIntegrationTest {
     }
 
     @Test
+    fun `a friend splits a dish they had, but never takes a friend's share or changes what someone paid`() = runBlocking {
+        val (mei, ben) = listOf("Mei", "Ben").map { bills.joinGuestBill(LINK_1, JoinBillRequest(it), "join-$it-split").participantToken }
+        suspend fun split(token: String, ways: Int, shares: Int = 1) =
+            bills.pickItem(LINK_1, PickBillItemRequest(token, ITEM_A, shares, shareCount = ways))
+        suspend fun ways() = bills.getGuestBill(LINK_1).items.single { it.id == ITEM_A }.shareCount
+
+        assertThrows<BillValidationException> { split(mei, 3, shares = 0) }
+        assertThat(split(mei, 3).totalOwed).isEqualTo("20.0000")
+        assertThat(ways()).isEqualTo(3)
+        // The same tap sent twice changes nothing.
+        val version = bills.getGuestBill(LINK_1).allocationVersion
+        assertThat(split(mei, 3).bill.allocationVersion).isEqualTo(version)
+
+        assertThat(pick(LINK_1, ben, ITEM_A, shares = 2).totalOwed).isEqualTo("40.0000")
+        for (tooFew in 1..2) assertThrows<BillItemOverClaimedException> { split(mei, tooFew) }
+        assertThat(ways()).isEqualTo(3)
+        assertThat(bills.getGuestPicks(LINK_1, ben).totalOwed).isEqualTo("40.0000")
+
+        // One way is just the dish again.
+        pick(LINK_1, ben, ITEM_A, shares = 0)
+        assertThat(split(mei, 1).totalOwed).isEqualTo("60.0000")
+        assertThat(ways()).isNull()
+
+        split(mei, 2)
+        pick(LINK_1, ben, ITEM_A)
+        markPaid(BILL_1, person(BILL_1, "Ben").id)
+        assertThrows<BillPaidAllocationConflictException> { split(mei, 3) }
+        assertThrows<BillPaidAllocationConflictException> { split(ben, 3) }
+        assertThat(bill(BILL_1).participants.map { it.totalOwed }).containsExactly("30.0000", "30.0000")
+        Unit
+    }
+
+    @Test
     fun `people already sharing a dish equally have one share each once the owner sets how many there are`() = runBlocking {
         for (name in listOf("Ali", "Siti")) {
             pick(LINK_1, bills.joinGuestBill(LINK_1, JoinBillRequest(name), "join-$name-8").participantToken, ITEM_A)

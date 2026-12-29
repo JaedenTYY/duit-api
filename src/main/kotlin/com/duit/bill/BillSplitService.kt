@@ -839,7 +839,7 @@ class BillSplitService(
     }
 
     /**
-     * One tap: how many shares of one item this person has now. It names only that person and that item, so people
+     * One tap: how many shares of one item this person has now, and if they say so how many ways it is split. It names only that person and that item, so people
      * tapping at the same time queue for the bill's row for a moment and are never refused for having an old page.
      */
     @Transactional
@@ -849,15 +849,25 @@ class BillSplitService(
         val participant = participantOn(bill, request.participantToken)
         val participantId = requireNotNull(participant.id)
         val current = snapshot(bill)
-        val item = current.itemsById[request.itemId] ?: throw BillValidationException("This item is not on this bill")
+        val saved = current.itemsById[request.itemId] ?: throw BillValidationException("This item is not on this bill")
+        if (request.shareCount != null && request.shares == 0) throw BillValidationException("Only someone who has an item can split it")
+        val item = request.shareCount?.let { saved.split(it) } ?: saved
         if (request.shares > 1 && item.shares == null) throw BillValidationException("A single dish is shared equally")
         val hasIt = current.claims.any { it.participantId == participantId && it.billItemId == item.id }
         if (request.shares > 0 && !hasIt && item.id in current.allocation.takenItems) throw BillItemOverClaimedException()
         val claims = item.share(mapOf(participantId to request.shares), current.claims)
-        val changed = claims.toSet() != current.claims.toSet()
+        val changed = item != saved || claims.toSet() != current.claims.toSet()
         if (changed && participant.isPaid) throw BillPaidAllocationConflictException()
-        val saved = if (changed) reallocate(current, claims = claims) else bill
-        return guestPicks(saved, participantId)
+        if (!changed) return guestPicks(bill, participantId)
+        val items = current.items.map { if (it.id == item.id) item else it }
+        if (item != saved) {
+            // Going back to one share would otherwise take away the shares friends already have.
+            val held = claims.filter { it.billItemId == item.id }.sumOf { it.quantity ?: ONE_SHARE }
+            if (held > requireNotNull(request.shareCount).toBigDecimal()) throw BillItemOverClaimedException()
+            ensurePaidPeopleKeepTheirs(current, items, claims, totalFollows = true)
+            billItemRepository.save(item)
+        }
+        return guestPicks(reallocate(current, items = items, claims = claims), participantId)
     }
 
     /** What a guest's open page needs after someone else taps, without the QR pictures. */
