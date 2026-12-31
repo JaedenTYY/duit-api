@@ -5,6 +5,7 @@ import com.duit.common.toApiResponse
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
@@ -41,6 +42,15 @@ class InsightController(
         exchange: ServerWebExchange
     ): Mono<ApiResponse<Insight>> =
         weeklyInsightGeneratorService.latest(userId)
+            .map { it.toApiResponse(exchange) }
+
+    @GetMapping("/{id}/week")
+    fun week(
+        @AuthenticationPrincipal userId: UUID,
+        @PathVariable id: UUID,
+        exchange: ServerWebExchange
+    ): Mono<ApiResponse<InsightWeekResponse>> =
+        weeklyInsightGeneratorService.week(userId, id)
             .map { it.toApiResponse(exchange) }
 
     @GetMapping("/schedule")

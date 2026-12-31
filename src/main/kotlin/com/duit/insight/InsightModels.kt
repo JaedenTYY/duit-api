@@ -40,6 +40,29 @@ data class WeeklyInsightContent(
     val riskLevel: RiskLevel = RiskLevel.LOW
 )
 
+/** The expenses behind one review as they are now, which can differ from what the review was written from. */
+data class InsightWeekResponse(
+    val periodStart: LocalDate,
+    val periodEnd: LocalDate,
+    val currency: String = "MYR",
+    val expenses: List<InsightWeekExpense>,
+    val previousCategories: List<InsightWeekCategory>
+)
+
+data class InsightWeekExpense(
+    val id: UUID,
+    val name: String,
+    val categoryName: String,
+    @field:Schema(description = "Your own share, in ringgit.")
+    val amount: String,
+    val occurredAt: Instant
+)
+
+data class InsightWeekCategory(
+    val categoryName: String,
+    val amount: String
+)
+
 data class InsightCategory(
     val categoryName: String,
     val amount: String,
