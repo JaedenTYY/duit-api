@@ -169,7 +169,9 @@ class GoogleGmailOAuthClient(
             }
             .map { it.accessToken.takeIf(String::isNotBlank) ?: throw ProviderFailure(ProviderFailureReason.INVALID_RESPONSE) }
             .onErrorMap { error ->
-                if (error is ProviderFailure && (error.reason == ProviderFailureReason.REAUTH_REQUIRED || error.status == 400)) {
+                // 400 is invalid_grant. 401 is invalid_client: Duit's own secret is wrong, so the token is kept.
+                if (error is ProviderFailure && error.status == 400) GmailReconnectException()
+                else if (error is ProviderFailure && error.reason == ProviderFailureReason.REAUTH_REQUIRED) {
                     GmailConnectionException("Reconnect Gmail to restore access")
                 } else providerError(error)
             }

@@ -25,6 +25,8 @@ data class GmailConnection(
 
 data class GmailStatusResponse(
     val connected: Boolean,
+    @field:Schema(description = "Google ended this access; connect again.")
+    val needsReconnect: Boolean,
     val provider: String,
     val providerEmail: String?,
     val scopes: List<String>,
@@ -159,7 +161,10 @@ fun EmailExtraction.toResponse() = EmailExtractionResponse(
     }
 )
 
-class GmailConnectionException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+open class GmailConnectionException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+/** Google says this access has ended: revoked, or expired after 7 days while the Google app is in Testing. */
+class GmailReconnectException : GmailConnectionException("Reconnect Gmail to restore access")
 class GmailExtractionNotFoundException(message: String) : RuntimeException(message)
 class GmailExtractionConflictException(message: String) : RuntimeException(message)
 class GmailValidationException(message: String) : RuntimeException(message)

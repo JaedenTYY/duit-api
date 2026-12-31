@@ -1017,6 +1017,21 @@ class IntegrityConcurrencyIntegrationTest {
     }
 
     @Test
+    fun `an ended Gmail token asks for a reconnect and never wipes a newer one`() = runBlocking {
+        suspend fun save(token: String) = gmailRepository.saveConnection(
+            USER_A_UUID, "a@gmail.test", token, com.duit.gmail.GMAIL_READONLY_SCOPE
+        ).awaitSingle()
+        save("old")
+        assertEquals(1L, gmailRepository.forgetEndedToken(USER_A_UUID, "old").awaitSingle())
+        assertTrue(gmailConnectionService.status(USER_A_UUID).awaitSingle().needsReconnect)
+
+        save("new")
+        assertEquals(0L, gmailRepository.forgetEndedToken(USER_A_UUID, "old").awaitSingle())
+        assertFalse(gmailConnectionService.status(USER_A_UUID).awaitSingle().needsReconnect)
+        assertEquals("new", text("SELECT encrypted_refresh_token FROM gmail_connections WHERE user_id = '$USER_A'"))
+    }
+
+    @Test
     fun `Gmail persistence and disconnect linearize without post disconnect resurrection`() = runBlocking {
         gmailRepository.saveConnection(
             USER_A_UUID,
