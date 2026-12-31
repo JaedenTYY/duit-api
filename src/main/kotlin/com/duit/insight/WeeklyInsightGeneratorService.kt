@@ -54,6 +54,25 @@ class WeeklyInsightGeneratorService(
 
     fun list(userId: UUID): Flux<Insight> = insightRepository.findByUserId(userId)
 
+    // shortcut: weeks are cut at Malaysian midnight, store the zone with the insight once scheduled reviews run elsewhere.
+    fun week(userId: UUID, id: UUID): Mono<InsightWeekResponse> =
+        insightRepository.findByIdAndUserId(id, userId)
+            .switchIfEmpty(Mono.error(InsightNotFoundException("Insight not found")))
+            .flatMap { insight ->
+                val period = reportingPeriodPolicy.weekEnding(insight.periodEnd)
+                Mono.zip(
+                    aggregationRepository.expenses(userId, period.current.from, period.current.to).collectList(),
+                    aggregationRepository.categoryTotals(userId, period.previous.from, period.previous.to).collectList()
+                ).map { result ->
+                    InsightWeekResponse(
+                        periodStart = insight.periodStart,
+                        periodEnd = insight.periodEnd,
+                        expenses = result.t1,
+                        previousCategories = result.t2.map { InsightWeekCategory(it.categoryName, it.amount.toPlainString()) }
+                    )
+                }
+            }
+
     internal fun aggregate(userId: UUID): Mono<WeeklySpendingSnapshot> =
         aggregate(userId, reportingPeriodPolicy.currentWeek(clock))
 

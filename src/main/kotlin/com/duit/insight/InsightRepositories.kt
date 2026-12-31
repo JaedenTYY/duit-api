@@ -117,6 +117,40 @@ class TransactionInsightAggregationRepository(
             }
             .all()
 
+    /** Every expense that cost this user something. A bill friends covered in full is left out. */
+    fun expenses(userId: UUID, from: Instant, to: Instant): Flux<InsightWeekExpense> =
+        databaseClient.sql(
+            """
+            SELECT s.id,
+                   COALESCE(m.name, NULLIF(t.description, ''), 'Unknown merchant') AS name,
+                   COALESCE(c.name, 'Other') AS category_name,
+                   s.personal_amount_myr,
+                   s.occurred_at
+            FROM transaction_spending s
+            JOIN transactions t ON t.id = s.id AND t.occurred_at = s.occurred_at
+            LEFT JOIN merchants m ON m.id = s.merchant_id
+            LEFT JOIN categories c ON c.id = s.category_id
+            WHERE s.user_id = :userId
+              AND s.occurred_at >= :from
+              AND s.occurred_at < :to
+              AND s.personal_amount_myr > 0
+            ORDER BY s.personal_amount_myr DESC, s.occurred_at DESC, s.id DESC
+            """.trimIndent()
+        )
+            .bind("userId", userId)
+            .bind("from", from)
+            .bind("to", to)
+            .map { row, _ ->
+                InsightWeekExpense(
+                    id = requireNotNull(row.get("id", UUID::class.java)),
+                    name = requireNotNull(row.get("name", String::class.java)),
+                    categoryName = requireNotNull(row.get("category_name", String::class.java)),
+                    amount = requireNotNull(row.get("personal_amount_myr", BigDecimal::class.java)).toPlainString(),
+                    occurredAt = requireNotNull(row.get("occurred_at", Instant::class.java))
+                )
+            }
+            .all()
+
     fun billSettlementAggregate(userId: UUID, from: Instant, to: Instant): Mono<BillSettlementAggregate> =
         databaseClient.sql(
             """
@@ -194,6 +228,19 @@ class InsightRepository(
             LIMIT 1
             """.trimIndent()
         )
+            .bind("userId", userId)
+            .map(::mapInsight)
+            .one()
+
+    fun findByIdAndUserId(id: UUID, userId: UUID): Mono<Insight> =
+        databaseClient.sql(
+            """
+            SELECT id, user_id, period_start, period_end, content::text AS content, generated_at
+            FROM insights
+            WHERE id = :id AND user_id = :userId
+            """.trimIndent()
+        )
+            .bind("id", id)
             .bind("userId", userId)
             .map(::mapInsight)
             .one()

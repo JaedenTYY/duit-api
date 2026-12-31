@@ -3,6 +3,11 @@ package com.duit.transaction
 import com.duit.financial.FinancialDecimalPolicy
 import com.duit.financial.FinancialValidationException
 import com.duit.financial.ReportingPeriodPolicy
+import com.duit.insight.InsightNotFoundException
+import com.duit.insight.InsightRepository
+import com.duit.insight.InsightWeekCategory
+import com.duit.insight.WeeklyInsightContent
+import com.duit.insight.WeeklyInsightGeneratorService
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.runBlocking
 import org.assertj.core.api.Assertions.assertThat
@@ -21,6 +26,7 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.utility.DockerImageName
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.util.UUID
 
 @Tag("database-integration")
@@ -33,6 +39,12 @@ class TransactionSummaryDatabaseIntegrationTest {
 
     @Autowired
     private lateinit var repository: TransactionSummaryRepository
+
+    @Autowired
+    private lateinit var insights: InsightRepository
+
+    @Autowired
+    private lateinit var weeklyInsights: WeeklyInsightGeneratorService
 
     @BeforeEach
     fun seed() = runBlocking {
@@ -136,6 +148,31 @@ class TransactionSummaryDatabaseIntegrationTest {
             assertThat(amount).isEqualByComparingTo("10.0000")
         }
         Unit
+    }
+
+    @Test
+    fun `a review opens the expenses of its own week, and only for its owner`() = runBlocking {
+        val lastWeekOfJuly = saveReview("2026-07-31")
+        val week = weeklyInsights.week(USER_ID, lastWeekOfJuly).awaitSingle()
+        assertThat(week.expenses.map { it.id.toString().takeLast(1) to it.categoryName }).containsExactly("2" to "Beta")
+        assertThat(week.expenses.single().amount).isEqualTo("10.0000")
+        assertThat(week.expenses.single().name).isEqualTo("Unknown merchant")
+        assertThat(week.previousCategories).isEmpty()
+
+        val secondWeekOfJuly = weeklyInsights.week(USER_ID, saveReview("2026-07-14")).awaitSingle()
+        assertThat(secondWeekOfJuly.expenses).isEmpty()
+        assertThat(secondWeekOfJuly.previousCategories).containsExactly(InsightWeekCategory("Alpha", "10.0000"))
+
+        assertThrows<InsightNotFoundException> { weeklyInsights.week(UUID.randomUUID(), lastWeekOfJuly).awaitSingle() }
+        Unit
+    }
+
+    private suspend fun saveReview(periodEnd: String): UUID {
+        val end = LocalDate.parse(periodEnd)
+        val content = WeeklyInsightContent(
+            headline = "Headline", summary = "Summary", findings = emptyList(), recommendation = "Tip", positiveNote = "Note"
+        )
+        return insights.save(USER_ID, end.minusDays(6), end, content).awaitSingle().id
     }
 
     private suspend fun transactionCount(): Long = databaseClient.sql("SELECT COUNT(*) AS count FROM transactions")

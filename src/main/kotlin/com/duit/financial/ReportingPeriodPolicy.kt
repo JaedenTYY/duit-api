@@ -39,7 +39,7 @@ class ReportingPeriodPolicy {
         return weekEnding(currentMonday.minusDays(1), userZone)
     }
 
-    private fun weekEnding(periodEnd: LocalDate, zoneId: ZoneId): WeeklyReportingPeriod {
+    fun weekEnding(periodEnd: LocalDate, zoneId: ZoneId = this.zoneId): WeeklyReportingPeriod {
         val periodStart = periodEnd.minusDays(6)
         val currentFrom = periodStart.atStartOfDay(zoneId).toInstant()
         val currentTo = periodEnd.plusDays(1).atStartOfDay(zoneId).toInstant()
