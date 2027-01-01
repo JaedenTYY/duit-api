@@ -100,6 +100,20 @@ class GmailRepository(
             .rowsUpdated()
             .then()
 
+    /** Still "connected", but without a token: the app then asks to reconnect. A newer connection is left alone. */
+    fun forgetEndedToken(userId: UUID, encryptedRefreshToken: String): Mono<Long> =
+        databaseClient.sql(
+            """
+            UPDATE gmail_connections
+            SET encrypted_refresh_token = NULL, updated_at = NOW()
+            WHERE user_id = :userId AND encrypted_refresh_token = :encryptedToken
+            """.trimIndent()
+        )
+            .bind("userId", userId)
+            .bind("encryptedToken", encryptedRefreshToken)
+            .fetch()
+            .rowsUpdated()
+
     fun deleteExtractions(userId: UUID): Mono<Long> =
         databaseClient.sql(
             """

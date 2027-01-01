@@ -126,6 +126,31 @@ class GmailSyncServiceTest {
     }
 
     @Test
+    fun `an access Google has ended is forgotten, but only that token`() {
+        val userId = UUID.randomUUID()
+        val connection = connection(userId)
+        every { repository.findConnection(userId) } returns Mono.just(connection)
+        every { providerService.messages(connection) } returns Flux.error(GmailReconnectException())
+        every { repository.forgetEndedToken(userId, connection.encryptedRefreshToken!!) } returns Mono.just(1L)
+
+        StepVerifier.create(service.sync(userId)).verifyError(GmailReconnectException::class.java)
+
+        verify(exactly = 1) { repository.forgetEndedToken(userId, connection.encryptedRefreshToken!!) }
+    }
+
+    @Test
+    fun `a server problem keeps the Gmail connection`() {
+        val userId = UUID.randomUUID()
+        val connection = connection(userId)
+        every { repository.findConnection(userId) } returns Mono.just(connection)
+        every { providerService.messages(connection) } returns Flux.error(GmailConnectionException("wrong secret"))
+
+        StepVerifier.create(service.sync(userId)).verifyError(GmailConnectionException::class.java)
+
+        verify(exactly = 0) { repository.forgetEndedToken(any(), any()) }
+    }
+
+    @Test
     fun `unreadable email is ignored but the rest of the sync continues`() {
         val userId = UUID.randomUUID()
         val connection = connection(userId)

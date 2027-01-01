@@ -38,6 +38,8 @@ class GmailConnectionService(
                     connection.status == GmailConnectionStatus.connected && connection.encryptedRefreshToken != null
                 GmailStatusResponse(
                     connected = connected,
+                    needsReconnect = connection.status == GmailConnectionStatus.connected &&
+                        connection.encryptedRefreshToken == null,
                     provider = providerService.providerName,
                     providerEmail = connection.providerEmail.takeIf { connected },
                     scopes = connection.scopes.split(" ").filter { it.isNotBlank() }.takeIf { connected }
@@ -48,6 +50,7 @@ class GmailConnectionService(
             .defaultIfEmpty(
                 GmailStatusResponse(
                     connected = false,
+                    needsReconnect = false,
                     provider = providerService.providerName,
                     providerEmail = null,
                     scopes = emptyList(),
@@ -167,7 +170,12 @@ class GmailSyncService(
             .then(repository.findConnection(userId))
             .filter { it.status == GmailConnectionStatus.connected && it.encryptedRefreshToken != null }
             .switchIfEmpty(Mono.error(GmailConnectionException("Connect Gmail before syncing")))
-            .flatMapMany { connection -> messageProviderService.messages(connection) }
+            .flatMapMany { connection ->
+                messageProviderService.messages(connection).onErrorResume(GmailReconnectException::class.java) { ended ->
+                    repository.forgetEndedToken(userId, requireNotNull(connection.encryptedRefreshToken))
+                        .then(Mono.error(ended))
+                }
+            }
             .concatMap { message ->
                 repository.messageExists(userId, message.messageId)
                     .flatMap { exists ->

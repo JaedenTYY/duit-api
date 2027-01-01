@@ -37,6 +37,20 @@ class GmailProviderReliabilityTest {
         } finally { server.stop(0) }
     }
     @Test
+    fun `only Google ending the access asks for a reconnect, not a wrong server secret`() {
+        for ((status, ended) in listOf(400 to true, 401 to false)) {
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/") { it.sendResponseHeaders(status, -1); it.close() }
+            server.start()
+            try {
+                val url = "http://127.0.0.1:${server.address.port}"
+                val client = GoogleGmailOAuthClient("client", "secret", "https://callback.test", url, url)
+                val error = assertThrows(GmailConnectionException::class.java) { client.refreshAccessToken("refresh").block() }
+                assertEquals(ended, error is GmailReconnectException)
+            } finally { server.stop(0) }
+        }
+    }
+    @Test
     fun `Google replies with fields Duit does not use still connect and read mail`() {
         val mail = java.util.Base64.getUrlEncoder().encodeToString("Total paid: RM 20.50".toByteArray())
         val replies = mapOf(

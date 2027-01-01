@@ -118,8 +118,8 @@ class GmailController(
         rateLimitCoordinator.protect(
             RateLimitPolicyNames.GMAIL_SYNC,
             RateLimitSubject(RateLimitSubjectTypes.USER, userId.toString()),
-            // Google or the receipt reader failing should not cost the user their next check.
-            refundWhen = { it is com.duit.provider.ProviderFailure }
+            // Google or the receipt reader failing should not cost the user their next check, nor should reconnecting.
+            refundWhen = { it is com.duit.provider.ProviderFailure || it is GmailReconnectException }
         ) {
             syncService.sync(userId)
         }.map { it.toApiResponse(exchange) }
